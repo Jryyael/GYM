@@ -84,7 +84,7 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-037', 'Press inclinado en máquina Smith', 'Pecho', 'Smith', 'Máquina Smith + Banco', 'Trayectoria estable'),
   ex('EX-038', 'Press de pecho en máquina convergente', 'Pecho', 'Máquina', 'Chest Press Máquina', 'Empuje controlado'),
   ex('EX-039', 'Press inclinado en máquina (Hammer)', 'Pecho', 'Máquina', 'Hammer Inclinado', 'No despegar hombros'),
-  ex('EX-040', 'Aperturas en máquina (Peck Deck)', 'Pecho', 'Máquina', 'Peck Deck / Mariposa', 'Codos semiflexionados'),
+  ex('EX-040', 'Aperturas en máquina (Peck Deck)', 'Pecho', 'Máquina', 'Peck Deck / Pec Fly / Mariposa', 'Codos semiflexionados'),
   ex('EX-041', 'Cruce de poleas altas', 'Pecho', 'Polea', 'Doble Polea Alta', 'Pecho medio y bajo'),
   ex('EX-042', 'Cruce de poleas bajas para pecho superior', 'Pecho', 'Polea', 'Doble Polea Baja', 'Trayectoria ascendente'),
   ex('EX-043', 'Aperturas inclinadas con mancuernas', 'Pecho', 'Mancuernas', 'Mancuernas + Banco Inclinado', 'Estiramiento pectoral'),

@@ -12,12 +12,14 @@ export const MOTION_ARCHETYPES = [
   { id: 'seated_row', label: 'Remo / Tracción horizontal', defaultTempo: 'Jala 1s · Estira 2s', defaultZone: 'Espalda', cameraView: 'side' },
   { id: 'bicep_curl', label: 'Curl de bíceps', defaultTempo: 'Sube 1s · Baja 2s', defaultZone: 'Bíceps', cameraView: 'side' },
   { id: 'tricep_pushdown', label: 'Extensión / Fondos de tríceps', defaultTempo: 'Empuja 1s · Baja 2s', defaultZone: 'Tríceps', cameraView: 'side' },
-  { id: 'squat', label: 'Sentadilla / Prensa / Zancada', defaultTempo: 'Baja 2s · Sube 1s', defaultZone: 'Cuádriceps', cameraView: 'side' },
+  { id: 'squat', label: 'Sentadilla / Zancada / Hack', defaultTempo: 'Baja 2s · Sube 1s', defaultZone: 'Cuádriceps', cameraView: 'side' },
+  { id: 'leg_press', label: 'Prensa de piernas 45° / Horizontal', defaultTempo: 'Baja 2s · Empuja 1s', defaultZone: 'Cuádriceps', cameraView: 'side' },
   { id: 'hinge_deadlift', label: 'Peso muerto / Bisagra de cadera', defaultTempo: 'Baja 2s · Sube 1s', defaultZone: 'Femoral', cameraView: 'side' },
   { id: 'hip_thrust', label: 'Hip Thrust / Puente de glúteo', defaultTempo: 'Sube 1s · Pausa 1s', defaultZone: 'Glúteos', cameraView: 'side' },
+  { id: 'glute_kickback', label: 'Patada de glúteo en polea / máquina', defaultTempo: 'Extiende 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'side' },
   { id: 'leg_extension', label: 'Extensión de cuádriceps', defaultTempo: 'Sube 1s · Baja 2s', defaultZone: 'Cuádriceps', cameraView: 'side' },
   { id: 'leg_curl', label: 'Curl femoral', defaultTempo: 'Flexiona 1s · Baja 2s', defaultZone: 'Femoral', cameraView: 'side' },
-  { id: 'hip_abduction', label: 'Abducción / Aducción / Patada', defaultTempo: 'Abre 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'front' },
+  { id: 'hip_abduction', label: 'Abducción / Aducción de cadera', defaultTempo: 'Abre 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'front' },
   { id: 'calf_raise', label: 'Elevación de talones / Pantorrilla', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
   { id: 'core_crunch', label: 'Abdomen / Plancha / Core', defaultTempo: 'Contrae 1s · Controla 2s', defaultZone: 'Abdomen', cameraView: 'side' },
 ];
@@ -64,7 +66,7 @@ function resolveEquipmentProp(exerciseObj, normalizedEquip, normalizedName) {
   if (/\b(barra|barbell|olimpica|smith|scott|predicador|z|t bar|rueda)\b/.test(combined)) {
     return 'barbell';
   }
-  if (/\b(maquina|machine|peck deck|pec deck|hammer|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(combined)) {
+  if (/\b(maquina|machine|peck deck|pec deck|pec fly|hammer|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(combined)) {
     return 'machine';
   }
   return 'machine';
@@ -96,11 +98,14 @@ function detectArchetypeId(nName, nMuscle) {
     return 'core_crunch';
   }
 
-  // 3. Glúteos específicos (Hip Thrust, Abducción, Patada)
+  // 3. Glúteos específicos (Hip Thrust, Patada Kickback, Abducción)
   if (/\b(hip thrust|empuje de cadera|puente.*gluteo|glute bridge)\b/.test(nName)) {
     return 'hip_thrust';
   }
-  if (/\b(abductores|abductor|abduccion|aductores|aductor|aduccion|patada.*gluteo|patada trasera.*gluteo|gluteo kickback|hip abduction|adduction|kickback)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
+  if (/\b(patada.*gluteo|patada trasera.*gluteo|gluteo kickback|kickback)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
+    return 'glute_kickback';
+  }
+  if (/\b(abductores|abductor|abduccion|aductores|aductor|aduccion|hip abduction|adduction)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
     return 'hip_abduction';
   }
 
@@ -117,8 +122,11 @@ function detectArchetypeId(nName, nMuscle) {
     return 'leg_curl';
   }
 
-  // 6. Sentadilla / Prensa / Zancadas / Desplantes
-  if (/\b(sentadillas?|squats?|prensa|leg press|hack|pendulo|desplantes?|zancadas?|bulgara|lunges?|sissy|goblet)\b/.test(nName)) {
+  // 6. Prensa de piernas & Sentadilla / Hack / Zancadas
+  if (/\b(prensa|leg press)\b/.test(nName)) {
+    return 'leg_press';
+  }
+  if (/\b(sentadillas?|squats?|hack|pendulo|desplantes?|zancadas?|bulgara|lunges?|sissy|goblet)\b/.test(nName)) {
     return 'squat';
   }
 
@@ -149,8 +157,8 @@ function detectArchetypeId(nName, nMuscle) {
     return 'overhead_press';
   }
 
-  // 11. Pecho: Aperturas / Peck Deck / Cruces vs Press banca / Lagartijas
-  if (/\b(aperturas?|pec deck|peck deck|mariposa|contractor|cruces?.*polea[a-z]*|crossovers?|fly|flies)\b/.test(nName)) {
+  // 11. Pecho: Aperturas / Peck Deck / Pec Fly / Cruces vs Press banca / Lagartijas
+  if (/\b(aperturas?|pec deck|peck deck|pec fly|mariposa|contractor|cruces?.*polea[a-z]*|crossovers?|fly|flies)\b/.test(nName)) {
     return 'chest_fly';
   }
   if (/\b(press.*banca|press plano|press inclinado|press declinado|press.*pecho|bench press|chest press|lagartijas?|flexion[a-z]*.*pecho|push ups?|pushups?)\b/.test(nName)) {

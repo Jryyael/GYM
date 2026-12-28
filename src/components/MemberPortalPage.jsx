@@ -77,6 +77,7 @@ import {
   createCoachRequestInCloud,
   createCommunityCommentInCloud,
   createGymFeedbackInCloud,
+  createSupportTicketInCloud,
   completeMemberDailyRoutineInCloud,
   createCommunityPostInCloud,
   deleteCommunityPostInCloud,
@@ -2523,6 +2524,13 @@ export default function MemberPortalPage({
   const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
   const [selectedNoticePhotoIdx, setSelectedNoticePhotoIdx] = useState(0);
   const [fullscreenPromoImage, setFullscreenPromoImage] = useState(null);
+  const [bugReportModalOpen, setBugReportModalOpen] = useState(false);
+  const [bugReportOrigin, setBugReportOrigin] = useState('login');
+  const [bugReportPhone, setBugReportPhone] = useState('');
+  const [bugReportDesc, setBugReportDesc] = useState('');
+  const [bugReportSending, setBugReportSending] = useState(false);
+  const [bugReportError, setBugReportError] = useState('');
+  const [bugReportSuccess, setBugReportSuccess] = useState('');
   const noticeSwipeStartXRef = useRef(null);
   const [selectedTechniqueExercise, setSelectedTechniqueExercise] = useState(null);
   const [techniquePrepCountdown, setTechniquePrepCountdown] = useState(null);
@@ -9429,6 +9437,181 @@ export default function MemberPortalPage({
       gymConfig?.suspended === true
   );
 
+  const openBugReportModal = (origin = 'login') => {
+    const prefillPhone =
+      origin === 'inicio'
+        ? String(member?.telefono || member?.phone || whatsappInput || '').trim()
+        : String(whatsappInput || '').trim();
+    setBugReportOrigin(origin);
+    setBugReportPhone(prefillPhone);
+    setBugReportDesc('');
+    setBugReportError('');
+    setBugReportSuccess('');
+    setBugReportModalOpen(true);
+  };
+
+  const handleSubmitBugReport = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (bugReportSending) return;
+    const cleanDesc = String(bugReportDesc || '').trim();
+    if (cleanDesc.length < 8) {
+      setBugReportError('Describe qué ocurrió con al menos 8 caracteres.');
+      return;
+    }
+    const cleanPhone = String(bugReportPhone || '').trim();
+    const cleanName = String(member?.nombre || member?.name || '').trim();
+    const routeTag = bugReportOrigin === 'inicio' ? '/mi-gym (Inicio)' : '/mi-gym (Login)';
+    const contactLine = [
+      cleanName ? `Socio: ${cleanName}` : '',
+      cleanPhone ? `Tel: ${cleanPhone}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    setBugReportSending(true);
+    setBugReportError('');
+    setBugReportSuccess('');
+    try {
+      const targetGymId = resolveCloudGymFilterId(
+        member?.gym_id || remoteGym?.id || gymId || 'default'
+      );
+      const res = await createSupportTicketInCloud({
+        gymId: targetGymId,
+        gymName: effectiveGymName || 'BLACK HORSE',
+        route: routeTag,
+        category: 'falla',
+        title: cleanPhone
+          ? `Falla en /mi-gym (${cleanPhone})`
+          : 'Falla reportada en /mi-gym',
+        message: contactLine ? `${contactLine}\n${cleanDesc}` : cleanDesc,
+      });
+      if (!res?.ok) {
+        setBugReportError(
+          res?.message || 'No se pudo enviar el reporte. Verifica tu conexión e intenta de nuevo.'
+        );
+        return;
+      }
+      setBugReportSuccess('✓ Reporte enviado. Nuestro equipo técnico ya lo recibió en Soporte.');
+      setBugReportDesc('');
+    } finally {
+      setBugReportSending(false);
+    }
+  };
+
+  const renderBugReportModal = () => {
+    if (!bugReportModalOpen) return null;
+    const modalNode = (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Reportar falla"
+        onClick={() => !bugReportSending && setBugReportModalOpen(false)}
+        style={{
+          paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
+          paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+        }}
+        className="fixed inset-0 z-[135] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-[bhFadeUp_0.24s_cubic-bezier(0.16,1,0.3,1)]"
+      >
+        <form
+          onSubmit={handleSubmitBugReport}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#0D0E12] text-white p-5 sm:p-6 space-y-4 shadow-2xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3 className="text-base font-black tracking-tight text-white">
+                Reportar una falla
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Se enviará directo al equipo de soporte técnico.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={bugReportSending}
+              onClick={() => setBugReportModalOpen(false)}
+              aria-label="Cerrar reporte"
+              className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                Teléfono {bugReportOrigin === 'login' ? '(opcional)' : ''}
+              </label>
+              <input
+                type="tel"
+                value={bugReportPhone}
+                onChange={(e) => setBugReportPhone(e.target.value)}
+                placeholder="Ej. 971 123 4567"
+                style={{ colorScheme: 'dark' }}
+                className="w-full rounded-xl border border-white/12 bg-[#09090b] px-3.5 py-2.5 text-sm font-mono text-white placeholder-zinc-500 focus:border-[var(--bh-accent)] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                Descripción de la falla
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={bugReportDesc}
+                onChange={(e) => {
+                  setBugReportDesc(e.target.value);
+                  if (bugReportError) setBugReportError('');
+                }}
+                placeholder="Cuéntanos qué pasó o en qué pantalla tuviste problema..."
+                style={{ colorScheme: 'dark' }}
+                className="w-full rounded-xl border border-white/12 bg-[#09090b] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[var(--bh-accent)] focus:outline-none resize-none"
+              />
+            </div>
+          </div>
+
+          {bugReportError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-500/55 bg-red-950/60 px-3.5 py-2 text-xs font-semibold text-red-200"
+            >
+              {bugReportError}
+            </div>
+          )}
+
+          {bugReportSuccess && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-200"
+            >
+              {bugReportSuccess}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={bugReportSending}
+              onClick={() => setBugReportModalOpen(false)}
+              className="rounded-2xl border border-white/15 bg-white/[0.05] py-3 text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+            >
+              {bugReportSuccess ? 'Cerrar' : 'Cancelar'}
+            </button>
+            <button
+              type="submit"
+              disabled={bugReportSending || Boolean(bugReportSuccess)}
+              className="rounded-2xl bg-[#DC2626] hover:bg-red-700 disabled:opacity-45 py-3 text-xs font-black text-white cursor-pointer"
+            >
+              {bugReportSending ? 'Enviando...' : 'Enviar reporte'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+    return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+  };
+
   if (isPortalGymSuspended) {
     return (
       <div
@@ -9592,23 +9775,31 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {liveLockStatus.locked && (
+            {liveLockStatus.locked ? (
               <div
                 role="status"
-                className="rounded-xl border border-amber-500/60 bg-amber-950/60 px-3.5 py-2.5 text-xs font-semibold text-amber-200"
+                className="rounded-xl border border-amber-500/55 bg-amber-950/60 px-3.5 py-2.5 text-xs font-semibold text-amber-200 space-y-1"
               >
-                Bloqueo activo en <strong>Portal Móvil de Socios (/mi-gym)</strong> para este teléfono: restan{' '}
-                <span className="font-mono font-bold text-white">{formatCountdown(liveLockStatus.remainingMs)}</span>.
+                <div>
+                  Demasiados intentos fallidos. Intenta de nuevo en{' '}
+                  <span className="font-mono font-bold text-white">
+                    {formatCountdown(liveLockStatus.remainingMs)}
+                  </span>
+                  .
+                </div>
+                <div className="text-[11px] text-amber-100/90 font-medium">
+                  Si olvidaste tu PIN, pídelo en recepción.
+                </div>
               </div>
-            )}
-
-            {authError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-500/70 bg-red-950/60 px-3.5 py-2.5 text-xs font-semibold text-red-200"
-              >
-                {authError}
-              </div>
+            ) : (
+              authError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-500/70 bg-red-950/60 px-3.5 py-2.5 text-xs font-semibold text-red-200"
+                >
+                  {authError}
+                </div>
+              )
             )}
 
             <div>
@@ -9620,6 +9811,7 @@ export default function MemberPortalPage({
                 value={whatsappInput}
                 onChange={(e) => setWhatsappInput(e.target.value)}
                 placeholder="Ej. 971 116 0394"
+                style={{ colorScheme: 'dark' }}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-base font-mono text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
               />
             </div>
@@ -9635,6 +9827,7 @@ export default function MemberPortalPage({
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
+                style={{ colorScheme: 'dark' }}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-lg font-mono tracking-widest text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
               />
               <p className="text-[11px] text-zinc-400 mt-1">
@@ -9649,6 +9842,16 @@ export default function MemberPortalPage({
             >
               {isLoggingIn ? 'Verificando...' : 'Entrar a mi portal'}
             </button>
+
+            <div className="pt-0.5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => openBugReportModal('login')}
+                className="text-xs font-medium text-zinc-400 hover:text-zinc-200 underline decoration-white/20 underline-offset-4 transition cursor-pointer"
+              >
+                ¿Problemas para entrar? Reportar falla
+              </button>
+            </div>
           </form>
 
           <a
@@ -9677,6 +9880,7 @@ export default function MemberPortalPage({
         <footer className="text-center text-xs font-mono text-zinc-500 pt-4">
           {effectiveGymName} · {effectiveGymSlogan}
         </footer>
+        {renderBugReportModal()}
       </div>
     );
   }
@@ -12357,6 +12561,17 @@ export default function MemberPortalPage({
 
             {/* 2. Muro del gym (Feed general paginado de 10 en 10) */}
             {renderWorkoutWallSection({ mode: 'inicio' })}
+
+            {/* Botón discreto de soporte / reporte de fallas */}
+            <div className="pt-2 pb-1 flex justify-center">
+              <button
+                type="button"
+                onClick={() => openBugReportModal('inicio')}
+                className="text-xs font-medium text-zinc-400 hover:text-zinc-200 underline decoration-white/20 underline-offset-4 transition cursor-pointer"
+              >
+                ¿Encontraste alguna falla? Repórtala
+              </button>
+            </div>
           </div>
         )}
 
@@ -21136,6 +21351,8 @@ export default function MemberPortalPage({
             ? createPortal(lightboxNode, document.body)
             : lightboxNode;
         })()}
+
+      {renderBugReportModal()}
 
       {/* Modal ⓘ Consejos y Nutrición según Objetivo */}
       {coachTipsModalOpen && (

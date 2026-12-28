@@ -38,7 +38,7 @@ export const EXERCISE_ALIAS_GROUPS = [
   ['press inclinado con barra', 'incline bench press', 'press inclinado smith'],
   ['press inclinado en maquina hammer', 'press inclinado hammer', 'hammer inclinado'],
   ['press de pecho en maquina', 'chest press', 'press convergente', 'hammer pecho'],
-  ['aperturas en maquina peck deck', 'aperturas en maquina', 'peck deck', 'pec deck', 'mariposa', 'chest fly'],
+  ['aperturas en maquina peck deck', 'aperturas en maquina', 'peck deck', 'pec deck', 'pec fly', 'mariposa', 'chest fly'],
   ['cruce de poleas altas', 'cruce de poleas', 'cable crossover', 'cruces en polea', 'poleas pecho'],
   ['jalon al pecho', 'jalon al pecho agarre ancho', 'jalon', 'lat pulldown', 'jalon dorsal', 'polea al pecho', 'pulldown'],
   ['dominadas', 'pull ups', 'pullups', 'barra dominadas', 'jalon asistido'],
