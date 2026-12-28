@@ -114,19 +114,20 @@ const COACH_PUBLIC_COLUMNS =
 
 async function applyPortalSupabaseSession(
   session?: { access_token?: string; refresh_token?: string } | null
-): Promise<void> {
+): Promise<boolean> {
   const client = getSupabaseClient();
-  if (!client?.auth?.setSession) return;
+  if (!client?.auth?.setSession) return false;
   const accessToken = String(session?.access_token || '').trim();
   const refreshToken = String(session?.refresh_token || '').trim();
-  if (!accessToken || !refreshToken) return;
+  if (!accessToken || !refreshToken) return false;
   try {
-    await client.auth.setSession({
+    const { data, error } = await client.auth.setSession({
       access_token: accessToken,
       refresh_token: refreshToken,
     });
+    return !error && Boolean(data?.session?.access_token || accessToken);
   } catch {
-    // non-blocking session attach
+    return false;
   }
 }
 
@@ -8772,6 +8773,8 @@ export async function verifyStaffPinInCloud({
   locked?: boolean;
   coach?: Record<string, any>;
   token?: string;
+  refreshToken?: string;
+  sessionStatus?: string;
   message?: string;
 }> {
   const cleanId = String(coachId || '').trim();
@@ -8790,11 +8793,24 @@ export async function verifyStaffPinInCloud({
   if (endpointRes.reachable) {
     const data = endpointRes.data || {};
     if (data?.ok && data?.coach) {
-      await applyPortalSupabaseSession(data.session);
+      const accessToken = String(data.session?.access_token || '').trim();
+      const refreshToken = String(data.session?.refresh_token || '').trim();
+      if (accessToken && refreshToken) {
+        await applyPortalSupabaseSession(data.session);
+      }
+      if (accessToken && typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem('jso_staff_access_token', accessToken);
+        } catch {
+          // ignore storage error
+        }
+      }
       return {
         ok: true,
         coach: hydrateCoachRow(data.coach),
-        token: String(data.session?.access_token || ''),
+        token: accessToken,
+        refreshToken,
+        sessionStatus: String(data.sessionStatus || ''),
       };
     }
     return {

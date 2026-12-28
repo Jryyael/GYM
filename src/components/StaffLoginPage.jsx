@@ -245,7 +245,12 @@ export default function StaffLoginPage({
           [activeGymId]: rows,
         }));
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!active) return;
+        setCloudStaffByGym((prev) =>
+          prev[activeGymId] === undefined ? { ...prev, [activeGymId]: [] } : prev
+        );
+      })
       .finally(() => {
         if (active) setIsLoadingStaff(false);
       });
@@ -309,16 +314,22 @@ export default function StaffLoginPage({
     );
 
     const cloudNamesSet = new Set(
-      mappedCloudStaff.map((c) => String(c.nombre || '').trim().toLowerCase())
+      mappedCloudStaff.map((c) => String(c.nombre || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const cloudPhonesSet = new Set(
+      mappedCloudStaff.map((c) => normalizarTelefono(c.telefono || '')).filter((p) => p.length === 10)
     );
     const seenIds = new Set();
     const merged = [];
 
     [...mappedCloudStaff, ...scopedDefaultUsers].forEach((u) => {
       if (!u || seenIds.has(u.id)) return;
-      // Si el seed USR-COACH choca por nombre con un coach real en nube, priorizar el de Supabase con su PIN real
-      if (u.id === 'USR-COACH' && cloudNamesSet.has(String(u.nombre || '').trim().toLowerCase())) {
-        return;
+      if (u.source !== 'cloud_coach') {
+        const uName = String(u.nombre || '').trim().toLowerCase();
+        const uPhone = normalizarTelefono(u.telefono || '');
+        if ((uName && cloudNamesSet.has(uName)) || (uPhone.length === 10 && cloudPhonesSet.has(uPhone))) {
+          return;
+        }
       }
       seenIds.add(u.id);
       merged.push(u);
@@ -327,14 +338,17 @@ export default function StaffLoginPage({
     return merged;
   }, [cloudStaffByGym, activeGymId, activeGymObj, isDefaultGym, gymState?.users]);
 
+  const isCloudStaffPending =
+    isSupabaseConfigured() && cloudStaffByGym[activeGymId] === undefined;
   const [selectedStaffId, setSelectedStaffId] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Al cambiar lista de staff o gimnasio, sincronizar selección automáticamente
+  // Esperar carga inicial de nube antes de seleccionar tarjeta para evitar que el foco salte de lado al cargar mappedCloudStaff
   useEffect(() => {
+    if (isCloudStaffPending) return;
     if (staffRoster.length === 0) {
       setSelectedStaffId('');
       return;
@@ -342,7 +356,7 @@ export default function StaffLoginPage({
     if (!staffRoster.some((u) => u.id === selectedStaffId)) {
       setSelectedStaffId(staffRoster[0].id);
     }
-  }, [staffRoster, selectedStaffId]);
+  }, [staffRoster, selectedStaffId, isCloudStaffPending]);
 
   // Register gym fields
   const [nombreGym, setNombreGym] = useState('');
@@ -444,6 +458,39 @@ export default function StaffLoginPage({
         verifiedRemotely,
       });
       const loggedUser = res.user || effectiveTargetUser;
+
+      let effectiveAuthProvider =
+        targetUser.source === 'cloud_coach'
+          ? remoteToken
+            ? 'supabase'
+            : 'cloud_pin'
+          : 'local_pin';
+
+      if (!remoteToken && isSupabaseConfigured()) {
+        try {
+          const client = getSupabaseClient();
+          const sessRes = await client?.auth?.getSession?.();
+          const existingSession = sessRes?.data?.session;
+          const existingRole = String(existingSession?.user?.app_metadata?.bh_role || '')
+            .trim()
+            .toLowerCase();
+          if (existingSession?.access_token && existingRole !== 'member') {
+            remoteToken = String(existingSession.access_token);
+            effectiveAuthProvider = 'supabase';
+          }
+        } catch {
+          // ignore session lookup fallback
+        }
+      }
+
+      if (remoteToken && typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem('jso_staff_access_token', remoteToken);
+        } catch {
+          // ignore storage error
+        }
+      }
+
       const saved = saveStaffSession({
         userId: loggedUser.id,
         email: loggedUser.email || '',
@@ -452,12 +499,7 @@ export default function StaffLoginPage({
         gym_id: activeGymId,
         nombreGym: activeGymDisplayName,
         token: remoteToken,
-        authProvider:
-          targetUser.source === 'cloud_coach'
-            ? remoteToken
-              ? 'supabase'
-              : 'cloud_pin'
-            : 'local_pin',
+        authProvider: effectiveAuthProvider,
       });
       onAuthSuccess?.({
         session: saved,
@@ -828,10 +870,10 @@ export default function StaffLoginPage({
   };
 
   return (
-    <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
+    <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
       <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 max-w-full flex items-center gap-2.5 overflow-hidden">
+          <div className="min-w-0 min-h-[36px] max-w-full flex items-center gap-2.5 overflow-hidden">
             {activeGymLogoUrl ? (
               <BlackHorseLogo
                 variant="auto"
@@ -902,12 +944,12 @@ export default function StaffLoginPage({
         </div>
       </header>
 
-      {/* Main Centered Auth Container */}
-      <main className="w-full max-w-2xl mx-auto my-6 sm:my-8 px-4 space-y-4">
+      {/* Main Centered Auth Container (top-anchored so async roster updates never bounce vertically) */}
+      <main className="w-full max-w-2xl mx-auto flex-1 pt-6 sm:pt-10 pb-6 px-4 space-y-4">
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-7 shadow-sm space-y-5">
           <div className="flex flex-col items-center text-center space-y-2.5">
             {activeGymLogoUrl && (
-              <div className="max-w-full rounded-2xl bg-[#09090B] px-4 py-2.5 shadow-sm overflow-hidden flex items-center justify-center">
+              <div className="max-w-full min-h-[60px] rounded-2xl bg-[#09090B] px-4 py-2.5 shadow-sm overflow-hidden flex items-center justify-center">
                 <BlackHorseLogo
                   variant="auto"
                   brandName={activeGymDisplayName}
@@ -1026,10 +1068,18 @@ export default function StaffLoginPage({
 
                 {staffAuthMethod === 'pin' ? (
                   <form onSubmit={handlePinLoginSubmit} className="space-y-3.5">
-                    <div className="max-h-64 overflow-y-auto pr-1 space-y-2">
-                      {isLoadingStaff && staffRoster.length === 0 ? (
-                        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-xs font-semibold text-neutral-500 text-center">
-                          Cargando personal de {activeGymDisplayName}...
+                    <div className="min-h-[136px] max-h-64 overflow-y-auto [scrollbar-gutter:stable] pr-1 space-y-2">
+                      {isCloudStaffPending || (isLoadingStaff && staffRoster.length === 0) ? (
+                        <div
+                          aria-label={`Cargando personal de ${activeGymDisplayName}`}
+                          className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                        >
+                          {[0, 1, 2].map((slot) => (
+                            <div
+                              key={slot}
+                              className="h-[58px] rounded-xl border border-neutral-200 bg-neutral-100/80 animate-pulse"
+                            />
+                          ))}
                         </div>
                       ) : staffRoster.length === 0 ? (
                         <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-3.5 py-3 text-xs text-neutral-600 text-center space-y-1">

@@ -870,8 +870,9 @@ export default function App() {
     if (!client?.auth?.onAuthStateChange) return undefined;
     const { data } = client.auth.onAuthStateChange((event, session) => {
       if (
-        (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') &&
-        session?.access_token
+        (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') &&
+        session?.access_token &&
+        String(session?.user?.app_metadata?.bh_role || '').trim().toLowerCase() !== 'member'
       ) {
         try {
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -1737,6 +1738,14 @@ export default function App() {
               commitGymState((prev) =>
                 (prev.members || []).length === 0 ? { ...prev, members: cachedList } : prev
               );
+            } else {
+              setCloudSyncBanner({
+                ok: false,
+                code: 'STAFF_AUTH_REQUIRED',
+                message:
+                  cloudData.message ||
+                  'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil en la nube.',
+              });
             }
           })
           .catch(() => {});
@@ -1786,13 +1795,12 @@ export default function App() {
         });
       });
       if (cloudData.membersAuthBlocked) {
-        setCloudSyncBanner({
-          ok: false,
-          code: 'STAFF_AUTH_REQUIRED',
-          message:
-            cloudData.message ||
-            'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil en la nube.',
-        });
+        if ((gymStateRef.current?.members || []).length > 0) {
+          setCloudSyncBanner({
+            ok: true,
+            message: `Modo PIN local activo (${(gymStateRef.current?.members || []).length} socios en caché local).`,
+          });
+        }
       } else {
         verifyCloudMembersCount(activeGymId).then((cntRes) => {
           if (!active) return;
@@ -4502,6 +4510,13 @@ export default function App() {
         ? 'default'
         : String(gym?.slug || resolvedGymId).trim().toLowerCase();
     setActiveTenantSlug(resolvedSlug);
+    if (session?.token && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem('jso_staff_access_token', String(session.token));
+      } catch {
+        // ignore storage errors
+      }
+    }
     setStaffSession(session);
     saveOperatorLock(false);
     setOperatorLocked(false);
