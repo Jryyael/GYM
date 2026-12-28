@@ -18,9 +18,11 @@ export const MOTION_ARCHETYPES = [
   { id: 'hip_thrust', label: 'Hip Thrust / Puente de glúteo', defaultTempo: 'Sube 1s · Pausa 1s', defaultZone: 'Glúteos', cameraView: 'side' },
   { id: 'glute_kickback', label: 'Patada de glúteo en polea / máquina', defaultTempo: 'Extiende 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'side' },
   { id: 'leg_extension', label: 'Extensión de cuádriceps', defaultTempo: 'Sube 1s · Baja 2s', defaultZone: 'Cuádriceps', cameraView: 'side' },
-  { id: 'leg_curl', label: 'Curl femoral', defaultTempo: 'Flexiona 1s · Baja 2s', defaultZone: 'Femoral', cameraView: 'side' },
+  { id: 'leg_curl', label: 'Curl femoral acostado', defaultTempo: 'Flexiona 1s · Baja 2s', defaultZone: 'Femoral', cameraView: 'side' },
+  { id: 'seated_leg_curl', label: 'Curl femoral sentado', defaultTempo: 'Baja 1s · Sube 2s', defaultZone: 'Femoral', cameraView: 'side' },
   { id: 'hip_abduction', label: 'Abducción / Aducción de cadera', defaultTempo: 'Abre 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'front' },
-  { id: 'calf_raise', label: 'Elevación de talones / Pantorrilla', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
+  { id: 'calf_raise', label: 'Pantorrilla parado en máquina / escalón', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
+  { id: 'seated_calf_raise', label: 'Pantorrilla sentado (Costurera)', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
   { id: 'core_crunch', label: 'Abdomen / Plancha / Core', defaultTempo: 'Contrae 1s · Controla 2s', defaultZone: 'Abdomen', cameraView: 'side' },
 ];
 
@@ -47,28 +49,52 @@ function cleanMotionText(raw = '') {
   }
 }
 
+function detectEquipmentFromName(normalizedName) {
+  if (!normalizedName) return null;
+  if (/\b(peso corporal|bodyweight|lagartijas?|planchas?|dominadas?|chin ups?|pull ups?|escalador[a-z]*|mountain climbers?|sissy|colgado)\b/.test(normalizedName)) {
+    return 'bodyweight';
+  }
+  if (/\b(mancuerna|mancuernas|dumbbell|dumbbells|kettlebell|pesa rusa|goblet)\b/.test(normalizedName)) {
+    return 'dumbbell';
+  }
+  if (/\b(polea|poleas|cuerda|cuerdas|jaula|cable|cables|tobillera|crossover|face ?pulls?|pull through)\b/.test(normalizedName)) {
+    return 'cable';
+  }
+  if (/\b(maquina|maquinas|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(normalizedName)) {
+    return 'machine';
+  }
+  if (/\b(barra|barras|barbell|olimpica|smith|scott|rueda)\b/.test(normalizedName)) {
+    return 'barbell';
+  }
+  if (/\b(fondos?|dips?|nordico|pike|flexion[a-z]*.*pecho|push ?ups?)\b/.test(normalizedName)) {
+    return 'bodyweight';
+  }
+  return null;
+}
+
+function detectEquipmentFromMeta(normalizedEquip) {
+  if (!normalizedEquip) return null;
+  if (/\b(peso corporal|bodyweight)\b/.test(normalizedEquip)) return 'bodyweight';
+  if (/\b(mancuerna|mancuernas|dumbbell|kettlebell|pesa rusa)\b/.test(normalizedEquip)) return 'dumbbell';
+  if (/\b(polea|cuerda|jaula|cable|tobillera|crossover|gironda)\b/.test(normalizedEquip)) return 'cable';
+  if (/\b(maquina|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(normalizedEquip)) return 'machine';
+  if (/\b(barra|barbell|olimpica|smith|scott)\b/.test(normalizedEquip)) return 'barbell';
+  return null;
+}
+
 function resolveEquipmentProp(exerciseObj, normalizedEquip, normalizedName) {
   const explicit = cleanMotionText(
     exerciseObj?.motionEquipment || exerciseObj?.motion_equipment || ''
   );
   if (VALID_EQUIPMENT_PROPS.has(explicit)) return explicit;
 
-  const combined = `${normalizedEquip} ${normalizedName}`;
-  if (/\b(peso corporal|bodyweight|lagartija|flexion|plancha|dominada|chin up|pull up|fondo|nordico|escalador|mountain climber|pike|sissy|colgado|abdominal isometrica)\b/.test(combined)) {
-    return 'bodyweight';
-  }
-  if (/\b(polea|cable|cuerda|tobillera|face pull|crossover|jalon|pull through|gironda)\b/.test(combined)) {
-    return 'cable';
-  }
-  if (/\b(mancuerna|dumbbell|kettlebell|pesa rusa|goblet)\b/.test(combined)) {
-    return 'dumbbell';
-  }
-  if (/\b(barra|barbell|olimpica|smith|scott|predicador|z|t bar|rueda)\b/.test(combined)) {
-    return 'barbell';
-  }
-  if (/\b(maquina|machine|peck deck|pec deck|pec fly|hammer|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(combined)) {
-    return 'machine';
-  }
+  // Prioridad estricta: el nombre del ejercicio siempre manda sobre valores por defecto
+  const fromName = detectEquipmentFromName(normalizedName);
+  if (fromName) return fromName;
+
+  const fromMeta = detectEquipmentFromMeta(normalizedEquip);
+  if (fromMeta) return fromMeta;
+
   return 'machine';
 }
 
@@ -88,8 +114,11 @@ function resolveActiveZoneLabel(normalizedMuscle, archetypeMeta) {
 }
 
 function detectArchetypeId(nName, nMuscle) {
-  // 1. Pantorrilla primero (ej. "Pantorrilla en prensa 45°" no debe caer en squat)
+  // 1. Pantorrilla primero (sentado/costurera vs parado)
   if (/\b(pantorrillas?|gemelos?|soleo|costurera|calves|calf|talon|talones)\b/.test(nName)) {
+    if (/\b(sentado|costurera|seated)\b/.test(nName)) {
+      return 'seated_calf_raise';
+    }
     return 'calf_raise';
   }
 
@@ -114,11 +143,15 @@ function detectArchetypeId(nName, nMuscle) {
     return 'hinge_deadlift';
   }
 
-  // 5. Extensión de cuádriceps & Curl femoral
+  // 5. Extensión de cuádriceps & Curl femoral (sentado vs acostado)
   if (/\b(extension[a-z]*.*cuadriceps?|extension de piernas?|leg extensions?)\b/.test(nName)) {
     return 'leg_extension';
   }
-  if (/\b(curl femoral|femoral.*nordico|leg curls?)\b/.test(nName)) {
+  if (/\b(curl femoral|femoral.*nordico|leg curls?)\b/.test(nName) ||
+      (/\b(femoral|isquio|hamstring)\b/.test(nName) && /\b(sentado|seated|acostado|tumbado|lying)\b/.test(nName))) {
+    if (/\b(sentado|seated)\b/.test(nName)) {
+      return 'seated_leg_curl';
+    }
     return 'leg_curl';
   }
 
@@ -141,7 +174,10 @@ function detectArchetypeId(nName, nMuscle) {
     return 'bicep_curl';
   }
 
-  // 9. Espalda: Jalón / Dominadas / Pull-over vs Remo
+  // 9. Espalda / Jalón horizontal (Facepull / Cuerda rostro / Remos / Jalón vertical)
+  if (/\b(face ?pulls?|cuerda rostro|posteriores?.*cuerda|jalon.*rostro|jalon.*cara)\b/.test(nName)) {
+    return 'seated_row';
+  }
   if (/\b(jalon[a-z]*|pulldowns?|dominadas?|pull ups?|chin ups?|pull over|pullovers?)\b/.test(nName)) {
     return 'lat_pulldown';
   }
@@ -149,8 +185,8 @@ function detectArchetypeId(nName, nMuscle) {
     return 'seated_row';
   }
 
-  // 10. Hombro: Elevaciones laterales / Face pull / Pájaros vs Press militar / Arnold / Pike
-  if (/\b(elevacion[a-z]* lateral[a-z]*|elevacion[a-z]* frontal[a-z]*|vuelos laterales|lateral raises?|front raises?|pajaros?|rear delts?|face pulls?)\b/.test(nName)) {
+  // 10. Hombro: Elevaciones laterales / Pájaros vs Press militar / Arnold / Pike
+  if (/\b(elevacion[a-z]* lateral[a-z]*|elevacion[a-z]* frontal[a-z]*|vuelos laterales|lateral raises?|front raises?|pajaros?|rear delts?)\b/.test(nName)) {
     return 'lateral_raise';
   }
   if (/\b(press militar|press.*hombros?|shoulder press|overhead press|arnold|pike push)\b/.test(nName)) {
