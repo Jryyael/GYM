@@ -14,6 +14,7 @@ export default function SafeImage({
   fallbackIcon = null,
   className = 'h-9 w-9 rounded-lg',
   imgClassName = 'object-cover',
+  style = undefined,
 }) {
   const [hasError, setHasError] = useState(false);
 
@@ -27,6 +28,7 @@ export default function SafeImage({
         src={src}
         alt={alt || fallbackLabel}
         onError={() => setHasError(true)}
+        style={style}
         className={`${className} ${imgClassName} border border-neutral-200 bg-neutral-100 shrink-0`}
       />
     );
@@ -35,6 +37,7 @@ export default function SafeImage({
   return (
     <div
       aria-label={alt || fallbackLabel}
+      style={style}
       className={`${className} border border-neutral-200 bg-neutral-100 text-neutral-700 flex items-center justify-center font-mono text-xs font-bold shrink-0 select-none`}
     >
       {fallbackIcon || getInitials(fallbackLabel || alt)}

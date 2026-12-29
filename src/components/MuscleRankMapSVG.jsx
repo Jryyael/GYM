@@ -1,4 +1,7 @@
 import React, { useId } from 'react';
+import { motion } from 'framer-motion';
+import bodyFrontWebp from '../assets/portal/body-front.webp';
+import bodyBackWebp from '../assets/portal/body-back.webp';
 
 function resolveRankMetalPalette(tierId = 'unranked') {
   const id = String(tierId || 'unranked').toLowerCase();
@@ -9,7 +12,7 @@ function resolveRankMetalPalette(tierId = 'unranked') {
       c2: '#A855F7',
       c3: '#38BDF8',
       stroke: '#F3E8FF',
-      glow: 'rgba(168, 85, 247, 0.55)',
+      glow: 'rgba(168, 85, 247, 0.72)',
       ranked: true,
     };
   }
@@ -20,7 +23,7 @@ function resolveRankMetalPalette(tierId = 'unranked') {
       c2: '#38BDF8',
       c3: '#0284C7',
       stroke: '#BAE6FD',
-      glow: 'rgba(56, 189, 248, 0.5)',
+      glow: 'rgba(56, 189, 248, 0.68)',
       ranked: true,
     };
   }
@@ -31,7 +34,7 @@ function resolveRankMetalPalette(tierId = 'unranked') {
       c2: '#FACC15',
       c3: '#B45309',
       stroke: '#FEF9C3',
-      glow: 'rgba(250, 204, 21, 0.52)',
+      glow: 'rgba(250, 204, 21, 0.7)',
       ranked: true,
     };
   }
@@ -42,7 +45,7 @@ function resolveRankMetalPalette(tierId = 'unranked') {
       c2: '#CBD5E1',
       c3: '#64748B',
       stroke: '#F1F5F9',
-      glow: 'rgba(226, 232, 240, 0.42)',
+      glow: 'rgba(226, 232, 240, 0.56)',
       ranked: true,
     };
   }
@@ -53,34 +56,41 @@ function resolveRankMetalPalette(tierId = 'unranked') {
       c2: '#F97316',
       c3: '#9A3412',
       stroke: '#FFEDD5',
-      glow: 'rgba(249, 115, 22, 0.48)',
+      glow: 'rgba(249, 115, 22, 0.65)',
       ranked: true,
     };
   }
   return {
     key: 'unranked',
-    c1: '#2A2D39',
-    c2: '#1D1F28',
-    c3: '#14151C',
-    stroke: 'rgba(255,255,255,0.16)',
-    glow: 'rgba(255,255,255,0.22)',
+    c1: '#EF4444',
+    c2: '#DC2626',
+    c3: '#7F1D1D',
+    stroke: 'rgba(255,255,255,0.45)',
+    glow: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.72)',
     ranked: false,
   };
 }
 
-const PALETTE_GRADIENT_SPECS = [
-  { key: 'diamond', c1: '#E9D5FF', c2: '#A855F7', c3: '#38BDF8' },
-  { key: 'platinum', c1: '#E0F2FE', c2: '#38BDF8', c3: '#0284C7' },
-  { key: 'gold', c1: '#FEF08A', c2: '#FACC15', c3: '#B45309' },
-  { key: 'silver', c1: '#F8FAFC', c2: '#CBD5E1', c3: '#64748B' },
-  { key: 'bronze', c1: '#FED7AA', c2: '#F97316', c3: '#9A3412' },
-  { key: 'unranked', c1: '#2A2D39', c2: '#1D1F28', c3: '#14151C' },
-];
+const CALLOUT_ANCHORS = {
+  frontal: {
+    Hombros: { ax: 196, ay: 94, midX: 222, midY: 66, endX: 238, endY: 54, align: 'right' },
+    Pecho: { ax: 168, ay: 102, midX: 214, midY: 66, endX: 236, endY: 52, align: 'right' },
+    Brazos: { ax: 92, ay: 132, midX: 62, midY: 94, endX: 54, endY: 66, align: 'left' },
+    Core: { ax: 158, ay: 146, midX: 214, midY: 108, endX: 236, endY: 84, align: 'right' },
+    Piernas: { ax: 171, ay: 225, midX: 218, midY: 192, endX: 236, endY: 168, align: 'right' },
+  },
+  posterior: {
+    Espalda: { ax: 166, ay: 112, midX: 214, midY: 74, endX: 236, endY: 54, align: 'right' },
+    Hombros: { ax: 196, ay: 95, midX: 224, midY: 66, endX: 240, endY: 52, align: 'right' },
+    Brazos: { ax: 91, ay: 130, midX: 60, midY: 94, endX: 54, endY: 66, align: 'left' },
+    Piernas: { ax: 168, ay: 204, midX: 218, midY: 174, endX: 236, endY: 152, align: 'right' },
+  },
+};
 
 /**
- * Escáner anatómico atlético 2D/3D-shaded de rangos musculares (`frontal` | `posterior`).
- * Renderiza topografía muscular detallada, plataforma holográfica circular bajo los pies
- * y brillo/pulso suave en la zona seleccionada sin superponer tarjetas sobre las piernas.
+ * Escáner anatómico 3D interactivo (`frontal` | `posterior`) sobre renders WebP 675x900 (`aspect-[3/4]`).
+ * Fusión radial orgánica sin caja, trazos anatómicos `color-dodge` preservando fibras 3D reales
+ * y callout técnico animado con resorte (`framer-motion`).
  */
 export default function MuscleRankMapSVG({
   view = 'frontal',
@@ -92,362 +102,300 @@ export default function MuscleRankMapSVG({
   const isFrontal = view !== 'posterior';
   const viewKey = isFrontal ? 'frontal' : 'posterior';
 
-  const selectedPalette = resolveRankMetalPalette(zoneRanks?.[selectedZone]?.tierId || 'unranked');
-  const activeBeamColor = selectedPalette.ranked ? selectedPalette.c2 : '#EF4444';
+  const selectedZoneInfo = zoneRanks?.[selectedZone] || {};
+  const selectedPalette = resolveRankMetalPalette(selectedZoneInfo?.tierId || 'unranked');
+  const activeColorHex = selectedPalette.ranked
+    ? selectedPalette.c2
+    : 'var(--bh-accent-bright, #EF4444)';
 
-  const getMuscleProps = (zoneKey) => {
-    const info = zoneRanks?.[zoneKey];
-    const pal = resolveRankMetalPalette(info?.tierId || 'unranked');
-    const isSelected = selectedZone === zoneKey;
+  const getZoneVisualStyle = (zoneKey) => {
+    const zInfo = zoneRanks?.[zoneKey];
+    const pal = resolveRankMetalPalette(zInfo?.tierId || 'unranked');
+    const isSel = selectedZone === zoneKey;
+    const isUnlocked = pal.ranked;
+    if (!isSel && !isUnlocked) return null;
 
+    const fillHex = isUnlocked ? pal.c2 : 'var(--bh-accent-bright, #EF4444)';
     return {
-      fill: `url(#bh-mgrad-${uid}-${viewKey}-${pal.key})`,
-      fillOpacity: isSelected ? 1 : pal.ranked ? 0.88 : 0.74,
-      stroke: isSelected ? (pal.ranked ? '#FFFFFF' : 'rgba(255,255,255,0.78)') : pal.stroke,
-      strokeWidth: isSelected ? 1.55 : 0.72,
+      fill: fillHex,
+      fillOpacity: isSel ? 0.66 : 0.34,
+      stroke: isSel ? (isUnlocked ? pal.stroke : 'var(--bh-accent-bright, #EF4444)') : pal.stroke,
+      strokeOpacity: isSel ? 0.72 : 0.28,
+      strokeWidth: isSel ? 1.2 : 0.55,
       strokeLinejoin: 'round',
       style: {
-        filter: isSelected
-          ? `drop-shadow(0 0 11px ${pal.ranked ? pal.glow : 'rgba(255,255,255,0.34)'})`
-          : pal.ranked
-          ? `drop-shadow(0 0 4px ${pal.glow})`
+        filter: isSel
+          ? `drop-shadow(0 0 8px ${isUnlocked ? pal.glow : 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.72)'})`
           : undefined,
       },
-      className: `cursor-pointer transition-[fill-opacity] duration-150 hover:brightness-115 ${
-        isSelected ? 'bh-muscle-active' : ''
-      }`,
-      onClick: () => onSelectMuscle?.(zoneKey),
+      className: `pointer-events-none transition-all duration-300 ${isSel ? 'bh-muscle-active' : ''}`,
     };
   };
 
+  const hitHandlers = (zoneKey) => ({
+    fill: 'transparent',
+    className: 'cursor-pointer',
+    onClick: () => onSelectMuscle?.(zoneKey),
+    'aria-label': `Seleccionar ${zoneKey}`,
+  });
+
+  const activeCallout = CALLOUT_ANCHORS[viewKey]?.[selectedZone] || null;
+  const active1RM = Number(selectedZoneInfo?.estimated1RM || 0);
+  const activeRankName = selectedZoneInfo?.rankName || 'Sin rango';
+
   return (
-    <svg
-      key={`muscle-scanner-${viewKey}`}
-      viewBox="0 0 240 442"
-      className="relative z-10 w-full max-w-[224px] h-auto select-none mx-auto"
+    <div
+      key={`muscle-3d-${viewKey}`}
+      className="relative w-full max-w-[286px] sm:max-w-[306px] aspect-[3/4] mx-auto select-none"
       role="img"
-      aria-label={`Modelo anatómico ${isFrontal ? 'frontal' : 'posterior'}`}
+      aria-label={`Modelo anatómico 3D ${isFrontal ? 'frontal' : 'posterior'}`}
     >
-      <defs>
-        <linearGradient id={`bh-body-shell-${uid}-${viewKey}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#202331" />
-          <stop offset="45%" stopColor="#131620" />
-          <stop offset="100%" stopColor="#090A10" />
-        </linearGradient>
-        <radialGradient id={`bh-platform-glow-${uid}-${viewKey}`} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor={activeBeamColor} stopOpacity="0.45" />
-          <stop offset="55%" stopColor={activeBeamColor} stopOpacity="0.16" />
-          <stop offset="100%" stopColor={activeBeamColor} stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id={`bh-ring-stroke-${uid}-${viewKey}`} x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="rgba(255,255,255,0.08)" />
-          <stop offset="50%" stopColor={activeBeamColor} stopOpacity="0.8" />
-          <stop offset="100%" stopColor="rgba(255,255,255,0.08)" />
-        </linearGradient>
-        {PALETTE_GRADIENT_SPECS.map((g) => (
-          <linearGradient
-            key={g.key}
-            id={`bh-mgrad-${uid}-${viewKey}-${g.key}`}
-            x1="0%"
-            y1="0%"
-            x2="100%"
-            y2="100%"
-          >
-            <stop offset="0%" stopColor={g.c1} />
-            <stop offset="50%" stopColor={g.c2} />
-            <stop offset="100%" stopColor={g.c3} />
-          </linearGradient>
-        ))}
-      </defs>
-
-      {/* Plataforma circular holográfica bajo los pies */}
-      <g aria-hidden="true">
-        <ellipse
-          cx="120"
-          cy="415"
-          rx="84"
-          ry="18"
-          fill={`url(#bh-platform-glow-${uid}-${viewKey})`}
-        />
-        <ellipse
-          cx="120"
-          cy="416"
-          rx="74"
-          ry="14"
-          fill="rgba(10,12,18,0.85)"
-          stroke={`url(#bh-ring-stroke-${uid}-${viewKey})`}
-          strokeWidth="1.4"
-        />
-        <ellipse
-          cx="120"
-          cy="415"
-          rx="54"
-          ry="9"
-          fill="none"
-          stroke="rgba(255,255,255,0.16)"
-          strokeWidth="0.75"
-          strokeDasharray="4 4"
-        />
-      </g>
-
-      {/* Rejilla biomecánica fina de escáner */}
-      <g opacity="0.16" stroke="rgba(255,255,255,0.22)" strokeWidth="0.6" strokeDasharray="3 5">
-        <line x1="120" y1="10" x2="120" y2="412" />
-        <line x1="28" y1="92" x2="212" y2="92" />
-        <line x1="36" y1="212" x2="204" y2="212" />
-        <line x1="48" y1="322" x2="192" y2="322" />
-      </g>
-
-      {/* Silueta atlética masculina 3D-shaded */}
-      <path
-        d="M120 14
-           C108 14 99 24 99 37
-           C99 47 105 56 110 60
-           L108 70
-           C90 74 64 82 54 97
-           C45 111 38 142 33 170
-           L26 213
-           C25 221 31 225 38 220
-           L53 176
-           L63 139
-           L68 174
-           C70 191 74 206 73 221
-           L66 284
-           C63 312 67 339 70 365
-           L73 406
-           L94 406
-           L98 338
-           L108 271
-           C112 251 115 242 120 242
-           C125 242 128 251 132 271
-           L142 338
-           L146 406
-           L167 406
-           L170 365
-           C173 339 177 312 174 284
-           L167 221
-           C166 206 170 191 172 174
-           L177 139
-           L187 176
-           L202 220
-           C209 225 215 221 214 213
-           L207 170
-           C202 142 195 111 186 97
-           C176 82 150 74 132 70
-           L130 60
-           C135 56 141 47 141 37
-           C141 24 132 14 120 14 Z"
-        fill={`url(#bh-body-shell-${uid}-${viewKey})`}
-        stroke="rgba(255,255,255,0.16)"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
+      {/* Halo ambiental tenue acorde al rango o skin de la zona elegida */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-10 top-12 bottom-12 rounded-full blur-3xl opacity-22 transition-colors duration-300"
+        style={{ backgroundColor: activeColorHex }}
       />
 
-      {/* Sombreado craneofacial y cuello atlético */}
-      <g aria-hidden="true" opacity="0.45">
-        <path
-          d="M111 60 Q120 64 129 60"
-          fill="none"
-          stroke="rgba(255,255,255,0.22)"
-          strokeWidth="0.9"
-          strokeLinecap="round"
+      {/* Render anatómico 3D con máscara elíptica que funde bordes orgánicamente */}
+      <div
+        className="relative h-full w-full overflow-hidden"
+        style={{
+          WebkitMaskImage:
+            'radial-gradient(ellipse 68% 82% at 50% 48%, #000 52%, transparent 98%)',
+          maskImage:
+            'radial-gradient(ellipse 68% 82% at 50% 48%, #000 52%, transparent 98%)',
+        }}
+      >
+        <img
+          src={isFrontal ? bodyFrontWebp : bodyBackWebp}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          className="h-full w-full object-contain pointer-events-none select-none"
         />
-        <path
-          d="M113 42 Q120 46 127 42"
-          fill="none"
-          stroke="rgba(255,255,255,0.15)"
-          strokeWidth="0.8"
-          strokeLinecap="round"
-        />
-      </g>
 
-      {isFrontal ? (
-        <g key="frontal-muscle-paths">
-          {/* Clavículas + esternón */}
-          <path
-            d="M93 78 Q120 86 147 78 M120 85 L120 130"
-            fill="none"
-            stroke="rgba(255,255,255,0.16)"
-            strokeWidth="1"
-            strokeLinecap="round"
-          />
+        {/* Capa de fibras anatómicas con mix-blend-mode: color-dodge para mantener relieve 3D */}
+        <svg
+          viewBox="0 0 300 400"
+          preserveAspectRatio="xMidYMid meet"
+          className="absolute inset-0 z-10 h-full w-full pointer-events-none"
+          style={{ mixBlendMode: 'color-dodge' }}
+        >
+          {isFrontal ? (
+            <g key={`frontal-fibers-${uid}`}>
+              {(() => {
+                const s = getZoneVisualStyle('Hombros');
+                return s ? (
+                  <>
+                    <path d="M115 83 C101 83 90 91 89 107 C97 112 108 109 114 98 Z" {...s} />
+                    <path d="M185 83 C199 83 210 91 211 107 C203 112 192 109 186 98 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Pecho');
+                return s ? (
+                  <>
+                    <path d="M116 88 C126 86 142 88 148 94 L148 117 C132 121 117 117 113 107 C112 100 113 92 116 88 Z" {...s} />
+                    <path d="M184 88 C174 86 158 88 152 94 L152 117 C168 121 183 117 187 107 C188 100 187 92 184 88 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Brazos');
+                return s ? (
+                  <>
+                    <path d="M91 114 C85 123 82 135 84 147 C90 149 98 142 101 129 C102 121 97 116 91 114 Z" {...s} />
+                    <path d="M209 114 C215 123 218 135 216 147 C210 149 202 142 199 129 C198 121 203 116 209 114 Z" {...s} />
+                    <path d="M83 151 C77 163 72 178 70 190 C75 192 81 183 87 169 C90 160 88 154 83 151 Z" {...s} />
+                    <path d="M217 151 C223 163 228 178 230 190 C225 192 219 183 213 169 C210 160 212 154 217 151 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Core');
+                return s ? (
+                  <>
+                    <path d="M133 122 L148 122 L148 137 L133 137 Z M152 122 L167 122 L167 137 L152 137 Z M133 140 L148 140 L148 156 L134 156 Z M152 140 L167 140 L166 156 L152 156 Z M135 159 L148 159 L148 177 L138 177 Z M152 159 L165 159 L162 177 L152 177 Z" {...s} />
+                    <path d="M121 127 C126 130 130 137 131 151 L132 174 C126 170 121 162 119 149 C118 140 119 132 121 127 Z" {...s} />
+                    <path d="M179 127 C174 130 170 137 169 151 L168 174 C174 170 179 162 181 149 C182 140 181 132 179 127 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Piernas');
+                return s ? (
+                  <>
+                    <path d="M112 191 C124 189 140 195 147 210 L140 264 C128 267 116 261 111 247 C108 228 108 208 112 191 Z" {...s} />
+                    <path d="M188 191 C176 189 160 195 153 210 L160 264 C172 267 184 261 189 247 C192 228 192 208 188 191 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+            </g>
+          ) : (
+            <g key={`posterior-fibers-${uid}`}>
+              {(() => {
+                const s = getZoneVisualStyle('Hombros');
+                return s ? (
+                  <>
+                    <path d="M113 84 C100 86 90 94 88 109 C96 113 107 109 113 99 Z" {...s} />
+                    <path d="M187 84 C200 86 210 94 212 109 C204 113 193 109 187 99 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Espalda');
+                return s ? (
+                  <>
+                    <path d="M134 70 C143 66 157 66 166 70 L180 88 C164 96 136 96 120 88 Z" {...s} />
+                    <path d="M113 94 C126 92 142 96 148 104 L148 156 C133 151 120 140 113 122 C109 110 110 100 113 94 Z" {...s} />
+                    <path d="M187 94 C174 92 158 96 152 104 L152 156 C167 151 180 140 187 122 C191 110 190 100 187 94 Z" {...s} />
+                    <path d="M142 144 L158 144 L156 172 L144 172 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Brazos');
+                return s ? (
+                  <>
+                    <path d="M90 114 C84 124 81 136 84 148 C91 149 98 141 101 129 C102 121 97 116 90 114 Z" {...s} />
+                    <path d="M210 114 C216 124 219 136 216 148 C209 149 202 141 199 129 C198 121 203 116 210 114 Z" {...s} />
+                    <path d="M83 151 C77 163 72 178 70 190 C76 191 82 183 87 169 C90 160 88 154 83 151 Z" {...s} />
+                    <path d="M217 151 C223 163 228 178 230 190 C224 191 218 183 213 169 C210 160 212 154 217 151 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+              {(() => {
+                const s = getZoneVisualStyle('Piernas');
+                return s ? (
+                  <>
+                    <path d="M114 178 C126 172 141 175 148 188 C145 207 131 216 116 210 C110 202 110 188 114 178 Z" {...s} />
+                    <path d="M186 178 C174 172 159 175 152 188 C155 207 169 216 184 210 C190 202 190 188 186 178 Z" {...s} />
+                    <path d="M115 216 C125 218 139 218 144 224 L137 266 C127 268 116 264 112 252 Z" {...s} />
+                    <path d="M185 216 C175 218 161 218 156 224 L163 266 C173 268 184 264 188 252 Z" {...s} />
+                    <path d="M113 280 C121 278 131 282 132 294 C131 310 126 326 117 326 C112 313 111 295 113 280 Z" {...s} />
+                    <path d="M187 280 C179 278 169 282 168 294 C169 310 174 326 183 326 C188 313 189 295 187 280 Z" {...s} />
+                  </>
+                ) : null;
+              })()}
+            </g>
+          )}
+        </svg>
 
-          {/* Hombros: Deltoides anterior, medio y fibras */}
-          <path
-            d="M78 81 C65 83 55 93 52 111 C60 116 71 113 77 102 C80 95 81 88 78 81 Z"
-            {...getMuscleProps('Hombros')}
-          />
-          <path
-            d="M162 81 C175 83 185 93 188 111 C180 116 169 113 163 102 C160 95 159 88 162 81 Z"
-            {...getMuscleProps('Hombros')}
-          />
-          <path
-            d="M62 93 L72 103 M178 93 L168 103"
-            fill="none"
-            stroke="rgba(255,255,255,0.18)"
-            strokeWidth="0.7"
-            strokeLinecap="round"
-            pointerEvents="none"
-          />
+        {/* Zonas táctiles interactivas exactas */}
+        <svg
+          viewBox="0 0 300 400"
+          preserveAspectRatio="xMidYMid meet"
+          className="absolute inset-0 z-20 h-full w-full"
+        >
+          {isFrontal ? (
+            <g key="frontal-hit-zones">
+              <ellipse cx="103" cy="95" rx="18" ry="18" {...hitHandlers('Hombros')} />
+              <ellipse cx="197" cy="95" rx="18" ry="18" {...hitHandlers('Hombros')} />
+              <rect x="112" y="86" width="76" height="33" rx="14" {...hitHandlers('Pecho')} />
+              <ellipse cx="91" cy="132" rx="14" ry="22" transform="rotate(18 91 132)" {...hitHandlers('Brazos')} />
+              <ellipse cx="209" cy="132" rx="14" ry="22" transform="rotate(-18 209 132)" {...hitHandlers('Brazos')} />
+              <ellipse cx="78" cy="171" rx="11" ry="21" transform="rotate(20 78 171)" {...hitHandlers('Brazos')} />
+              <ellipse cx="222" cy="171" rx="11" ry="21" transform="rotate(-20 222 171)" {...hitHandlers('Brazos')} />
+              <rect x="122" y="121" width="56" height="58" rx="16" {...hitHandlers('Core')} />
+              <ellipse cx="129" cy="227" rx="20" ry="40" {...hitHandlers('Piernas')} />
+              <ellipse cx="171" cy="227" rx="20" ry="40" {...hitHandlers('Piernas')} />
+            </g>
+          ) : (
+            <g key="posterior-hit-zones">
+              <path d="M112 72 L188 72 L176 168 L124 168 Z" {...hitHandlers('Espalda')} />
+              <ellipse cx="103" cy="95" rx="18" ry="18" {...hitHandlers('Hombros')} />
+              <ellipse cx="197" cy="95" rx="18" ry="18" {...hitHandlers('Hombros')} />
+              <ellipse cx="91" cy="130" rx="13" ry="21" transform="rotate(18 91 130)" {...hitHandlers('Brazos')} />
+              <ellipse cx="209" cy="130" rx="13" ry="21" transform="rotate(-18 209 130)" {...hitHandlers('Brazos')} />
+              <ellipse cx="78" cy="170" rx="11" ry="21" transform="rotate(20 78 170)" {...hitHandlers('Brazos')} />
+              <ellipse cx="222" cy="170" rx="11" ry="21" transform="rotate(-20 222 170)" {...hitHandlers('Brazos')} />
+              <ellipse cx="150" cy="196" rx="38" ry="22" {...hitHandlers('Piernas')} />
+              <ellipse cx="127" cy="242" rx="19" ry="30" {...hitHandlers('Piernas')} />
+              <ellipse cx="173" cy="242" rx="19" ry="30" {...hitHandlers('Piernas')} />
+              <ellipse cx="124" cy="303" rx="14" ry="27" {...hitHandlers('Piernas')} />
+              <ellipse cx="176" cy="303" rx="14" ry="27" {...hitHandlers('Piernas')} />
+            </g>
+          )}
+        </svg>
+      </div>
 
-          {/* Pecho: Pectorales mayor + haz clavicular */}
-          <path
-            d="M80 87 C92 82 110 86 118 96 L118 128 C100 134 83 128 77 115 C75 106 76 95 80 87 Z"
-            {...getMuscleProps('Pecho')}
-          />
-          <path
-            d="M160 87 C148 82 130 86 122 96 L122 128 C140 134 157 128 163 115 C165 106 164 95 160 87 Z"
-            {...getMuscleProps('Pecho')}
-          />
-          <path
-            d="M83 103 Q100 107 114 103 M157 103 Q140 107 126 103"
-            fill="none"
-            stroke="rgba(0,0,0,0.28)"
-            strokeWidth="0.8"
-            strokeLinecap="round"
-            pointerEvents="none"
-          />
+      {/* Callout técnico animado tipo despiece interactivo */}
+      {activeCallout && (
+        <div
+          key={`callout-${viewKey}-${selectedZone}`}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30"
+        >
+          <svg
+            viewBox="0 0 300 400"
+            preserveAspectRatio="xMidYMid meet"
+            className="absolute inset-0 h-full w-full overflow-visible"
+          >
+            <motion.circle
+              cx={activeCallout.ax}
+              cy={activeCallout.ay}
+              r="7.5"
+              fill="none"
+              stroke={activeColorHex}
+              strokeWidth="1.2"
+              initial={{ scale: 0.65, opacity: 0.85 }}
+              animate={{ scale: [0.9, 1.55, 0.9], opacity: [0.8, 0.2, 0.8] }}
+              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+            />
+            <circle
+              cx={activeCallout.ax}
+              cy={activeCallout.ay}
+              r="3.2"
+              fill="#FFFFFF"
+              stroke={activeColorHex}
+              strokeWidth="1.5"
+            />
+            <motion.path
+              d={`M ${activeCallout.ax} ${activeCallout.ay} L ${activeCallout.midX} ${activeCallout.midY} L ${activeCallout.endX} ${activeCallout.endY}`}
+              fill="none"
+              stroke={activeColorHex}
+              strokeOpacity="0.85"
+              strokeWidth="1.25"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={{ pathLength: 0, opacity: 0 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            />
+          </svg>
 
-          {/* Brazos: Bíceps + Braquial + Antebrazos */}
-          <path
-            d="M53 115 C47 128 44 144 47 159 C54 162 62 152 65 137 C66 127 61 119 53 115 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M187 115 C193 128 196 144 193 159 C186 162 178 152 175 137 C174 127 179 119 187 115 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M46 163 C40 177 35 196 34 213 C39 215 46 205 50 187 C53 177 52 167 46 163 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M194 163 C200 177 205 196 206 213 C201 215 194 205 190 187 C187 177 188 167 194 163 Z"
-            {...getMuscleProps('Brazos')}
-          />
-
-          {/* Core: 8-pack recto abdominal + serratos + oblicuos externos */}
-          <path
-            d="M101 134 L118 134 L118 151 L102 151 Z M122 134 L139 134 L138 151 L122 151 Z
-               M102 154 L118 154 L118 171 L103 171 Z M122 154 L138 154 L137 171 L122 171 Z
-               M103 174 L118 174 L118 191 L105 191 Z M122 174 L137 174 L135 191 L122 191 Z
-               M106 194 L118 194 L118 211 L110 211 Z M122 194 L134 194 L130 211 L122 211 Z"
-            {...getMuscleProps('Core')}
-          />
-          <path
-            d="M83 137 C90 140 96 149 97 167 L99 199 C91 194 82 183 80 166 C79 155 80 144 83 137 Z"
-            {...getMuscleProps('Core')}
-          />
-          <path
-            d="M157 137 C150 140 144 149 143 167 L141 199 C149 194 158 183 160 166 C161 155 160 144 157 137 Z"
-            {...getMuscleProps('Core')}
-          />
-
-          {/* Piernas: Cuádriceps (vasto lateral, recto femoral, vasto medial) + Pantorrillas */}
-          <path
-            d="M76 221 C88 219 105 227 113 243 L103 315 C91 319 79 312 73 295 C69 272 70 245 76 221 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M164 221 C152 219 135 227 127 243 L137 315 C149 319 161 312 167 295 C171 272 170 245 164 221 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M91 232 Q88 272 92 308 M149 232 Q152 272 148 308"
-            fill="none"
-            stroke="rgba(0,0,0,0.32)"
-            strokeWidth="0.9"
-            strokeLinecap="round"
-            pointerEvents="none"
-          />
-          <path
-            d="M75 330 C83 328 92 332 95 346 C94 365 88 381 80 381 C74 367 73 347 75 330 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M165 330 C157 328 148 332 145 346 C146 365 152 381 160 381 C166 367 167 347 165 330 Z"
-            {...getMuscleProps('Piernas')}
-          />
-        </g>
-      ) : (
-        <g key="posterior-muscle-paths">
-          {/* Trapecio superior + Deltoides posterior */}
-          <path
-            d="M104 69 C113 65 127 65 136 69 L151 88 C134 95 106 95 89 88 Z"
-            {...getMuscleProps('Hombros')}
-          />
-          <path
-            d="M78 82 C65 85 55 95 52 112 C61 116 72 112 77 101 Z"
-            {...getMuscleProps('Hombros')}
-          />
-          <path
-            d="M162 82 C175 85 185 95 188 112 C179 116 168 112 163 101 Z"
-            {...getMuscleProps('Hombros')}
-          />
-
-          {/* Espalda: Dorsales en V + romboides + erectores espinales */}
-          <path
-            d="M80 95 C94 93 111 97 118 106 L118 184 C102 178 88 164 80 140 C74 123 75 106 80 95 Z"
-            {...getMuscleProps('Espalda')}
-          />
-          <path
-            d="M160 95 C146 93 129 97 122 106 L122 184 C138 178 152 164 160 140 C166 123 165 106 160 95 Z"
-            {...getMuscleProps('Espalda')}
-          />
-          <path
-            d="M120 96 L120 185 M94 122 Q107 132 116 132 M146 122 Q133 132 124 132"
-            fill="none"
-            stroke="rgba(0,0,0,0.34)"
-            strokeWidth="0.9"
-            strokeLinecap="round"
-            pointerEvents="none"
-          />
-
-          {/* Brazos posteriores: Tríceps en herradura + Antebrazos */}
-          <path
-            d="M53 115 C47 129 45 145 47 160 C55 160 62 150 65 136 C66 126 61 119 53 115 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M187 115 C193 129 195 145 193 160 C185 160 178 150 175 136 C174 126 179 119 187 115 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M46 164 C40 178 35 196 34 213 C40 214 46 204 50 186 C53 176 52 168 46 164 Z"
-            {...getMuscleProps('Brazos')}
-          />
-          <path
-            d="M194 164 C200 178 205 196 206 213 C200 214 194 204 190 186 C187 176 188 168 194 164 Z"
-            {...getMuscleProps('Brazos')}
-          />
-
-          {/* Piernas posteriores: Glúteos, Isquiotibiales y Gemelos */}
-          <path
-            d="M78 198 C91 192 108 195 117 211 C114 234 98 244 80 238 C71 228 71 210 78 198 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M162 198 C149 192 132 195 123 211 C126 234 142 244 160 238 C169 228 169 210 162 198 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M78 245 C90 248 106 248 112 256 L103 314 C91 317 79 312 73 296 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M162 245 C150 248 134 248 128 256 L137 314 C149 317 161 312 167 296 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M75 327 C85 324 96 329 97 344 C96 362 90 378 80 378 C74 363 73 343 75 327 Z"
-            {...getMuscleProps('Piernas')}
-          />
-          <path
-            d="M165 327 C155 324 144 329 143 344 C144 362 150 378 160 378 C166 363 167 343 165 327 Z"
-            {...getMuscleProps('Piernas')}
-          />
-        </g>
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9, y: 4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 26, delay: 0.04 }}
+            style={{
+              left: `${(activeCallout.endX / 300) * 100}%`,
+              top: `${(activeCallout.endY / 400) * 100}%`,
+              borderColor: activeColorHex,
+              boxShadow: `0 6px 18px rgba(0,0,0,0.65), 0 0 14px ${selectedPalette.ranked ? selectedPalette.glow : 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.32)'}`,
+            }}
+            className={`absolute -translate-y-1/2 ${
+              activeCallout.align === 'left' ? '-translate-x-full -ml-1' : 'ml-1'
+            } rounded-xl border bg-[#0C0D12]/90 backdrop-blur-md px-2.5 py-1 text-left shadow-xl`}
+          >
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                className="h-1.5 w-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: activeColorHex }}
+              />
+              <span className="text-[10px] font-black tracking-tight text-white">
+                {selectedZone}
+              </span>
+            </div>
+            <div className="text-[9px] font-bold text-zinc-300 whitespace-nowrap bh-tabular leading-tight mt-0.5">
+              {activeRankName}
+              {active1RM > 0 ? ` · ${active1RM} kg` : ''}
+            </div>
+          </motion.div>
+        </div>
       )}
-    </svg>
+    </div>
   );
 }

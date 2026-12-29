@@ -9189,7 +9189,17 @@ export async function verifyStaffPinInCloud({
 }
 
 export function hydrateGymMachineRow(row: Record<string, any>) {
-  const isActive = row.is_active !== false;
+  const rawStateText = `${row.estado ?? ''} ${row.status ?? ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  const isMarkedBroken =
+    row.is_active === false ||
+    /\b(mantenimiento|broken|out_of_service|fuera de servicio|descompuesta|inactiva|inactive)\b/.test(
+      rawStateText
+    );
+  const isActive = !isMarkedBroken;
   const isExerciseFlag =
     row.is_exercise !== false &&
     row.is_exercise !== 'false' &&
@@ -9210,7 +9220,7 @@ export function hydrateGymMachineRow(row: Record<string, any>) {
     notas: row.notes ?? row.notas ?? '',
     is_active: isActive,
     is_exercise: isExercise,
-    estado: isActive ? 'activa' : 'mantenimiento',
+    estado: isActive ? 'activa' : String(row.estado || 'mantenimiento').trim(),
     equipment_type: String(row.equipment_type || '').trim(),
     status: String(row.status || (isActive ? 'operativa' : 'mantenimiento')).trim(),
     issue_note: String(row.issue_note || '').trim(),
@@ -11254,7 +11264,8 @@ export async function fetchLiveMemberPortalSnapshot({
 /**
  * Suscripción Realtime dedicada para `/mi-gym` (`supabase.channel('mobile-gym-realtime')`).
  * Escucha `postgres_changes` (`*`) en `public.members`, `public.checkins`,
- * `public.streak_roulettes`, `public.gym_coaches`, `public.member_routines` y `public.coach_requests`.
+ * `public.streak_roulettes`, `public.gym_coaches`, `public.member_routines`,
+ * `public.coach_requests`, `public.announcements` y `public.gym_machines`.
  */
 export function subscribeRealtimeMemberPortal(
   gymId = 'default',
@@ -11265,6 +11276,7 @@ export function subscribeRealtimeMemberPortal(
     oldRow: Record<string, any> | null;
     hydratedMember?: Record<string, any> | null;
     hydratedCheckin?: Record<string, any> | null;
+    hydratedMachine?: Record<string, any> | null;
   }) => void,
   memberId = ''
 ) {
@@ -11403,6 +11415,22 @@ export function subscribeRealtimeMemberPortal(
             eventType: String(payload?.eventType || ''),
             newRow: nextRow ? hydrateAnnouncementRow(nextRow) : null,
             oldRow,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_machines', filter: gymFilter },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'gym_machines',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+            hydratedMachine: nextRow ? hydrateGymMachineRow(nextRow) : null,
           });
         }
       )

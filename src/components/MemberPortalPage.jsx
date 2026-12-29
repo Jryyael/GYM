@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import MobileOfflineBanner from './MobileOfflineBanner';
 import {
   Activity,
@@ -91,6 +92,7 @@ import {
   fetchCommunityPostsFromCloud,
   fetchGlobalSponsoredPostsFromCloud,
   fetchGymBrandingFromCloud,
+  fetchGymMachinesFromCloud,
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
@@ -175,6 +177,8 @@ import {
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
 import { LeaguePodiumShowcase, RaffleShowcaseBanner } from './PortalCommunityShowcase';
+import CommunityAmbientCanvas from './CommunityAmbientCanvas';
+import VipSkinsArcCarousel from './VipSkinsArcCarousel';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
 import ExerciseMotionSVG from './ExerciseMotionSVG';
 import {
@@ -200,8 +204,21 @@ import AdaptivePromoImage from './AdaptivePromoImage';
 import ProGymTimerModal from './ProGymTimerModal';
 import SimpleRoutineBuilderModal from './SimpleRoutineBuilderModal';
 import MemberTemplatesHub from './MemberTemplatesHub';
-import MuscleFocusWireframeSVG, { resolveMuscleFocusFromPlan } from './MuscleFocusWireframeSVG';
-import { matchMaintenanceMachine } from '../utils/exerciseCatalog';
+import { resolveMuscleFocusFromPlan } from './MuscleFocusWireframeSVG';
+import machineChestWebp from '../assets/portal/machine-chest.webp';
+import machineLegsWebp from '../assets/portal/machine-legs.webp';
+import machineBackWebp from '../assets/portal/machine-back.webp';
+import machineArmsWebp from '../assets/portal/machine-arms.webp';
+import machineFullbodyWebp from '../assets/portal/machine-fullbody.webp';
+import { isMachineRowInMaintenance, matchMaintenanceMachine } from '../utils/exerciseCatalog';
+
+const HERO_MACHINE_WEBP_BY_FOCUS = {
+  chest: machineChestWebp,
+  lower: machineLegsWebp,
+  back: machineBackWebp,
+  arms_shoulders: machineArmsWebp,
+  full_cardio: machineFullbodyWebp,
+};
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
   DEFAULT_SAVED_TIMERS,
@@ -914,7 +931,7 @@ const VIP_SKIN_THEME_MAP = {
     label: 'Black Horse Pro',
     badgeIcon: '⚡',
     headerClass: 'border-white/30 bg-gradient-to-r from-[#18181B]/95 via-[#0F0F12]/95 to-[#1F0707]/95',
-    avatarRingClass: 'border-2 border-white ring-2 ring-[#E10600]/75 shadow-[0_0_16px_rgba(255,255,255,0.28)]',
+    avatarRingClass: 'border-2 border-[var(--bh-accent)] ring-2 ring-[var(--bh-accent)]/75 shadow-[0_0_16px_rgba(var(--bh-accent-rgb),0.45)]',
     avatarBgClass: 'bg-gradient-to-br from-zinc-800 to-black',
     nameClass: 'text-transparent bg-clip-text bg-gradient-to-r from-white via-zinc-100 to-red-400',
     badgeClass: 'border-white/40 bg-zinc-800/80 text-white',
@@ -922,8 +939,28 @@ const VIP_SKIN_THEME_MAP = {
     cardClass: 'border-white/30 bg-gradient-to-br from-[#18181B] via-[#111114] to-[#1A0808] shadow-[0_0_25px_rgba(255,255,255,0.08)]',
     dockGlassClass: 'border-white/22 bg-[#141418]/82 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)]',
     dockActiveTabClass: 'bg-white/16 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]',
-    dockQrBtnActiveClass: 'bg-white text-zinc-950 border-[#E10600]/70 shadow-[0_0_24px_rgba(255,255,255,0.28)]',
+    dockQrBtnActiveClass: 'bg-white text-zinc-950 border-[var(--bh-accent)]/70 shadow-[0_0_24px_rgba(var(--bh-accent-rgb),0.32)]',
     showCrown: false,
+  },
+};
+
+const INICIO_STAGGER_VARIANTS = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.045,
+      delayChildren: 0.01,
+    },
+  },
+};
+
+const INICIO_ITEM_VARIANTS = {
+  hidden: { opacity: 0, y: 10 },
+  show: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.14, ease: [0.16, 1, 0.3, 1] },
   },
 };
 
@@ -3833,7 +3870,15 @@ export default function MemberPortalPage({
         targetGymId,
         (evt) => {
         if (!active || !evt) return;
-        const { table, eventType, newRow, oldRow, hydratedMember, hydratedCheckin } = evt;
+        const {
+          table,
+          eventType,
+          newRow,
+          oldRow,
+          hydratedMember,
+          hydratedCheckin,
+          hydratedMachine,
+        } = evt;
 
         if (table === 'members') {
           if (eventType === 'DELETE' && oldRow?.id) {
@@ -3931,6 +3976,32 @@ export default function MemberPortalPage({
               }
             });
           }
+          return;
+        }
+
+        if (table === 'gym_machines') {
+          if (eventType === 'DELETE' && oldRow?.id) {
+            setRemoteMachines((prev) => (prev || []).filter((mc) => mc.id !== oldRow.id));
+          } else if (hydratedMachine?.id) {
+            if (newRow?.deleted_at || hydratedMachine.is_exercise === false) {
+              setRemoteMachines((prev) =>
+                (prev || []).filter((mc) => mc.id !== hydratedMachine.id)
+              );
+            } else {
+              setRemoteMachines((prev) => {
+                const list = Array.isArray(prev) ? prev : [];
+                const exists = list.some((mc) => mc.id === hydratedMachine.id);
+                return exists
+                  ? list.map((mc) => (mc.id === hydratedMachine.id ? hydratedMachine : mc))
+                  : [...list, hydratedMachine];
+              });
+            }
+          }
+          fetchGymMachinesFromCloud(targetGymId).then((mcRes) => {
+            if (active && mcRes?.ok && Array.isArray(mcRes.machines)) {
+              setRemoteMachines(mcRes.machines);
+            }
+          });
         }
       }, activeSession.memberId);
 
@@ -6152,10 +6223,8 @@ export default function MemberPortalPage({
           const enMantenimiento = Boolean(
             maintCheck.matched ||
               (matchedMachine
-                ? matchedMachine.is_active === false ||
-                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                    Number(matchedMachine.unidadesDisponibles) === 0
-                : ex?.enMantenimiento || ex?.machine?.is_active === false)
+                ? isMachineRowInMaintenance(matchedMachine)
+                : ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine))
           );
           const parsedVs = parseExerciseBiserieParts(rawName, ex?.reps);
           const isTri = parsedVs.isTriserie;
@@ -6262,7 +6331,7 @@ export default function MemberPortalPage({
             muscle_group: mc.zonaMuscular || mc.grupoMuscular || 'General',
             equipment_type: mc.zona || 'Máquina',
             machine_name: mc.name || mc.nombre || '',
-            is_active: mc.is_active !== false && mc.estado !== 'mantenimiento',
+            is_active: !isMachineRowInMaintenance(mc),
           }));
 
     // Prioridad 2: Motor vivo de 3 capas (`rpc_generate_daily_routine` con `fromLiveRpc: true`)
@@ -6345,10 +6414,8 @@ export default function MemberPortalPage({
           const enMantenimiento = Boolean(
             maintCheck.matched ||
               (matchedMachine
-                ? matchedMachine.is_active === false ||
-                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                    Number(matchedMachine.unidadesDisponibles) === 0
-                : ex?.enMantenimiento || ex?.machine?.is_active === false)
+                ? isMachineRowInMaintenance(matchedMachine)
+                : ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine))
           );
           return {
             uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
@@ -12974,6 +13041,7 @@ export default function MemberPortalPage({
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div
       style={activeSkinCssVars}
       className="relative min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
@@ -13069,18 +13137,20 @@ export default function MemberPortalPage({
                 <SafeImage
                   src={member.fotoUrl}
                   fallbackLabel={member?.nombre}
-                  className={`h-10 w-10 rounded-full shrink-0 object-cover ${
-                    activeVipSkinTheme
-                      ? activeVipSkinTheme.avatarRingClass
-                      : 'border-2 border-[var(--bh-accent)]/60 shadow-[0_0_16px_rgba(var(--bh-accent-rgb),0.26)]'
-                  }`}
+                  style={{
+                    borderColor: 'var(--bh-accent)',
+                    boxShadow: '0 0 16px rgba(var(--bh-accent-rgb), 0.36)',
+                  }}
+                  className="h-10 w-10 rounded-full shrink-0 object-cover border-2 bg-[#09090B]"
                 />
               ) : (
                 <div
-                  className={`h-10 w-10 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 ${
-                    activeVipSkinTheme
-                      ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
-                      : 'bg-white/[0.06] border-2 border-[var(--bh-accent)]/60'
+                  style={{
+                    borderColor: 'var(--bh-accent)',
+                    boxShadow: '0 0 16px rgba(var(--bh-accent-rgb), 0.32)',
+                  }}
+                  className={`h-10 w-10 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 border-2 ${
+                    activeVipSkinTheme ? activeVipSkinTheme.avatarBgClass : 'bg-white/[0.06]'
                   }`}
                 >
                   {firstName.slice(0, 2).toUpperCase()}
@@ -13150,56 +13220,33 @@ export default function MemberPortalPage({
 
           <div className="flex items-center shrink-0">
             {effectiveLogoUrl && !/black\s*horse|j\$o|default/i.test(String(effectiveGymName || '')) ? (
-              <BlackHorseLogo
-                variant="compact"
-                brandName={effectiveGymName}
-                slogan={effectiveGymSlogan}
-                logoUrl={effectiveLogoUrl}
-                primaryColor="var(--bh-accent)"
-                accentColor={portalTheme.brandAccent}
-                lightText
-                size="sm"
+              <img
+                src={effectiveLogoUrl}
+                alt={effectiveGymName || 'Logo del gimnasio'}
+                className="h-8 max-w-[110px] object-contain select-none"
               />
             ) : (
               <div className="flex flex-col items-end gap-1 select-none">
-                <div className="flex items-center gap-1.5">
-                  <svg
-                    viewBox="0 0 28 28"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] font-black tracking-[0.16em] text-white uppercase leading-none">
+                    BLACK
+                  </span>
+                  <span
                     aria-hidden="true"
-                    className="h-6 w-6 shrink-0"
-                  >
-                    <path
-                      d="M7 24L9.2 15.5L5.5 14L7.4 9.6L11.2 7.5L13.5 4L16.2 6.8L20.8 8.4L22.5 11.4L19.5 13.6L21.5 18.2L17.4 20.4L17 24H7Z"
-                      fill="rgba(var(--bh-accent-rgb), 0.16)"
-                      stroke="rgba(255,255,255,0.9)"
-                      strokeWidth="1.5"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M12.5 10.5L15.2 9.4M14 14.5L17.5 16"
-                      stroke="var(--bh-accent-bright)"
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <div className="text-right leading-none">
-                    <div className="text-[11px] font-black tracking-[0.14em] text-white uppercase">
-                      BLACK
-                    </div>
-                    <div className="text-[11px] font-black tracking-[0.14em] text-white uppercase mt-0.5">
-                      HORSE
-                    </div>
-                  </div>
+                    style={{ backgroundColor: 'var(--bh-accent-bright)' }}
+                    className="h-3.5 w-[2.5px] rounded-full"
+                  />
+                  <span className="text-[11px] font-black tracking-[0.16em] text-white uppercase leading-none">
+                    HORSE
+                  </span>
                 </div>
                 <span
                   aria-hidden="true"
                   style={{
                     backgroundColor: 'var(--bh-accent-bright)',
-                    boxShadow: '0 0 8px rgba(var(--bh-accent-rgb), 0.65)',
+                    boxShadow: '0 0 8px rgba(var(--bh-accent-rgb), 0.6)',
                   }}
-                  className="block h-[2.5px] w-full rounded-full"
+                  className="block h-[2px] w-full rounded-full opacity-85"
                 />
               </div>
             )}
@@ -13539,8 +13586,17 @@ export default function MemberPortalPage({
 
               return (
                 <div className="space-y-4">
+                <motion.div
+                  variants={INICIO_STAGGER_VARIANTS}
+                  initial="hidden"
+                  animate="show"
+                  className="space-y-4"
+                >
                   {/* 2) Franja única de 4 métricas (sin cuadros separados ni truncado) */}
-                  <section className="rounded-2xl bg-white/[0.03] border border-white/[0.08] grid grid-cols-4 divide-x divide-white/[0.08]">
+                  <motion.section
+                    variants={INICIO_ITEM_VARIANTS}
+                    className="rounded-2xl bg-white/[0.03] border border-white/[0.08] grid grid-cols-4 divide-x divide-white/[0.08]"
+                  >
                     {/* Columna 1: Membresía */}
                     <div className="px-1.5 sm:px-2.5 py-3 flex flex-col items-center justify-between gap-1 text-center">
                       <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-white/45 whitespace-nowrap">
@@ -13615,13 +13671,14 @@ export default function MemberPortalPage({
                     </div>
 
                     {/* Columna 4: Rango */}
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.96 }}
                       onClick={() => {
                         setActiveTab('rutinas');
                         setRoutineSubTab('rangos');
                       }}
-                      className="px-1.5 sm:px-2.5 py-3 flex flex-col items-center justify-between gap-1 text-center hover:bg-white/[0.03] transition bh-press cursor-pointer"
+                      className="px-1.5 sm:px-2.5 py-3 flex flex-col items-center justify-between gap-1 text-center hover:bg-white/[0.03] transition cursor-pointer"
                     >
                       <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-white/45 whitespace-nowrap">
                         RANGO
@@ -13643,11 +13700,14 @@ export default function MemberPortalPage({
                           strokeLinejoin="round"
                         />
                       </svg>
-                    </button>
-                  </section>
+                    </motion.button>
+                  </motion.section>
 
-                  {/* 3) Tarjeta protagonista asimétrica "TU RUTINA DE HOY" + Máquina 3D Isométrica */}
-                  <section className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#0B0C10]/95 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.06)]">
+                  {/* 3) Tarjeta protagonista asimétrica "TU RUTINA DE HOY" + Máquina 3D Wireframe */}
+                  <motion.section
+                    variants={INICIO_ITEM_VARIANTS}
+                    className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#0B0C10]/95 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.06)]"
+                  >
                     <div
                       aria-hidden="true"
                       style={{
@@ -13672,12 +13732,12 @@ export default function MemberPortalPage({
                         <div className="h-28 w-32 rounded-2xl bg-white/5 justify-self-end" />
                       </div>
                     ) : (
-                      <div className="relative grid grid-cols-[minmax(0,1fr)_134px] sm:grid-cols-[minmax(0,1fr)_154px] items-center gap-2">
+                      <div className="relative grid grid-cols-[minmax(0,1fr)_144px] sm:grid-cols-[minmax(0,1fr)_172px] items-center gap-1.5">
                         {/* Columna izquierda alineada estrictamente a la izquierda */}
                         <div className="text-left flex flex-col items-start min-w-0 z-10">
                           <span
                             style={{ color: 'var(--bh-accent-bright)' }}
-                            className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.14em]"
+                            className="inline-flex items-center gap-1 max-w-full text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.11em] whitespace-nowrap truncate"
                           >
                             <span>⚡</span>
                             <span>
@@ -13857,8 +13917,9 @@ export default function MemberPortalPage({
                                 />
                               </svg>
 
-                              <button
+                              <motion.button
                                 type="button"
+                                whileTap={{ scale: 0.96 }}
                                 onClick={() => {
                                   clearTodayOverrideWorkoutStorage();
                                   setActiveCustomTemplateId('');
@@ -13869,7 +13930,7 @@ export default function MemberPortalPage({
                                   setRoutineSubTab('entrenar');
                                   setWorkoutViewState('preview');
                                 }}
-                                className="bh-cta-skin bh-press mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
+                                className="bh-cta-skin mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
                               >
                                 <span
                                   aria-hidden="true"
@@ -13877,15 +13938,63 @@ export default function MemberPortalPage({
                                 />
                                 <Play className="relative h-3.5 w-3.5 fill-white shrink-0" />
                                 <span className="relative">Iniciar rutina</span>
-                              </button>
+                              </motion.button>
                             </>
                           )}
                         </div>
 
-                        {/* Columna derecha: máquina 3D isométrica dinámica */}
-                        <div className="flex items-center justify-end shrink-0">
-                          <MuscleFocusWireframeSVG focusKey={heroWireframeFocus} />
-                        </div>
+                        {/* Columna derecha: máquina 3D con transparencia alpha real y mask-image en color de skin */}
+                        {(() => {
+                          const heroMachineUrl =
+                            HERO_MACHINE_WEBP_BY_FOCUS[heroWireframeFocus] || machineFullbodyWebp;
+                          return (
+                            <motion.div
+                              key={heroWireframeFocus || 'default'}
+                              aria-hidden="true"
+                              initial={{ opacity: 0, scale: 0.9, y: 10 }}
+                              animate={{ opacity: 1, scale: 1, y: 0 }}
+                              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+                              className="relative flex items-center justify-center shrink-0 select-none w-44 h-44 sm:w-52 sm:h-52 -mr-5 sm:-mr-6 -my-4 pointer-events-none"
+                            >
+                              <div
+                                className="pointer-events-none absolute inset-4 rounded-full blur-2xl opacity-75"
+                                style={{
+                                  background:
+                                    'radial-gradient(circle at 50% 52%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.34) 0%, transparent 72%)',
+                                }}
+                              />
+                              <div
+                                className="bh-machine-float relative w-full h-full overflow-hidden"
+                                style={{
+                                  WebkitMaskImage: `url(${heroMachineUrl})`,
+                                  maskImage: `url(${heroMachineUrl})`,
+                                  WebkitMaskSize: 'contain',
+                                  maskSize: 'contain',
+                                  WebkitMaskRepeat: 'no-repeat',
+                                  maskRepeat: 'no-repeat',
+                                  WebkitMaskPosition: 'center',
+                                  maskPosition: 'center',
+                                }}
+                              >
+                                <div
+                                  className="absolute inset-0"
+                                  style={{
+                                    background:
+                                      'linear-gradient(145deg, var(--bh-accent-bright, #EF4444) 0%, var(--bh-accent, #DC2626) 58%, rgba(255,255,255,0.9) 100%)',
+                                  }}
+                                />
+                                <div
+                                  aria-hidden="true"
+                                  className="bh-machine-holo-sweep pointer-events-none absolute -inset-y-8 left-0 w-1/2"
+                                  style={{
+                                    background:
+                                      'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.9) 50%, transparent 100%)',
+                                  }}
+                                />
+                              </div>
+                            </motion.div>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -13924,10 +14033,13 @@ export default function MemberPortalPage({
                           : ''}
                       </p>
                     ) : null}
-                  </section>
+                  </motion.section>
 
                   {/* 4) Gráfica Semanal con curva luminosa spline SVG y nodos */}
-                  <section className="rounded-[24px] border border-white/[0.08] bg-[#0B0C10]/95 px-4 py-4 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-3">
+                  <motion.section
+                    variants={INICIO_ITEM_VARIANTS}
+                    className="rounded-[24px] border border-white/[0.08] bg-[#0B0C10]/95 px-4 py-4 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-3"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-sm font-black tracking-tight text-white">
@@ -14084,7 +14196,8 @@ export default function MemberPortalPage({
                         </div>
                       ))}
                     </div>
-                  </section>
+                  </motion.section>
+                </motion.div>
 
                   {/* Aviso de renovación compacto */}
                   {shouldShowRenewCta && (
@@ -14578,18 +14691,26 @@ export default function MemberPortalPage({
                   ].map((st) => {
                     const active = routineTabKey === st.id;
                     return (
-                      <button
+                      <motion.button
                         key={st.id}
                         type="button"
+                        whileTap={{ scale: 0.96 }}
                         onClick={() => setRoutineSubTab(st.id)}
-                        className={`rounded-xl py-2 px-1 text-xs transition-all duration-200 bh-press cursor-pointer truncate ${
+                        className={`relative rounded-xl py-2 px-1 text-xs transition-colors duration-200 cursor-pointer truncate ${
                           active
-                            ? 'bh-cta-skin text-white font-bold shadow-md'
+                            ? 'text-white font-bold'
                             : 'text-zinc-400 hover:text-white font-semibold'
                         }`}
                       >
-                        {st.label}
-                      </button>
+                        {active && (
+                          <motion.span
+                            layoutId="bh-routine-subtab-pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                            className="absolute inset-0 rounded-xl bh-cta-skin shadow-md"
+                          />
+                        )}
+                        <span className="relative z-10">{st.label}</span>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -15598,13 +15719,14 @@ export default function MemberPortalPage({
                                             const ssNote = extractValidExerciseNote(ssEx);
                                             const ssMaint = Boolean(
                                               ssEx?.enMantenimiento ||
-                                                ssEx?.machine?.is_active === false ||
-                                                (ssEx?.machine?.estado && ssEx.machine.estado !== 'activa')
+                                                isMachineRowInMaintenance(ssEx?.machine)
                                             );
                                             return (
                                               <div
                                                 key={ssEx?.uid || `prev-ss-item-${ssIdx}`}
-                                                className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                                                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 ${
+                                                  ssMaint ? 'bg-red-950/25' : ''
+                                                }`}
                                               >
                                                 <button
                                                   type="button"
@@ -15632,8 +15754,8 @@ export default function MemberPortalPage({
                                                     {(ssEx?.tempo || ssEx?.dropset || ssEx?.drop_set || ssMaint) && (
                                                       <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                                         {ssMaint && (
-                                                          <span className="rounded-full border border-amber-500/50 bg-amber-950/70 px-2 py-0.5 text-[9px] font-bold text-amber-200">
-                                                            ⚠️ Equipo en mantenimiento
+                                                          <span className="rounded-full border border-red-500/60 bg-red-950/80 px-2 py-0.5 text-[10px] font-black text-red-200">
+                                                            ⚠️ Máquina fuera de servicio
                                                           </span>
                                                         )}
                                                         {(ssEx?.dropset || ssEx?.drop_set) && (
@@ -15661,15 +15783,19 @@ export default function MemberPortalPage({
                                                 {((!activeCustomTemplate && !activeDayPlan?.isCustomTemplate) || ssMaint) && (
                                                   <button
                                                     type="button"
-                                                    aria-label={`Reemplazar ${ssName}`}
+                                                    aria-label={`Cambiar ${ssName}`}
                                                     onClick={() => handleSwapExercise(ssEx, ssIdx)}
-                                                    className={`h-7 w-7 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
+                                                    className={`shrink-0 bh-press cursor-pointer ${
                                                       ssMaint
-                                                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                                                        : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
+                                                        ? 'rounded-lg border border-red-400/60 bg-[#DC2626] hover:bg-[#EF4444] px-2.5 py-1 text-[10px] font-black text-white'
+                                                        : 'h-7 w-7 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center'
                                                     }`}
                                                   >
-                                                    <ArrowLeftRight className="h-3 w-3" />
+                                                    {ssMaint ? (
+                                                      <span>Cambiar ejercicio ahora</span>
+                                                    ) : (
+                                                      <ArrowLeftRight className="h-3 w-3" />
+                                                    )}
                                                   </button>
                                                 )}
                                               </div>
@@ -15692,14 +15818,16 @@ export default function MemberPortalPage({
                                       combo.kindLabel === 'Triserie' ? 'TRISERIE' : 'BISERIE';
                                     const comboNote = extractValidExerciseNote(ex);
                                     const comboMaint = Boolean(
-                                      ex?.enMantenimiento ||
-                                        ex?.machine?.is_active === false ||
-                                        (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                                      ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
                                     );
                                     return (
                                       <div
                                         key={ex?.uid || `prev-combo-${idx}`}
-                                        className="bh-glass rounded-2xl border-l-4 border-l-[var(--bh-accent)] overflow-hidden"
+                                        className={`bh-glass rounded-2xl border-l-4 ${
+                                          comboMaint
+                                            ? 'border-l-red-500 border border-red-500/50'
+                                            : 'border-l-[var(--bh-accent)]'
+                                        } overflow-hidden`}
                                       >
                                         <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.07] flex items-center justify-between gap-2">
                                           <div className="flex items-center gap-2 min-w-0">
@@ -15726,7 +15854,7 @@ export default function MemberPortalPage({
                                                 onClick={() => handleSwapExercise(ex, idx)}
                                                 className={`h-7 w-7 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
                                                   comboMaint
-                                                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                                    ? 'border-red-400/60 bg-red-500/20 text-red-200 hover:bg-red-500/35'
                                                     : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
                                                 }`}
                                               >
@@ -15736,14 +15864,14 @@ export default function MemberPortalPage({
                                           </div>
                                         </div>
                                         {comboMaint && (
-                                          <div className="px-3.5 py-1.5 bg-amber-950/50 border-b border-amber-500/30 flex items-center justify-between gap-2 text-[10px] font-bold text-amber-200">
-                                            <span>⚠️ Equipo en mantenimiento</span>
+                                          <div className="px-3.5 py-2 bg-red-950/70 border-b border-red-500/45 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-red-100">
+                                            <span>⚠️ Máquina fuera de servicio</span>
                                             <button
                                               type="button"
                                               onClick={() => handleSwapExercise(ex, idx)}
-                                              className="underline text-amber-100 hover:text-white cursor-pointer"
+                                              className="rounded-lg bg-[#DC2626] hover:bg-[#EF4444] px-2.5 py-1 text-[11px] font-black text-white bh-press cursor-pointer"
                                             >
-                                              Reemplazar
+                                              Cambiar ejercicio ahora
                                             </button>
                                           </div>
                                         )}
@@ -15815,17 +15943,28 @@ export default function MemberPortalPage({
                                   const numBadge = String(idx + 1).padStart(2, '0');
                                   const singleNote = extractValidExerciseNote(ex);
                                   const singleMaint = Boolean(
-                                    ex?.enMantenimiento ||
-                                      ex?.machine?.is_active === false ||
-                                      (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                                    ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
                                   );
                                   return (
                                     <div
                                       key={ex?.uid || `prev-ex-${idx}`}
-                                      className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
-                                        singleMaint ? 'border border-amber-500/40' : ''
+                                      className={`bh-glass rounded-2xl overflow-hidden ${
+                                        singleMaint ? 'border border-red-500/55 bg-red-950/20' : ''
                                       }`}
                                     >
+                                      {singleMaint && (
+                                        <div className="px-4 py-2 bg-red-950/75 border-b border-red-500/45 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-red-100">
+                                          <span>⚠️ Máquina fuera de servicio</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleSwapExercise(ex, idx)}
+                                            className="rounded-lg bg-[#DC2626] hover:bg-[#EF4444] px-2.5 py-1 text-[11px] font-black text-white bh-press cursor-pointer shrink-0"
+                                          >
+                                            Cambiar ejercicio ahora
+                                          </button>
+                                        </div>
+                                      )}
+                                      <div className="px-4 py-3 flex items-center justify-between gap-2.5">
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -15850,13 +15989,8 @@ export default function MemberPortalPage({
                                           <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
                                             {reps}
                                           </div>
-                                          {(ex?.tempo || ex?.dropset || ex?.drop_set || singleMaint) && (
+                                          {(ex?.tempo || ex?.dropset || ex?.drop_set) && (
                                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                              {singleMaint && (
-                                                <span className="rounded-full border border-amber-500/50 bg-amber-950/70 px-2 py-0.5 text-[9px] font-bold text-amber-200">
-                                                  ⚠️ Equipo en mantenimiento
-                                                </span>
-                                              )}
                                               {(ex?.dropset || ex?.drop_set) && (
                                                 <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
                                                   ⚡ DROPSET
@@ -15887,13 +16021,14 @@ export default function MemberPortalPage({
                                             onClick={() => handleSwapExercise(ex, idx)}
                                             className={`h-8 w-8 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
                                               singleMaint
-                                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                                ? 'border-red-400/60 bg-red-500/20 text-red-200 hover:bg-red-500/35'
                                                 : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
                                             }`}
                                           >
                                             <ArrowLeftRight className="h-3.5 w-3.5" />
                                           </button>
                                         )}
+                                      </div>
                                       </div>
                                     </div>
                                   );
@@ -16057,9 +16192,7 @@ export default function MemberPortalPage({
                         const isDone = status === 'hecho';
                         const isSkipped = status === 'saltado';
                         const isMaintenanceMachine = Boolean(
-                          ex?.enMantenimiento ||
-                            ex?.machine?.is_active === false ||
-                            (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                          ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
                         );
                         const isTargetBodyweight = isBodyweightExercise(ex, activeTargetName);
                         const loadSummaryEntry =
@@ -16675,14 +16808,14 @@ export default function MemberPortalPage({
                                     </span>
                                   )}
                                   {isMaintenanceMachine && (
-                                    <div className="w-full rounded-xl border border-amber-500/45 bg-amber-950/60 px-3 py-2 flex items-center justify-between gap-2 text-xs font-bold text-amber-200">
-                                      <span>⚠️ Equipo en mantenimiento</span>
+                                    <div className="w-full rounded-xl border border-red-500/60 bg-red-950/75 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-red-100 shadow-[0_0_20px_rgba(220,38,38,0.22)]">
+                                      <span>⚠️ Máquina fuera de servicio</span>
                                       <button
                                         type="button"
                                         onClick={() => handleSwapExercise(ex, safeIdx)}
-                                        className="rounded-lg bg-amber-400/20 border border-amber-400/40 px-2.5 py-1 text-[11px] font-black text-amber-100 hover:bg-amber-400/30 cursor-pointer shrink-0"
+                                        className="rounded-lg bg-[#DC2626] hover:bg-[#EF4444] px-3 py-1.5 text-[11px] font-black text-white bh-press cursor-pointer shrink-0"
                                       >
-                                        Reemplazar
+                                        Cambiar ejercicio ahora
                                       </button>
                                     </div>
                                   )}
@@ -18095,9 +18228,9 @@ export default function MemberPortalPage({
                     </div>
                   </section>
 
-                  {/* Escenario Silueta Anatómica SVG */}
-                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-4 sm:p-5 space-y-3.5">
-                    {/* Toggle Frontal | Posterior sin pastilla flotante descuadrada */}
+                  {/* Escenario Modelo Anatómico 3D */}
+                  <section className="relative overflow-hidden rounded-[28px] border border-white/[0.09] bg-[#0B0D12] p-4 sm:p-5 space-y-3.5 shadow-[0_18px_45px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]">
+                    {/* Toggle Frontal | Posterior con resorte */}
                     <div className="grid grid-cols-2 max-w-[230px] mx-auto gap-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
                       {[
                         { id: 'frontal', label: 'Frontal' },
@@ -18105,9 +18238,10 @@ export default function MemberPortalPage({
                       ].map((v) => {
                         const isActiveView = rankBodyView === v.id;
                         return (
-                          <button
+                          <motion.button
                             key={v.id}
                             type="button"
+                            whileTap={{ scale: 0.96 }}
                             onClick={() => {
                               setRankBodyView(v.id);
                               if (v.id === 'posterior' && (selectedRankZone === 'Pecho' || selectedRankZone === 'Core')) {
@@ -18116,39 +18250,26 @@ export default function MemberPortalPage({
                                 setSelectedRankZone('Pecho');
                               }
                             }}
-                            className={`rounded-xl py-1.5 text-xs transition-colors bh-press cursor-pointer ${
+                            className={`relative rounded-xl py-1.5 text-xs transition-colors cursor-pointer ${
                               isActiveView
-                                ? 'bg-white text-zinc-950 font-black shadow-sm'
+                                ? 'text-zinc-950 font-black'
                                 : 'text-zinc-400 hover:text-white font-semibold'
                             }`}
                           >
-                            {v.label}
-                          </button>
+                            {isActiveView && (
+                              <motion.span
+                                layoutId="bh-rangos-view-pill"
+                                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                                className="absolute inset-0 rounded-xl bg-white shadow-sm"
+                              />
+                            )}
+                            <span className="relative z-10">{v.label}</span>
+                          </motion.button>
                         );
                       })}
                     </div>
 
-                    {/* Indicador único de músculo activo y rango actual */}
-                    <div className="flex items-center justify-center">
-                      <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 text-[11px] font-bold text-zinc-200">
-                        <span
-                          aria-hidden="true"
-                          className="h-2 w-2 rounded-full shrink-0"
-                          style={{ backgroundColor: resolveTierDotColor(selectedZoneData?.tierId) }}
-                        />
-                        <span>{selectedRankZone}</span>
-                        <span className="text-zinc-500">·</span>
-                        <span className={selectedZoneData?.colorClasses?.accentText || 'text-zinc-400'}>
-                          {selectedZoneData?.rankName || 'Sin rango'}
-                        </span>
-                      </div>
-                    </div>
-
                     <div className="relative flex justify-center py-0.5">
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-10 top-6 bottom-6 rounded-full bg-radial from-white/[0.05] to-transparent blur-2xl"
-                      />
                       <MuscleRankMapSVG
                         view={rankBodyView}
                         zoneRanks={muscleRankOverview.zoneRanks}
@@ -18164,16 +18285,17 @@ export default function MemberPortalPage({
                       />
                     </div>
 
-                    {/* Grid compacto de 6 músculos con auto-giro inteligente */}
+                    {/* Grid 2x3 dark-luxury debajo de los pies */}
                     <div className="grid grid-cols-3 gap-2">
                       {MUSCLE_RANK_ZONES.map((mz) => {
                         const isSel = selectedRankZone === mz.id;
                         const zInfo = muscleRankOverview.zoneRanks?.[mz.id];
                         const dotHex = resolveTierDotColor(zInfo?.tierId);
                         return (
-                          <button
+                          <motion.button
                             key={mz.id}
                             type="button"
+                            whileTap={{ scale: 0.97 }}
                             onClick={() => {
                               setSelectedRankZone(mz.id);
                               if (mz.id === 'Espalda') {
@@ -18182,14 +18304,25 @@ export default function MemberPortalPage({
                                 setRankBodyView('frontal');
                               }
                             }}
-                            className={`rounded-2xl border py-2 px-2.5 text-left bh-press cursor-pointer ${
+                            style={
                               isSel
-                                ? 'border-white bg-white text-black font-bold shadow-[0_0_18px_rgba(255,255,255,0.2)]'
+                                ? {
+                                    backgroundColor: 'rgba(var(--bh-accent-rgb), 0.14)',
+                                    borderColor: 'var(--bh-accent)',
+                                    boxShadow: '0 0 18px rgba(var(--bh-accent-rgb), 0.24)',
+                                  }
+                                : undefined
+                            }
+                            className={`rounded-2xl border py-2 px-2.5 text-left transition-colors cursor-pointer ${
+                              isSel
+                                ? 'text-white font-black'
                                 : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-[11px] leading-tight truncate">{mz.label}</span>
+                              <span className="text-[11px] leading-tight truncate text-white">
+                                {mz.label}
+                              </span>
                               <span
                                 aria-hidden="true"
                                 className="h-2 w-2 rounded-full shrink-0"
@@ -18198,12 +18331,14 @@ export default function MemberPortalPage({
                             </div>
                             <div
                               className={`text-[9px] font-bold truncate mt-0.5 ${
-                                isSel ? 'text-zinc-700' : zInfo?.colorClasses?.accentText || 'text-zinc-500'
+                                isSel
+                                  ? zInfo?.colorClasses?.accentText || 'text-zinc-200'
+                                  : zInfo?.colorClasses?.accentText || 'text-zinc-500'
                               }`}
                             >
                               {zInfo?.rankName || 'Sin rango'}
                             </div>
-                          </button>
+                          </motion.button>
                         );
                       })}
                     </div>
@@ -19637,7 +19772,9 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (MINIMALISTA + MI MURO) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
+          <>
+          <CommunityAmbientCanvas active={activeTab === 'comunidad'} />
+          <div className={`relative z-10 space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
             {/* Nivel Superior: Pestañas underline minimalistas Ranking | Mi Muro (N) */}
             <div className="border-b border-white/10 grid grid-cols-2">
               <button
@@ -19693,28 +19830,34 @@ export default function MemberPortalPage({
                 {/* Selector compacto Este Mes | Histórico */}
                 <div className="flex items-center justify-between gap-2 px-1">
                   <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.03] p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setCommunityScope('mes')}
-                      className={`rounded-full px-3.5 py-1 transition-all bh-press cursor-pointer ${
-                        communityScope === 'mes'
-                          ? 'bg-white text-black font-bold'
-                          : 'font-semibold text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Este Mes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCommunityScope('historico')}
-                      className={`rounded-full px-3.5 py-1 transition-all bh-press cursor-pointer ${
-                        communityScope === 'historico'
-                          ? 'bg-white text-black font-bold'
-                          : 'font-semibold text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Histórico
-                    </button>
+                    {[
+                      { id: 'mes', label: 'Este Mes' },
+                      { id: 'historico', label: 'Histórico' },
+                    ].map((sc) => {
+                      const activeScope = communityScope === sc.id;
+                      return (
+                        <motion.button
+                          key={sc.id}
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => setCommunityScope(sc.id)}
+                          className={`relative rounded-full px-3.5 py-1 transition-colors cursor-pointer ${
+                            activeScope
+                              ? 'text-black font-bold'
+                              : 'font-semibold text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {activeScope && (
+                            <motion.span
+                              layoutId="bh-community-scope-pill"
+                              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                              className="absolute inset-0 rounded-full bg-white shadow-sm"
+                            />
+                          )}
+                          <span className="relative z-10">{sc.label}</span>
+                        </motion.button>
+                      );
+                    })}
                   </div>
 
                   <span className="text-[11px] font-semibold text-zinc-400 bh-tabular">
@@ -19727,14 +19870,13 @@ export default function MemberPortalPage({
                   <StreakRouletteWidget {...streakRouletteWidgetProps} />
                 </div>
 
-                {/* Escaparate del Sorteo del mes (oculto si el gym no tiene sorteo activo/programado) */}
+                {/* Escaparate del Sorteo del mes (oculto si el gym no tiene sorteo activo/programado real en Supabase) */}
                 {(() => {
                   const targetRoulette =
                     rouletteSelection?.activeRoulette ||
                     rouletteSelection?.nextRoulette ||
-                    rouletteSelection?.lastFinishedRoulette ||
                     null;
-                  if (!targetRoulette || (!targetRoulette.id && !targetRoulette.prize_name)) {
+                  if (!targetRoulette?.id) {
                     return null;
                   }
                   const isQualified = Boolean(
@@ -20005,6 +20147,7 @@ export default function MemberPortalPage({
               </div>
             )}
           </div>
+          </>
         )}
 
         {/* ==================== TAB 5: PERFIL ==================== */}
@@ -20356,76 +20499,14 @@ export default function MemberPortalPage({
               });
 
               return (
-                <section className="bh-glass rounded-[28px] p-5 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-black uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5" /> Skins VIP
-                    </span>
-                    <span className="text-[11px] text-zinc-400 bh-tabular">
-                      {unlockedSet.size} / {baseCatalog.length} desbloqueadas
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    {baseCatalog.map((opt) => {
-                      const meta = skinVisualMeta[opt.id] || {
-                        swatch: 'from-amber-400 via-red-600 to-zinc-900 border-white/30',
-                        cardBg: 'from-amber-500/20 via-zinc-900/60 to-black border-white/25',
-                        req: 'Premio VIP',
-                        label: opt.label,
-                      };
-                      const isUnlocked = unlockedSet.has(opt.id);
-                      const isSelected = normalizedActiveSkin === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={isUpdatingSkin || !isUnlocked}
-                          onClick={() => {
-                            if (!isUnlocked) return;
-                            handleSelectVipSkin(opt.id === 'default' ? '' : isSelected ? '' : opt.id);
-                          }}
-                          className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[86px] bh-press ${
-                            meta.cardBg
-                          } ${
-                            isSelected
-                              ? 'ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#050507] cursor-pointer'
-                              : isUnlocked
-                              ? 'hover:brightness-110 cursor-pointer'
-                              : 'opacity-55 grayscale-[35%] cursor-not-allowed'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              aria-hidden="true"
-                              className={`h-6 w-6 rounded-lg border bg-gradient-to-br shrink-0 ${meta.swatch}`}
-                            />
-                            {isSelected ? (
-                              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[9px] font-black uppercase text-zinc-950 shadow">
-                                ✓ Activa
-                              </span>
-                            ) : !isUnlocked ? (
-                              <Lock className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
-                            ) : null}
-                          </div>
-
-                          <div className="min-w-0">
-                            <div
-                              className={`text-xs font-black tracking-tight truncate ${
-                                isSelected ? 'text-amber-200' : 'text-white'
-                              }`}
-                            >
-                              {meta.label}
-                            </div>
-                            <div className="text-[10px] text-zinc-300/80 truncate mt-0.5">
-                              {isUnlocked ? (isSelected ? 'Equipada ahora' : 'Tocar para usar') : meta.req}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
+                <VipSkinsArcCarousel
+                  catalog={baseCatalog}
+                  skinVisualMeta={skinVisualMeta}
+                  unlockedSet={unlockedSet}
+                  normalizedActiveSkin={normalizedActiveSkin}
+                  isUpdatingSkin={isUpdatingSkin}
+                  onSelectSkin={handleSelectVipSkin}
+                />
               );
             })()}
 
@@ -22409,45 +22490,55 @@ export default function MemberPortalPage({
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
-                <button
+                <motion.button
                   key={tab.id}
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative overflow-hidden rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 bh-press cursor-pointer ${
-                    active
-                      ? `${
-                          activeVipSkinTheme
-                            ? activeVipSkinTheme.dockActiveTabClass
-                            : 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
-                        }`
-                      : 'text-zinc-400 hover:text-zinc-200'
+                  className={`relative overflow-hidden rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="bh-dock-active-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 rounded-full ${
+                        activeVipSkinTheme
+                          ? activeVipSkinTheme.dockActiveTabClass
+                          : 'bg-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                      }`}
+                    />
+                  )}
                   <Icon
                     style={active ? { color: 'var(--bh-accent-bright)' } : undefined}
-                    className={`h-4 w-4 transition-transform duration-200 ${active ? 'scale-105' : ''}`}
+                    className={`relative z-10 h-4 w-4 transition-transform duration-200 ${active ? 'scale-105' : ''}`}
                   />
-                  <span className="text-[10px] font-semibold tracking-tight">{tab.label}</span>
+                  <span className="relative z-10 text-[10px] font-semibold tracking-tight">{tab.label}</span>
                   {active && (
-                    <span
+                    <motion.span
+                      layoutId="bh-dock-active-line"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                       aria-hidden="true"
                       style={{
                         backgroundColor: 'var(--bh-accent-bright)',
                         boxShadow: '0 0 10px var(--bh-accent)',
                       }}
-                      className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 h-0.5 w-6 rounded-full"
+                      className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 z-10 h-0.5 w-6 rounded-full"
                     />
                   )}
-                </button>
+                </motion.button>
               );
             })}
           </div>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             aria-label="Temporizador Pro"
             onClick={() => openProTimerModal(false)}
-            className={`relative overflow-hidden h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl bh-press cursor-pointer ${
+            className={`relative overflow-hidden h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl cursor-pointer ${
               proTimerOpen || (proTimerEndTs !== null && proTimerEndTs > proClockNowTs) || proStopwatchStartTs !== null
                 ? activeVipSkinTheme
                   ? activeVipSkinTheme.dockQrBtnActiveClass
@@ -22465,7 +22556,7 @@ export default function MemberPortalPage({
             )}
             <Timer className="relative z-10 h-5 w-5" />
             <span className="relative z-10 text-[9px] font-bold tracking-wider">Timer</span>
-          </button>
+          </motion.button>
           </div>
         </div>
       </nav>
@@ -25543,5 +25634,6 @@ export default function MemberPortalPage({
             : shareModalNode;
         })()}
     </div>
+    </MotionConfig>
   );
 }

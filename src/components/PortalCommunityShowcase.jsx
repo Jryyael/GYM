@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
+import { motion, useScroll, useTransform } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import SafeImage from './SafeImage';
+import communityArenaWebp from '../assets/portal/community-arena.webp';
 import {
   buildDefaultProteinTubImage,
   formatCountdownParts,
@@ -125,21 +127,273 @@ export function RaffleShowcaseBanner({
         </div>
 
         {/* Botón CTA */}
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.98 }}
           onClick={onOpenRaffle}
-          className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-amber-400/45 bg-gradient-to-b from-amber-300 to-amber-500 px-3 py-2 text-[11px] font-black text-zinc-950 shadow-[0_6px_18px_rgba(245,158,11,0.28)] hover:brightness-105 bh-press cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-amber-400/45 bg-gradient-to-b from-amber-300 to-amber-500 px-3 py-2 text-[11px] font-black text-zinc-950 shadow-[0_6px_18px_rgba(245,158,11,0.28)] hover:brightness-105 cursor-pointer"
         >
           <span>Ver sorteo</span>
           <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        </motion.button>
       </div>
     </div>
   );
 }
 
+function LeaguePodiumStage({ activeTop3 }) {
+  const stageRef = useRef(null);
+  const { scrollYProgress } = useScroll({
+    target: stageRef,
+    offset: ['start end', 'end start'],
+  });
+  const arenaBgY = useTransform(scrollYProgress, [0, 1], [-10, 10]);
+  const athletesY = useTransform(scrollYProgress, [0, 1], [8, -8]);
+
+  const slots = [
+    {
+      entry: activeTop3[1] || null,
+      rank: 2,
+      code: '02',
+      leftPct: '24.8%',
+      athleteBottomPct: '34.5%',
+      badgeTopPct: '75.5%',
+      avatarBoxCls: 'h-[50px] w-[50px] sm:h-[62px] sm:w-[62px]',
+      ringColor: '#E2E8F0',
+      ringGlow: '0 0 20px rgba(226, 232, 240, 0.36)',
+      badgeStyle: {
+        borderColor: 'rgba(226, 232, 240, 0.65)',
+        background:
+          'linear-gradient(180deg, rgba(226, 232, 240, 0.3) 0%, rgba(226, 232, 240, 0.14) 100%)',
+        color: '#F8FAFC',
+        boxShadow: '0 0 14px rgba(226, 232, 240, 0.22)',
+      },
+      badgeCls: 'backdrop-blur-md',
+      streakTextCls: 'text-slate-100',
+      orderDelay: '60ms',
+    },
+    {
+      entry: activeTop3[0] || null,
+      rank: 1,
+      code: '01',
+      leftPct: '50%',
+      athleteBottomPct: '38.5%',
+      badgeTopPct: '74%',
+      avatarBoxCls: 'h-[62px] w-[62px] sm:h-[76px] sm:w-[76px]',
+      ringColor: '#F5C451',
+      ringGlow: '0 0 28px rgba(245, 196, 81, 0.55)',
+      badgeStyle: undefined,
+      badgeCls:
+        'border-amber-300/80 bg-amber-400 text-zinc-950 shadow-[0_0_14px_rgba(245,196,81,0.45)]',
+      streakTextCls: 'text-amber-300',
+      orderDelay: '0ms',
+    },
+    {
+      entry: activeTop3[2] || null,
+      rank: 3,
+      code: '03',
+      leftPct: '75.2%',
+      athleteBottomPct: '31.5%',
+      badgeTopPct: '77%',
+      avatarBoxCls: 'h-[50px] w-[50px] sm:h-[62px] sm:w-[62px]',
+      ringColor: '#CD7F32',
+      ringGlow: '0 0 20px rgba(205, 127, 50, 0.36)',
+      badgeStyle: undefined,
+      badgeCls: 'border-orange-300/55 bg-[#2A180D]/90 text-orange-100',
+      streakTextCls: 'text-amber-400/95',
+      orderDelay: '110ms',
+    },
+  ];
+
+  return (
+    <section
+      ref={stageRef}
+      aria-label="Podio Top 3 de Temporada"
+      className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0A0B0F] shadow-[0_18px_45px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
+    >
+      <div className="relative w-full aspect-[4/3] overflow-hidden">
+        {/* Render real 4:3 de Arena 3D con paralaje sutil ligado al scroll */}
+        <motion.div
+          aria-hidden="true"
+          style={{ y: arenaBgY }}
+          className="pointer-events-none absolute -inset-y-3 inset-x-0"
+        >
+          <img
+            src={communityArenaWebp}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            className="h-full w-full object-cover pointer-events-none select-none"
+          />
+        </motion.div>
+
+        {/* Degradado suave en bordes laterales y base hacia el fondo oscuro del portal */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse 92% 90% at 50% 48%, transparent 56%, rgba(10,11,15,0.75) 100%), linear-gradient(180deg, rgba(10,11,15,0.3) 0%, transparent 18%, transparent 78%, rgba(10,11,15,0.92) 100%)',
+          }}
+        />
+
+        {/* 3 reflectores translúcidos animados desde la estructura superior */}
+        <div
+          aria-hidden="true"
+          style={{ clipPath: 'polygon(36% 0%, 64% 0%, 94% 100%, 6% 100%)' }}
+          className="bh-spotlight-beam pointer-events-none absolute -top-3 left-[24%] -translate-x-1/2 h-[66%] w-36 bg-gradient-to-b from-white/15 via-white/5 to-transparent blur-md"
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            clipPath: 'polygon(34% 0%, 66% 0%, 96% 100%, 4% 100%)',
+            animationDelay: '-2.2s',
+          }}
+          className="bh-spotlight-beam pointer-events-none absolute -top-3 left-1/2 -translate-x-1/2 h-[72%] w-44 bg-gradient-to-b from-amber-300/24 via-amber-400/8 to-transparent blur-md"
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            clipPath: 'polygon(36% 0%, 64% 0%, 94% 100%, 6% 100%)',
+            animationDelay: '-4.4s',
+          }}
+          className="bh-spotlight-beam pointer-events-none absolute -top-3 left-[76%] -translate-x-1/2 h-[66%] w-36 bg-gradient-to-b from-amber-200/18 via-amber-400/5 to-transparent blur-md"
+        />
+
+        {/* Partículas/serpentinas doradas sutiles en carril central detrás/alrededor de #1 */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-[32%] top-0 h-[62%] overflow-hidden">
+          {[
+            { left: '12%', delay: '0s', duration: '4.4s', w: 'w-1', h: 'h-2.5' },
+            { left: '28%', delay: '1.1s', duration: '5.1s', w: 'w-1.5', h: 'h-1.5' },
+            { left: '46%', delay: '0.4s', duration: '4.8s', w: 'w-1', h: 'h-2' },
+            { left: '66%', delay: '1.8s', duration: '4.3s', w: 'w-1.5', h: 'h-1.5' },
+            { left: '84%', delay: '2.5s', duration: '5.2s', w: 'w-1', h: 'h-2.5' },
+            { left: '54%', delay: '3.1s', duration: '4.6s', w: 'w-1', h: 'h-1.5' },
+          ].map((gp, idx) => (
+            <span
+              key={`podium-gold-pt-${idx}`}
+              style={{
+                left: gp.left,
+                top: '-10px',
+                animationDelay: gp.delay,
+                animationDuration: gp.duration,
+              }}
+              className={`bh-gold-particle absolute ${gp.w} ${gp.h} rounded-full bg-amber-300/80 shadow-[0_0_6px_rgba(251,191,36,0.75)]`}
+            />
+          ))}
+        </div>
+
+        {/* Capa de atletas + badges con paralaje diferencial respecto al fondo */}
+        <motion.div style={{ y: athletesY }} className="absolute inset-0">
+          {slots.map((slot) => {
+            const item = slot.entry;
+            if (!item) {
+              return (
+                <React.Fragment key={`league-podium-empty-${slot.rank}`}>
+                  <div
+                    style={{ left: slot.leftPct, bottom: slot.athleteBottomPct }}
+                    className="absolute -translate-x-1/2 z-20 flex flex-col items-center text-center w-[30%]"
+                  >
+                    <div className="mb-1.5 h-10 w-10 sm:h-12 sm:w-12 rounded-full border border-dashed border-white/20 bg-black/60 backdrop-blur-sm flex items-center justify-center text-[10px] font-bold text-zinc-400">
+                      #{slot.rank}
+                    </div>
+                    <span className="rounded-full bg-black/65 border border-white/10 px-2 py-0.5 text-[9px] font-semibold text-zinc-400">
+                      Disponible
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      left: slot.leftPct,
+                      top: slot.badgeTopPct,
+                      ...(slot.badgeStyle || {}),
+                    }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black tracking-wider bh-tabular opacity-65 ${slot.badgeCls}`}
+                  >
+                    {slot.code}
+                  </span>
+                </React.Fragment>
+              );
+            }
+
+            const shortName = getShortAthleteName(item.nombre);
+            const isSelf = Boolean(item.isCurrentMember);
+
+            return (
+              <React.Fragment key={item.memberId || `podium-${slot.rank}`}>
+                <div
+                  style={{
+                    left: slot.leftPct,
+                    bottom: slot.athleteBottomPct,
+                    animationDelay: slot.orderDelay,
+                  }}
+                  className="absolute -translate-x-1/2 z-20 flex flex-col items-center text-center w-[31%] animate-bh-podium"
+                >
+                  <div className="relative mb-1.5">
+                    {slot.rank === 1 && (
+                      <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+                        <IntegratedGoldCrown />
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        borderColor: slot.ringColor,
+                        boxShadow: slot.ringGlow,
+                      }}
+                      className={`${slot.avatarBoxCls} rounded-full border-[2.5px] p-[2px] bg-[#0A0B0F] overflow-hidden flex items-center justify-center`}
+                    >
+                      {item.fotoUrl ? (
+                        <SafeImage
+                          src={item.fotoUrl}
+                          fallbackLabel={item.nombre}
+                          className="h-full w-full rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-xs sm:text-sm text-white">
+                          {shortName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-w-full rounded-xl bg-black/70 border border-white/10 backdrop-blur-sm px-2 py-0.5 shadow-lg">
+                    <div
+                      className={`text-[11px] sm:text-xs font-extrabold truncate leading-tight ${
+                        isSelf ? 'text-amber-300' : 'text-white'
+                      }`}
+                    >
+                      {shortName}
+                      {isSelf ? ' (Tú)' : ''}
+                    </div>
+                    <div className={`text-[10px] sm:text-[11px] font-black bh-tabular leading-tight ${slot.streakTextCls}`}>
+                      🔥 {item.streakDays}d
+                    </div>
+                  </div>
+                </div>
+
+                {/* Badge 01 / 02 / 03 alineado al frente de cada pedestal hexagonal */}
+                <span
+                  style={{
+                    left: slot.leftPct,
+                    top: slot.badgeTopPct,
+                    ...(slot.badgeStyle || {}),
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 rounded-full border px-2.5 py-0.5 font-mono text-[10px] sm:text-[11px] font-black tracking-wider bh-tabular ${slot.badgeCls}`}
+                >
+                  {slot.code}
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </motion.div>
+      </div>
+    </section>
+  );
+}
+
 /**
- * Podio #1 #2 #3 estilo liga deportiva oscura con aros metálicos y pedestales de cristal.
+ * Podio #1 #2 #3 sobre arena 3D real (`community-arena.webp`, relación 4:3) con reflectores animados,
+ * partículas doradas cayendo sobre #1, corona levitante y paralaje 3D ligado al scroll.
  */
 export function LeaguePodiumShowcase({ top3Entries = [] }) {
   const activeTop3 = (Array.isArray(top3Entries) ? top3Entries : []).filter(
@@ -148,214 +402,7 @@ export function LeaguePodiumShowcase({ top3Entries = [] }) {
 
   if (activeTop3.length === 0) return null;
 
-  const slots = [
-    {
-      entry: activeTop3[1] || null,
-      rank: 2,
-      avatarBoxCls: 'h-[60px] w-[60px]',
-      ringColor: '#CBD5E1',
-      ringGlow: '0 0 18px rgba(203, 213, 225, 0.25)',
-      badgeBg: '#E2E8F0',
-      badgeText: '#09090B',
-      streakTextCls: 'text-slate-200',
-      pedestalHeightCls: 'h-14',
-      pedestalStyle: {
-        borderTopColor: 'rgba(203, 213, 225, 0.72)',
-        background:
-          'linear-gradient(180deg, rgba(203, 213, 225, 0.14) 0%, rgba(13, 14, 18, 0.92) 72%, rgba(9, 9, 12, 1) 100%)',
-      },
-      orderDelay: '60ms',
-    },
-    {
-      entry: activeTop3[0] || null,
-      rank: 1,
-      avatarBoxCls: 'h-[76px] w-[76px]',
-      ringColor: '#F5C451',
-      ringGlow: '0 0 28px rgba(245, 196, 81, 0.42)',
-      badgeBg: '#F5C451',
-      badgeText: '#09090B',
-      streakTextCls: 'text-amber-300',
-      pedestalHeightCls: 'h-20',
-      pedestalStyle: {
-        borderTopColor: 'rgba(245, 196, 81, 0.9)',
-        background:
-          'linear-gradient(180deg, rgba(245, 196, 81, 0.18) 0%, rgba(16, 14, 10, 0.94) 72%, rgba(9, 9, 12, 1) 100%)',
-      },
-      orderDelay: '0ms',
-    },
-    {
-      entry: activeTop3[2] || null,
-      rank: 3,
-      avatarBoxCls: 'h-[60px] w-[60px]',
-      ringColor: '#CD7F32',
-      ringGlow: '0 0 18px rgba(205, 127, 50, 0.25)',
-      badgeBg: '#CD7F32',
-      badgeText: '#FFFFFF',
-      streakTextCls: 'text-amber-400/90',
-      pedestalHeightCls: 'h-11',
-      pedestalStyle: {
-        borderTopColor: 'rgba(205, 127, 50, 0.72)',
-        background:
-          'linear-gradient(180deg, rgba(205, 127, 50, 0.14) 0%, rgba(13, 14, 18, 0.92) 72%, rgba(9, 9, 12, 1) 100%)',
-      },
-      orderDelay: '110ms',
-    },
-  ];
-
-  return (
-    <section
-      aria-label="Podio Top 3 de Temporada"
-      className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0A0B0F] px-3 pt-6 pb-0 shadow-[0_18px_45px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)]"
-    >
-      {/* Reflectores cálidos de estadio en la parte superior */}
-      <div
-        aria-hidden="true"
-        style={{ clipPath: 'polygon(38% 0%, 62% 0%, 92% 100%, 8% 100%)' }}
-        className="bh-spotlight-beam pointer-events-none absolute -top-4 left-1/4 -translate-x-1/2 h-48 w-44 bg-gradient-to-b from-amber-300/20 via-amber-400/6 to-transparent blur-md"
-      />
-      <div
-        aria-hidden="true"
-        style={{
-          clipPath: 'polygon(38% 0%, 62% 0%, 92% 100%, 8% 100%)',
-          animationDelay: '-3.5s',
-        }}
-        className="bh-spotlight-beam pointer-events-none absolute -top-4 left-3/4 -translate-x-1/2 h-48 w-44 bg-gradient-to-b from-amber-200/18 via-amber-400/5 to-transparent blur-md"
-      />
-
-      {/* Líneas de profundidad tenues y halo radial dorado detrás del #1 */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-44 w-56 rounded-full bg-amber-400/14 blur-3xl bh-pulse-glow-soft"
-      />
-
-      {/* Partículas / serpentinas doradas cayendo suavemente sobre el #1 */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-[28%] top-0 h-44 overflow-hidden">
-        {[
-          { left: '14%', delay: '0s', duration: '4.4s', w: 'w-1', h: 'h-2.5' },
-          { left: '30%', delay: '1.1s', duration: '5.1s', w: 'w-1.5', h: 'h-1.5' },
-          { left: '48%', delay: '0.4s', duration: '4.8s', w: 'w-1', h: 'h-2' },
-          { left: '66%', delay: '1.8s', duration: '4.3s', w: 'w-1.5', h: 'h-1.5' },
-          { left: '82%', delay: '2.5s', duration: '5.2s', w: 'w-1', h: 'h-2.5' },
-          { left: '54%', delay: '3.1s', duration: '4.6s', w: 'w-1', h: 'h-1.5' },
-        ].map((gp, idx) => (
-          <span
-            key={`podium-gold-pt-${idx}`}
-            style={{
-              left: gp.left,
-              top: '-10px',
-              animationDelay: gp.delay,
-              animationDuration: gp.duration,
-            }}
-            className={`bh-gold-particle absolute ${gp.w} ${gp.h} rounded-full bg-amber-300/80 shadow-[0_0_6px_rgba(251,191,36,0.75)]`}
-          />
-        ))}
-      </div>
-
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-[radial-gradient(ellipse_at_bottom,rgba(255,255,255,0.03),transparent_70%)]"
-      />
-
-      <div className="relative grid grid-cols-3 gap-2 sm:gap-3 items-end">
-        {slots.map((slot) => {
-          const item = slot.entry;
-          if (!item) {
-            return (
-              <div
-                key={`league-podium-empty-${slot.rank}`}
-                className="flex flex-col items-center justify-end min-w-0"
-              >
-                <div className="mb-2 h-11 w-11 rounded-full border border-dashed border-white/12 bg-white/[0.02] flex items-center justify-center text-[10px] font-bold text-zinc-600">
-                  #{slot.rank}
-                </div>
-                <div className="text-[10px] font-semibold text-zinc-600 mb-2">Disponible</div>
-                <div
-                  className={`w-full rounded-t-2xl border-t border-x border-white/[0.06] bg-white/[0.02] flex items-center justify-center ${slot.pedestalHeightCls}`}
-                >
-                  <span className="text-xl font-black text-white/[0.06] select-none bh-tabular">
-                    {slot.rank}
-                  </span>
-                </div>
-              </div>
-            );
-          }
-
-          const shortName = getShortAthleteName(item.nombre);
-          const isSelf = Boolean(item.isCurrentMember);
-
-          return (
-            <div
-              key={item.memberId || `podium-${slot.rank}`}
-              style={{ animationDelay: slot.orderDelay }}
-              className="flex flex-col items-center text-center min-w-0 animate-bh-podium"
-            >
-              {/* Avatar con aro metálico e insignia integrada */}
-              <div className={`relative ${slot.rank === 1 ? 'mt-3 mb-2.5' : 'mb-2'}`}>
-                {slot.rank === 1 && (
-                  <div className="absolute -top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
-                    <IntegratedGoldCrown />
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    borderColor: slot.ringColor,
-                    boxShadow: slot.ringGlow,
-                  }}
-                  className={`${slot.avatarBoxCls} rounded-full border-[2.5px] p-[2px] bg-[#0A0B0F] overflow-hidden flex items-center justify-center`}
-                >
-                  {item.fotoUrl ? (
-                    <SafeImage
-                      src={item.fotoUrl}
-                      fallbackLabel={item.nombre}
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  ) : (
-                    <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-sm text-white">
-                      {shortName.slice(0, 2).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-
-                <span
-                  style={{
-                    backgroundColor: slot.badgeBg,
-                    color: slot.badgeText,
-                  }}
-                  className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-[#0A0B0F] px-2 py-0.5 text-[10px] font-black leading-none shadow-md bh-tabular"
-                >
-                  {slot.rank}
-                </span>
-              </div>
-
-              <div
-                className={`text-xs sm:text-sm font-extrabold truncate max-w-full px-1 leading-tight ${
-                  isSelf ? 'text-amber-300' : 'text-white'
-                }`}
-              >
-                {shortName}
-                {isSelf ? ' (Tú)' : ''}
-              </div>
-
-              <div className={`mt-0.5 mb-2 text-[11px] font-black bh-tabular ${slot.streakTextCls}`}>
-                🔥 {item.streakDays}d
-              </div>
-
-              {/* Pedestal compacto tipo cristal oscuro */}
-              <div
-                style={slot.pedestalStyle}
-                className={`w-full rounded-t-2xl border-t-2 border-x border-white/[0.07] flex items-center justify-center ${slot.pedestalHeightCls}`}
-              >
-                <span className="font-mono text-2xl sm:text-3xl font-black tracking-tighter text-white/[0.14] select-none bh-tabular">
-                  {slot.rank}
-                </span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
+  return <LeaguePodiumStage activeTop3={activeTop3} />;
 }
 
 export default LeaguePodiumShowcase;

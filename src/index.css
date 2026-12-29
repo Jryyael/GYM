@@ -736,6 +736,42 @@ input:-webkit-autofill:active {
   will-change: opacity;
 }
 
+@keyframes bhMachineFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 5px, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+.bh-machine-float {
+  animation: bhMachineFloat 4.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes bhMachineHoloSweep {
+  0%,
+  55% {
+    transform: translate3d(-120%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.34;
+  }
+  94%,
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+.bh-machine-holo-sweep {
+  animation: bhMachineHoloSweep 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bh-float-slow,
   .bh-spin-slow,
@@ -747,6 +783,8 @@ input:-webkit-autofill:active {
   .bh-gold-particle,
   .bh-spotlight-beam,
   .bh-muscle-active,
+  .bh-machine-float,
+  .bh-machine-holo-sweep,
   .bh-sheen,
   .bh-orbital-ring,
   .animate-prize-float,

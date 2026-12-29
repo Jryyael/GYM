@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import {
   Calendar,
   Check,
@@ -939,31 +940,37 @@ export default function MemberTemplatesHub({
         ].map((tabItem) => {
           const isTabActive = activeTab === tabItem.id;
           return (
-            <button
+            <motion.button
               key={tabItem.id}
               type="button"
+              whileTap={{ scale: 0.96 }}
               onClick={() => {
                 setOpenMenuTplId(null);
                 setAssignMenuTplId(null);
                 onChangePlantillasTab?.(tabItem.id);
               }}
-              className={`rounded-xl py-2.5 px-2 text-xs transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                isTabActive
-                  ? 'bg-[#DC2626] text-white font-black shadow-sm'
-                  : 'text-zinc-400 hover:text-white font-semibold'
+              className={`relative rounded-xl py-2.5 px-2 text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                isTabActive ? 'text-white font-black' : 'text-zinc-400 hover:text-white font-semibold'
               }`}
             >
-              <span className="truncate">{tabItem.label}</span>
+              {isTabActive && (
+                <motion.span
+                  layoutId="bh-templates-subtab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-xl bh-cta-skin shadow-sm"
+                />
+              )}
+              <span className="relative z-10 truncate">{tabItem.label}</span>
               {typeof tabItem.count === 'number' && (
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold bh-tabular ${
+                  className={`relative z-10 rounded-full px-1.5 py-0.2 text-[10px] font-bold bh-tabular ${
                     isTabActive ? 'bg-white/20 text-white' : 'bg-white/[0.07] text-zinc-300'
                   }`}
                 >
                   {tabItem.count}
                 </span>
               )}
-            </button>
+            </motion.button>
           );
         })}
       </div>

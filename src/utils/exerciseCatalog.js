@@ -604,13 +604,26 @@ const MAINTENANCE_ALIAS_FAMILIES = [
 export function isMachineRowInMaintenance(machine) {
   if (!machine || typeof machine !== 'object') return false;
   if (machine.is_active === false) return true;
+  const brokenStatuses = new Set([
+    'mantenimiento',
+    'broken',
+    'out_of_service',
+    'fuera de servicio',
+    'descompuesta',
+    'inactiva',
+    'inactive',
+  ]);
   if (machine.estado) {
     const est = normalizeText(machine.estado);
-    if (est && est !== 'activa') return true;
+    if (brokenStatuses.has(est) || (est && est !== 'activa' && est !== 'operativa' && est !== 'active')) {
+      return true;
+    }
   }
   if (machine.status) {
     const st = normalizeText(machine.status);
-    if (st && !['activa', 'operativa', 'active', 'ok'].includes(st)) return true;
+    if (brokenStatuses.has(st) || (st && !['activa', 'operativa', 'active', 'ok'].includes(st))) {
+      return true;
+    }
   }
   if (
     machine.unidadesDisponibles !== undefined &&
@@ -658,6 +671,11 @@ export function matchMaintenanceMachine(exercise, gymMachines = []) {
   ]
     .map((v) => String(v || '').trim())
     .filter(Boolean);
+
+  // Soporte explícito por ID de catálogo oficial para Abductor (EX-015) y Aductor (EX-103)
+  const exCatalogCode = String(exObj.exerciseId || exObj.id || '').trim().toUpperCase();
+  if (exCatalogCode === 'EX-015') rawCandidates.push('Abductor en máquina');
+  if (exCatalogCode === 'EX-103') rawCandidates.push('Aductor en máquina');
 
   const expandedCandidates = [];
   rawCandidates.forEach((raw) => {
