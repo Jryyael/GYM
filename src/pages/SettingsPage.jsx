@@ -280,7 +280,13 @@ export default function SettingsPage({
       Array.isArray(gymConfig.frasesMotivacionales) && gymConfig.frasesMotivacionales.length > 0
         ? gymConfig.frasesMotivacionales
         : DEFAULT_MOTIVATIONAL_QUOTES
-    )
+    ).map((item) => ({
+      ...item,
+      autor:
+        String(item.autor || '').trim().toUpperCase() === 'J$O'
+          ? gymConfig?.nombreGym || 'BLACK HORSE'
+          : item.autor,
+    }))
   );
   const [newQuoteText, setNewQuoteText] = useState('');
   const [newQuoteAuthor, setNewQuoteAuthor] = useState('');
@@ -1792,7 +1798,7 @@ export default function SettingsPage({
                   <div>
                     <h2 className="text-base font-extrabold text-zinc-900 flex items-center gap-2">
                       <ShieldCheck className="h-4 w-4 text-[#E10600]" />
-                      Moderación del Muro ({portalGymFilterId})
+                      Moderación del Muro
                     </h2>
                     <p className="text-xs text-zinc-600 mt-0.5">
                       Revisa publicaciones y comentarios recientes de tu gimnasio, incluyendo la identidad real de publicaciones anónimas.
@@ -1954,7 +1960,7 @@ export default function SettingsPage({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-extrabold text-zinc-900">
-                      Frases de Motivación ({gymConfig?.gym_id || 'gym-centro-01'})
+                      Frases de Motivación
                     </h2>
                     <p className="text-xs text-zinc-600">
                       Frases propias del gimnasio mostradas en el Portal de Socios. Solo editable por Admin.
@@ -2104,7 +2110,7 @@ export default function SettingsPage({
                           const created = {
                             id: `Q-${Date.now().toString().slice(-5)}`,
                             texto: newQuoteText.trim().slice(0, 220),
-                            autor: newQuoteAuthor.trim().slice(0, 60) || gymConfig?.nombreGym || 'Gym',
+                            autor: newQuoteAuthor.trim().slice(0, 60) || gymConfig?.nombreGym || 'BLACK HORSE',
                             activa: true,
                           };
                           const next = [created, ...frasesMotivacionales];

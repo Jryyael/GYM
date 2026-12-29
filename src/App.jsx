@@ -616,9 +616,10 @@ export default function App() {
 
   useEffect(() => {
     if (!cloudSyncBanner) return undefined;
+    const delay = cloudSyncBanner.ok ? 3000 : 6000;
     const timer = setTimeout(() => {
       setCloudSyncBanner(null);
-    }, 3500);
+    }, delay);
     return () => clearTimeout(timer);
   }, [cloudSyncBanner]);
   const isFlushingCloudRef = React.useRef(false);

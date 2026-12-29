@@ -244,9 +244,24 @@ export function buildCommunityStreakRanking({
   };
 }
 
+function normalizeNoticeGymId(rawGymId) {
+  const clean = String(rawGymId || '').trim().toLowerCase();
+  if (!clean || clean === 'black-horse' || clean === 'jso-centro' || clean === 'gym-centro-01') {
+    return 'default';
+  }
+  return clean;
+}
+
 export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = []) {
+  const targetGymId = gymConfig?.gym_id ? normalizeNoticeGymId(gymConfig.gym_id) : '';
   const realActive = (Array.isArray(cloudAnnouncements) ? cloudAnnouncements : [])
-    .filter((a) => a && a.active !== false)
+    .filter((a) => {
+      if (!a || a.active === false) return false;
+      if (targetGymId && a.gym_id) {
+        return normalizeNoticeGymId(a.gym_id) === targetGymId;
+      }
+      return true;
+    })
     .map((a, idx) => {
       const dayStatus = String(a.day_status || 'normal').toLowerCase();
       const protectStreak =
@@ -273,48 +288,5 @@ export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = [])
       };
     });
 
-  if (realActive.length > 0) {
-    return realActive;
-  }
-
-  const custom = Array.isArray(gymConfig?.avisosYEventos)
-    ? gymConfig.avisosYEventos
-    : Array.isArray(gymConfig?.avisosPortal)
-    ? gymConfig.avisosPortal
-    : Array.isArray(gymConfig?.eventosActivos)
-    ? gymConfig.eventosActivos
-    : null;
-
-  if (custom && custom.length > 0) {
-    return custom.map((item, idx) => ({
-      id: item?.id || `NOTICE-${idx + 1}`,
-      tipo: item?.tipo || 'Aviso',
-      day_status: item?.day_status || 'normal',
-      titulo: item?.titulo || 'Comunicado del Gimnasio',
-      detalle: item?.detalle || item?.descripcion || '',
-      fecha: item?.fecha || 'Vigente',
-    }));
-  }
-
-  const apertura = gymConfig?.horarioOperacion?.apertura || '06:00';
-  const cierre = gymConfig?.horarioOperacion?.cierre || '22:00';
-
-  return [
-    {
-      id: 'EVT-HORARIO',
-      tipo: 'Horario',
-      day_status: 'normal',
-      titulo: `Horario general de entrenamiento (${apertura} – ${cierre})`,
-      detalle: 'Consulta el aforo en vivo antes de salir para entrenar sin filas en máquinas.',
-      fecha: 'Lunes a Sábado',
-    },
-    {
-      id: 'EVT-RETO-RACHA',
-      tipo: 'Evento',
-      day_status: 'normal',
-      titulo: 'Reto Mensual de Constancia 🔥',
-      detalle: 'Registra tu acceso con huella o QR cada sesión para subir en el Salón de la Fama.',
-      fecha: 'Todo el mes',
-    },
-  ];
+  return realActive;
 }

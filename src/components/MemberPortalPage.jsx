@@ -161,7 +161,7 @@ import {
   normalizeOpeningDays,
   resolveCanonicalMemberStreak,
 } from '../utils/attendanceUtils';
-import { buildGoalRecommendations } from '../utils/portalRecommendations';
+import { buildGoalRecommendations, pickDailyMotivationalQuote } from '../utils/portalRecommendations';
 import {
   buildCommunityStreakRanking,
   buildMemberQrMatrix,
@@ -1855,6 +1855,7 @@ export default function MemberPortalPage({
   const [usingSharedRoutineId, setUsingSharedRoutineId] = useState(null);
   const [deletingSharedRoutineId, setDeletingSharedRoutineId] = useState('');
   const [memberRecentWorkoutSessions, setMemberRecentWorkoutSessions] = useState([]);
+  const [quoteOffset, setQuoteOffset] = useState(0);
   const userPickedDayRef = useRef(false);
 
   const loadMemberOwnPosts = useCallback(async () => {
@@ -13047,7 +13048,7 @@ export default function MemberPortalPage({
             /^\d{4}-\d{2}-\d{2}/.test(rawBirth) &&
             rawBirth.slice(5, 10) === String(todayISO || '').slice(5, 10);
           if (!isBirthdayToday) return null;
-          const bdayGymName = String(effectiveGymName || tenantBrandName || 'J$O').trim() || 'J$O';
+          const bdayGymName = String(effectiveGymName || tenantBrandName || 'BLACK HORSE').trim() || 'BLACK HORSE';
           return (
             <div
               role="status"
@@ -13645,6 +13646,60 @@ export default function MemberPortalPage({
                 )}
               </section>
             )}
+
+            {/* Frase motivadora del gimnasio */}
+            {(() => {
+              const sourceQuotes = Array.isArray(remoteGym?.frasesMotivacionales)
+                ? remoteGym.frasesMotivacionales
+                : Array.isArray(gymConfig?.frasesMotivacionales)
+                ? gymConfig.frasesMotivacionales
+                : undefined;
+              const activeQuotesCount = Array.isArray(sourceQuotes)
+                ? sourceQuotes.filter((q) => q && typeof q.texto === 'string' && q.texto.trim() && q.activa !== false).length
+                : 5;
+              if (Array.isArray(sourceQuotes) && sourceQuotes.length === 0) return null;
+              const refDate = /^\d{4}-\d{2}-\d{2}$/.test(String(todayISO || ''))
+                ? new Date(`${todayISO}T12:00:00`)
+                : new Date();
+              const dailyQuote = pickDailyMotivationalQuote(sourceQuotes, quoteOffset, refDate);
+              if (!dailyQuote?.texto) return null;
+              const rawAuthor = String(dailyQuote.autor || '').trim();
+              const displayAuthor =
+                !rawAuthor || rawAuthor.toUpperCase() === 'J$O'
+                  ? String(effectiveGymName || tenantBrandName || 'BLACK HORSE').trim()
+                  : rawAuthor;
+              return (
+                <section className="rounded-2xl border border-white/10 border-l-2 border-l-[#DC2626] bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_10px_24px_rgba(0,0,0,0.4)]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+                        <Sparkles className="h-3 w-3 text-[#EF4444] shrink-0" />
+                        <span>Frase del día</span>
+                      </span>
+                      <p className="text-xs sm:text-sm font-semibold text-zinc-100 leading-relaxed">
+                        &ldquo;{dailyQuote.texto}&rdquo;
+                      </p>
+                      {displayAuthor && (
+                        <div className="text-[11px] font-semibold text-zinc-400">
+                          — {displayAuthor}
+                        </div>
+                      )}
+                    </div>
+                    {activeQuotesCount > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setQuoteOffset((prev) => prev + 1)}
+                        title="Ver otra frase"
+                        aria-label="Ver otra frase"
+                        className="shrink-0 h-8 w-8 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-zinc-400 hover:text-white flex items-center justify-center transition bh-press cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* 1. Anuncios oficiales del gym y Publicidad / Promociones (directamente encima de Muro del gym) */}
             {(() => {

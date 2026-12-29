@@ -21,6 +21,7 @@ import {
   MessageCircle,
   MessageSquare,
   MinusCircle,
+  Monitor,
   Pencil,
   Phone,
   Printer,
@@ -167,6 +168,7 @@ export default function CashAndMembersPage({
   initialCashTab = 'movimientos',
   requestedLeftTab = null,
   onFeedbackResolved = null,
+  onOpenSecondMonitor = null,
 }) {
   const activeMembershipPlans = useMemo(
     () => normalizeMembershipPlans(gymConfig?.membershipPlans, gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
@@ -1209,14 +1211,27 @@ export default function CashAndMembersPage({
               </h1>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowGymQrModal(true)}
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
-            >
-              <QrCode className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
-              <span>QR Portal (/mi-gym)</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {typeof onOpenSecondMonitor === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSecondMonitor()}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
+                >
+                  <Monitor className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
+                  <span>Abrir 2do Monitor</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowGymQrModal(true)}
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
+              >
+                <QrCode className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
+                <span>QR Portal (/mi-gym)</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -1226,7 +1241,7 @@ export default function CashAndMembersPage({
                 setEditingMember(null);
                 setShowMemberModal(true);
               }}
-              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary,#E10600)] px-4 py-2.5 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary,#E10600)] px-4 py-2 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 active:scale-[0.99] transition cursor-pointer"
             >
               <UserPlus className="h-4 w-4 shrink-0" />
               <span>Nuevo Socio (Alta Rápida)</span>
@@ -1235,7 +1250,7 @@ export default function CashAndMembersPage({
             <button
               type="button"
               onClick={() => onGoToCash?.()}
-              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs sm:text-sm font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2 text-xs sm:text-sm font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
             >
               <DollarSign className="h-4 w-4 text-zinc-300 shrink-0" />
               <span>Cobrar Membresía / Producto</span>
@@ -1244,7 +1259,7 @@ export default function CashAndMembersPage({
             <button
               type="button"
               onClick={() => onQuickOpenDoor?.()}
-              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
             >
               <DoorOpen className="h-4 w-4 text-zinc-700 shrink-0" />
               <span>Abrir Torniquete (Paso Manual)</span>

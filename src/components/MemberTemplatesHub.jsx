@@ -2278,8 +2278,8 @@ export default function MemberTemplatesHub({
                       sr.payload?.authorAvatar || sr.payload?.author_avatar || ''
                     ).trim();
                     const isMine =
-                      Boolean(currentMemberId) &&
-                      String(sr.author_id || '') === String(currentMemberId);
+                      Boolean(String(currentMemberId || '').trim()) &&
+                      String(sr.author_id || '').trim() === String(currentMemberId).trim();
                     const isUsingThis = usingSharedRoutineId === sr.id;
                     const isDeletingThis = deletingSharedRoutineId === sr.id;
 

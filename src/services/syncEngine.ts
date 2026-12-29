@@ -13044,14 +13044,17 @@ export async function fetchSharedRoutinesFromCloud(
       .from('shared_routines')
       .select('*')
       .eq('gym_id', effectiveGymId)
-      .eq('status', 'approved')
       .order('copies_count', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(safeLimit);
     if (error) {
       return { ok: false, routines: [], message: error.message };
     }
-    return { ok: true, routines: Array.isArray(data) ? data : [] };
+    const visibleRoutines = (Array.isArray(data) ? data : []).filter((r: Record<string, any>) => {
+      const st = r?.status;
+      return st === null || st === undefined || st === '' || String(st).trim().toLowerCase() === 'approved';
+    });
+    return { ok: true, routines: visibleRoutines };
   } catch (err: any) {
     return {
       ok: false,
@@ -13115,11 +13118,25 @@ export async function publishSharedRoutineInCloud({
     created_at: new Date().toISOString(),
   };
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('shared_routines')
       .insert(row)
       .select()
       .single();
+    if (
+      error &&
+      (error.code === 'PGRST204' || error.code === '42703') &&
+      String(error.message || '').toLowerCase().includes('status')
+    ) {
+      const { status: _ignoredStatus, ...rowWithoutStatus } = row;
+      const retry = await client
+        .from('shared_routines')
+        .insert(rowWithoutStatus)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       const msgLower = String(error.message || '').toLowerCase();
       const isRls =
