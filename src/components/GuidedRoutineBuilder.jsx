@@ -201,10 +201,25 @@ export default function GuidedRoutineBuilder({
     return 'admin';
   });
 
-  const existingGeneralRoutine = useMemo(
-    () => (memberRoutines || []).find((r) => Boolean(r?.is_general)) || null,
+  const generalTemplates = useMemo(
+    () =>
+      (memberRoutines || []).filter(
+        (r) => Boolean(r?.is_general) && Array.isArray(r?.days) && r.days.length > 0
+      ),
     [memberRoutines]
   );
+
+  const [selectedGeneralTemplateId, setSelectedGeneralTemplateId] = useState('');
+
+  const existingGeneralRoutine = useMemo(() => {
+    if (selectedGeneralTemplateId) {
+      const hit = generalTemplates.find(
+        (r) => String(r.id || '') === String(selectedGeneralTemplateId)
+      );
+      if (hit) return hit;
+    }
+    return generalTemplates[0] || null;
+  }, [generalTemplates, selectedGeneralTemplateId]);
 
   const selectedMember = useMemo(
     () => (members || []).find((m) => m.id === selectedMemberId) || null,
@@ -362,6 +377,44 @@ export default function GuidedRoutineBuilder({
       setActiveDayIdx(0);
     }
   }, [targetType, selectedMemberId, currentLoadedRoutine?.id]);
+
+  const handleLoadGeneralTemplate = (templateId) => {
+    const cleanId = String(templateId || '').trim();
+    if (!cleanId) {
+      setSelectedGeneralTemplateId('');
+      return;
+    }
+    const tpl = generalTemplates.find((r) => String(r.id || '') === cleanId);
+    if (!tpl) return;
+    setSelectedGeneralTemplateId(cleanId);
+    const matchedMeth =
+      ROUTINE_METHODOLOGIES.find(
+        (m) =>
+          normalizeText(m.name) === normalizeText(tpl.methodology || '') ||
+          m.id === tpl.methodology
+      ) || ROUTINE_METHODOLOGIES[0];
+    setMethodologyId(matchedMeth.id);
+    if (tpl.methodology && normalizeText(matchedMeth.name) !== normalizeText(tpl.methodology)) {
+      setAiMethodologyName(String(tpl.methodology).trim());
+    } else {
+      setAiMethodologyName('');
+    }
+    setGoal(tpl.goal || matchedMeth.goal || 'Hipertrofia');
+    if (targetType === 'general') {
+      setTitle(tpl.title || 'Rutina General del Gimnasio');
+    } else {
+      setTitle(tpl.title || `${tpl.methodology || matchedMeth.name} · ${selectedMember?.nombre || 'Socio'}`);
+    }
+    setRoutineNotes(String(tpl.notes || '').trim());
+    const cloned = cloneDays(tpl.days);
+    setDays(cloned);
+    setAiDaysPerWeek([3, 4, 5, 6].includes(cloned.length) ? cloned.length : 4);
+    setActiveDayIdx(0);
+    setFeedback({
+      ok: true,
+      message: `Plantilla "${tpl.title || tpl.methodology}" cargada (${cloned.length} días).`,
+    });
+  };
 
   const filteredMembers = useMemo(() => {
     const q = normalizeText(memberSearch);
@@ -1214,6 +1267,37 @@ export default function GuidedRoutineBuilder({
             )}
           </div>
         </div>
+
+        {/* Selector rápido de Plantillas del gym */}
+        {generalTemplates.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+            <label
+              htmlFor="builder-load-general-template"
+              className="text-[11px] font-black uppercase tracking-wider text-zinc-300 shrink-0"
+            >
+              Cargar plantilla del gym ({generalTemplates.length})
+            </label>
+            <select
+              id="builder-load-general-template"
+              value={selectedGeneralTemplateId}
+              onChange={(e) => handleLoadGeneralTemplate(e.target.value)}
+              className="w-full sm:w-auto sm:min-w-[260px] rounded-xl border border-white/15 bg-black/60 px-3 py-1.5 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none cursor-pointer"
+            >
+              <option value="">Selecciona una plantilla del gym...</option>
+              {generalTemplates.map((tpl) => {
+                const exCount = (Array.isArray(tpl.days) ? tpl.days : []).reduce(
+                  (sum, d) => sum + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
+                  0
+                );
+                return (
+                  <option key={tpl.id || tpl.title} value={String(tpl.id || '')}>
+                    {tpl.title || tpl.methodology || 'Plantilla General'} · {tpl.days.length}d ({exCount} ej.)
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
 
         {/* Copiloto IA colapsado en botón limpio */}
         <div className="space-y-2.5">

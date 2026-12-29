@@ -271,21 +271,77 @@ export function clearPortalLoginFailures(gymId = DEFAULT_GYM_ID, telefono = '') 
   }
 }
 
-export function buildPortalAccessWhatsApp({ member = {}, pin = '', gymConfig = {}, portalUrl = '' } = {}) {
+function formatMxReceiptDate(isoStr) {
+  const clean = String(isoStr || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return String(isoStr || '').trim();
+  const d = new Date(`${clean}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return clean;
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      timeZone: 'America/Mexico_City',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return clean;
+  }
+}
+
+export function buildPortalAccessWhatsApp({
+  member = {},
+  pin = '',
+  gymConfig = {},
+  portalUrl = '',
+  planName = '',
+  amountPaid = null,
+  paymentMethod = '',
+  validUntil = '',
+  isRenewal = false,
+} = {}) {
   const cleanPin = resolveMemberPortalPin({ ...member, pinPortal: pin || member.pinPortal || member.pin });
   const gymName = gymConfig?.nombreGym || 'BLACK HORSE';
   const resolvedPortalUrl = portalUrl || PUBLIC_MEMBER_PORTAL_URL;
   const rawPhone = String(member?.telefono || '').trim();
   const clean10 = normalizarTelefono(rawPhone);
   const waDigits = clean10.length === 10 ? `52${clean10}` : rawPhone.replace(/\D/g, '');
+  const memberName = member?.nombre || 'Socio';
 
-  const message = [
-    `Hola ${member?.nombre || 'Socio'}, ¡bienvenido a ${gymName}!`,
-    `Ya puedes consultar tu membresía, tu rutina del mes y avisar tus renovaciones desde nuestro Portal de Socios:`,
-    `🔗 Enlace: ${resolvedPortalUrl}`,
-    `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'}`,
-    `🔐 PIN de acceso (4 dígitos): ${cleanPin}`,
-  ].join('\n');
+  const numericPaid = Number(amountPaid);
+  const hasPaymentDetails = Boolean(
+    planName ||
+      (amountPaid !== null && amountPaid !== undefined && Number.isFinite(numericPaid) && numericPaid > 0) ||
+      paymentMethod ||
+      validUntil
+  );
+  const formattedAmount =
+    amountPaid !== null && amountPaid !== undefined && Number.isFinite(numericPaid)
+      ? formatMXN(numericPaid)
+      : '';
+  const formattedValidUntil = validUntil ? formatMxReceiptDate(validUntil) : '';
+
+  const message = hasPaymentDetails
+    ? [
+        `🧾 *Comprobante de Pago (${isRenewal ? 'Renovación' : 'Membresía'}) — ${gymName}*`,
+        `👤 Socio: ${memberName}`,
+        planName ? `🏋️ Plan: ${planName}` : null,
+        formattedAmount ? `💵 Monto: ${formattedAmount} MXN` : null,
+        paymentMethod ? `💳 Método: ${paymentMethod}` : null,
+        formattedValidUntil ? `📅 Vigencia hasta: ${formattedValidUntil}` : null,
+        '',
+        `🔗 Tu Portal de Socios (/mi-gym): ${resolvedPortalUrl}`,
+        `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'}`,
+        `🔐 PIN de acceso (4 dígitos): ${cleanPin}`,
+      ]
+        .filter((line) => line !== null)
+        .join('\n')
+    : [
+        `Hola ${memberName}, ¡bienvenido a ${gymName}!`,
+        `Ya puedes consultar tu membresía, tu rutina del mes y avisar tus renovaciones desde nuestro Portal de Socios:`,
+        `🔗 Enlace: ${resolvedPortalUrl}`,
+        `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'}`,
+        `🔐 PIN de acceso (4 dígitos): ${cleanPin}`,
+      ].join('\n');
 
   const waLink = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`
@@ -966,8 +1022,8 @@ export function getDefaultGymState() {
       isOpen: true,
       turno: 'Matutino',
       fondoInicialMXN: 0,
-      trabajadorId: DEFAULT_STAFF_USERS[0].id,
-      trabajadorNombre: DEFAULT_STAFF_USERS[0].nombre,
+      trabajadorId: '',
+      trabajadorNombre: 'Admin',
       openedAt: now.toISOString(),
       openedDateISO: getLocalDateString(now),
       openedHora24: '06:00',
@@ -979,11 +1035,8 @@ export function getDefaultGymState() {
     graceRuleEnabled: false,
     graceDaysLimit: 1,
     timeSlot: 'pico',
-    users: stampCollectionGymId(
-      DEFAULT_STAFF_USERS.map((u) => ({ ...u })),
-      gymId
-    ),
-    activeUserId: DEFAULT_STAFF_USERS[0].id,
+    users: [],
+    activeUserId: '',
   };
 }
 
@@ -1080,23 +1133,68 @@ export function getDemoGymState() {
   };
 }
 
+export function normalizeStaffRoleKey(raw) {
+  const low = String(raw || '').trim().toLowerCase();
+  if (low === 'admin' || low === 'dueño / admin' || low === 'dueno / admin') return 'Admin';
+  if (low === 'coach' || low === 'entrenador') return 'Coach';
+  return 'Recepcionista';
+}
+
+export function normalizeStaffNameKey(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isLegacyDemoStaffUser(u) {
+  if (!u || typeof u !== 'object') return false;
+  const uid = String(u.id || '').trim();
+  const email = String(u.email || '').trim().toLowerCase();
+  const nameKey = normalizeStaffNameKey(u.nombre || u.name || '');
+  if (['USR-ADMIN', 'USR-RECEP', 'USR-COACH'].includes(uid)) return true;
+  if (/@gymflow\.mx$/i.test(email)) return true;
+  if (['jeremy', 'recepcionista turno', 'osvaldo sanchez'].includes(nameKey)) return true;
+  return false;
+}
+
+export function dedupeStaffUsers(list = [], { stripLegacyDemos = true } = {}) {
+  const src = Array.isArray(list) ? list : [];
+  const filtered = stripLegacyDemos
+    ? src.filter((u) => u && !isLegacyDemoStaffUser(u))
+    : src.filter(Boolean);
+  const out = [];
+  const seenIds = new Set();
+  const seenPhones = new Set();
+  const seenRoleNames = new Set();
+  for (const u of filtered) {
+    const uid = String(u?.id || '').trim();
+    const phoneDigits = normalizarTelefono(u?.telefono || u?.phone || '');
+    const roleNameKey = `${normalizeStaffRoleKey(u?.rol).toLowerCase()}::${normalizeStaffNameKey(
+      u?.nombre || u?.name || ''
+    )}`;
+    if (uid && seenIds.has(uid)) continue;
+    if (phoneDigits && phoneDigits.length >= 10 && seenPhones.has(phoneDigits)) continue;
+    if (roleNameKey && !roleNameKey.endsWith('::') && seenRoleNames.has(roleNameKey)) continue;
+    if (uid) seenIds.add(uid);
+    if (phoneDigits && phoneDigits.length >= 10) seenPhones.add(phoneDigits);
+    if (roleNameKey && !roleNameKey.endsWith('::')) seenRoleNames.add(roleNameKey);
+    out.push(u);
+  }
+  return out;
+}
+
 export function normalizeLoadedState(parsed) {
   const fallback = getDefaultGymState();
   if (!parsed || typeof parsed !== 'object') {
     return fallback;
   }
 
-  const normalizeOfficialRole = (raw) => {
-    const low = String(raw || '').trim().toLowerCase();
-    if (low === 'admin' || low === 'dueño / admin' || low === 'dueno / admin') return 'Admin';
-    if (low === 'coach' || low === 'entrenador') return 'Coach';
-    return 'Recepcionista';
-  };
-  const defaultById = new Map(fallback.users.map((def) => [def.id, def]));
+  const normalizeOfficialRole = normalizeStaffRoleKey;
   const isGhostLegacyUser = (u) => {
     const cleanName = String(u?.nombre || '').trim().toLowerCase();
-    const isDefaultId = defaultById.has(u?.id);
-    if (isDefaultId) return false;
     return (
       /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(cleanName) ||
       cleanName === 'recepción' ||
@@ -1106,58 +1204,21 @@ export function normalizeLoadedState(parsed) {
       ['5500000001', '5500000002', '5500000003'].includes(String(u?.telefono || '').trim())
     );
   };
-  const migrateDefaultUserFields = (u, defUser) => {
-    if (!defUser) return u;
-    const rawName = String(u.nombre || '').trim();
-    const rawPhone = String(u.telefono || '').trim();
-    const rawPin = String(u.pin || '').trim();
-    if (defUser.id === 'USR-ADMIN') {
-      return {
-        ...u,
-        nombre: !rawName || rawName === 'Dueño / Administrador' ? defUser.nombre : rawName,
-        telefono: !rawPhone || rawPhone === '5500000001' ? defUser.telefono : rawPhone,
-        pin: !rawPin || rawPin === '1234' ? defUser.pin : rawPin,
-      };
-    }
-    if (defUser.id === 'USR-RECEP') {
-      return {
-        ...u,
-        nombre:
-          !rawName || /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(rawName)
-            ? defUser.nombre
-            : rawName,
-        telefono: !rawPhone || rawPhone === '5500000003' ? defUser.telefono : rawPhone,
-        pin: !rawPin || rawPin === '1111' || rawPin === '1234' ? defUser.pin : rawPin,
-      };
-    }
-    if (defUser.id === 'USR-COACH') {
-      return {
-        ...u,
-        nombre: !rawName || /^coach en turno$/i.test(rawName) ? defUser.nombre : rawName,
-        telefono: !rawPhone || rawPhone === '5500000002' ? defUser.telefono : rawPhone,
-        pin: !rawPin || rawPin === '2222' || rawPin === '1234' ? defUser.pin : rawPin,
-      };
-    }
-    return u;
-  };
   const parsedUsers =
     Array.isArray(parsed.users) && parsed.users.length > 0
       ? parsed.users
-          .filter((u) => u && !isGhostLegacyUser(u))
+          .filter((u) => u && !isGhostLegacyUser(u) && !isLegacyDemoStaffUser(u))
           .map((u) => {
             const rol = normalizeOfficialRole(u.rol);
-            const defUser = defaultById.get(u.id);
-            const migrated = migrateDefaultUserFields(u, defUser);
             return {
-              ...(defUser || {}),
-              ...migrated,
-              email: normalizeEmail(migrated.email || defUser?.email || ''),
+              ...u,
+              email: normalizeEmail(u.email || ''),
               password:
-                typeof migrated.password === 'string' && migrated.password.trim()
-                  ? migrated.password.trim()
-                  : defUser?.password || '',
-              telefono: migrated.telefono || defUser?.telefono || '',
-              pin: String(migrated.pin || defUser?.pin || '1010').trim(),
+                typeof u.password === 'string' && u.password.trim()
+                  ? u.password.trim()
+                  : '',
+              telefono: u.telefono || '',
+              pin: String(u.pin || '').trim(),
               rol,
               permisos: {
                 editarRutinasCoach:
@@ -1175,37 +1236,11 @@ export function normalizeLoadedState(parsed) {
           })
       : [];
 
-  const dedupedUsers = [];
-  const seenUserIds = new Set();
-  for (const u of parsedUsers) {
-    if (!seenUserIds.has(u.id)) {
-      seenUserIds.add(u.id);
-      dedupedUsers.push(u);
-    }
-  }
-  const users = dedupedUsers.length > 0 ? [...dedupedUsers] : [...fallback.users];
-  if (dedupedUsers.length > 0) {
-    for (const defUser of fallback.users) {
-      const existsByIdOrEmail = users.some(
-        (u) =>
-          u.id === defUser.id ||
-          (defUser.email && normalizeEmail(u.email) === normalizeEmail(defUser.email))
-      );
-      if (!existsByIdOrEmail) {
-        users.push({ ...defUser });
-      }
-    }
-  }
-  const defaultOrder = { 'USR-ADMIN': 0, 'USR-RECEP': 1, 'USR-COACH': 2 };
-  users.sort((a, b) => {
-    const oa = defaultOrder[a.id] ?? 99;
-    const ob = defaultOrder[b.id] ?? 99;
-    return oa - ob;
-  });
+  const users = dedupeStaffUsers(parsedUsers, { stripLegacyDemos: true });
   const activeUserId = users.some((u) => u.id === parsed.activeUserId && u.activo !== false)
     ? parsed.activeUserId
-    : users[0].id;
-  const activeUserObj = users.find((u) => u.id === activeUserId) || users[0];
+    : users[0]?.id || '';
+  const activeUserObj = users.find((u) => u.id === activeUserId) || users[0] || null;
 
   const activeGymId = parsed.gymConfig?.gym_id || DEFAULT_GYM_ID;
 
@@ -1400,7 +1435,7 @@ export function normalizeLoadedState(parsed) {
               !parsed.cashShiftSession.trabajadorNombre ||
               parsed.cashShiftSession.trabajadorNombre === 'Dueño / Administrador' ||
               /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(parsed.cashShiftSession.trabajadorNombre)
-                ? activeUserObj?.nombre || 'Jeremy'
+                ? activeUserObj?.nombre || 'Admin'
                 : parsed.cashShiftSession.trabajadorNombre,
             openedAt: parsed.cashShiftSession.openedAt || new Date().toISOString(),
             openedDateISO:

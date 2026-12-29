@@ -54,6 +54,7 @@ import {
   normalizeMembershipPlans,
   normalizeText,
   resolveAdminMemberCardStatus,
+  resolveMembershipPlan,
   sortMembersByUrgency,
   toISODate,
 } from '../utils/memberEnrich';
@@ -160,7 +161,11 @@ export default function CashAndMembersPage({
     [gymConfig?.membershipPlans, gymConfig?.preciosPlanes]
   );
   const planPrices = useMemo(
-    () => ({ ...MEMBERSHIP_RATES, ...buildPricesMapFromPlans(activeMembershipPlans), ...(gymConfig?.preciosPlanes || {}) }),
+    () => ({
+      ...MEMBERSHIP_RATES,
+      ...(gymConfig?.preciosPlanes || {}),
+      ...buildPricesMapFromPlans(activeMembershipPlans),
+    }),
     [activeMembershipPlans, gymConfig?.preciosPlanes]
   );
   const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
@@ -229,8 +234,16 @@ export default function CashAndMembersPage({
   };
 
   const [chargingMemberId, setChargingMemberId] = useState(null);
-  const [feeType, setFeeType] = useState('Mensualidad');
-  const [amount, setAmount] = useState(planPrices.Mensualidad || 750);
+  const [feeType, setFeeType] = useState(
+    () => resolveMembershipPlan('Mensualidad General', activeMembershipPlans)?.name || 'Mensualidad'
+  );
+  const [amount, setAmount] = useState(
+    () =>
+      Number(
+        resolveMembershipPlan('Mensualidad General', activeMembershipPlans)?.price ??
+          planPrices.Mensualidad
+      ) || 0
+  );
   const [payMethod, setPayMethod] = useState('Efectivo');
   const [isCharging, setIsCharging] = useState(false);
   const inlineChargeLockRef = React.useRef(false);
@@ -666,16 +679,19 @@ export default function CashAndMembersPage({
     if (!preselectedMemberId) return;
     const found = enrichedMembers.find((m) => m.id === preselectedMemberId);
     if (found) {
-      const nextType = found.tarifaHabitual || 'Mensualidad';
+      const rawType = found.tarifaHabitual || found.plan || 'Mensualidad General';
+      const matchedPlan = resolveMembershipPlan(rawType, activeMembershipPlans);
+      const nextType = matchedPlan?.name || rawType;
+      const nextPrice = Number(matchedPlan?.price ?? planPrices[nextType] ?? planPrices[rawType]);
       setMainLeftTab('socios');
       setChargingMemberId(found.id);
       setFeeType(nextType);
-      setAmount(planPrices[nextType] || found.montoHabitualMXN || 750);
+      setAmount(Number.isFinite(nextPrice) && nextPrice >= 1 ? nextPrice : Number(found.montoHabitualMXN) || 0);
       setListFilter('todos');
       setSearch(found.nombre);
     }
     onClearPreselectedMember?.();
-  }, [preselectedMemberId, enrichedMembers, planPrices, onClearPreselectedMember]);
+  }, [preselectedMemberId, enrichedMembers, activeMembershipPlans, planPrices, onClearPreselectedMember]);
 
   const isMemberExpiredToday = (m) => {
     const expStr = String(m?.expiry_date || m?.fechaVencimiento || '').trim().slice(0, 10);
@@ -758,22 +774,24 @@ export default function CashAndMembersPage({
       setChargingMemberId(null);
       return;
     }
-    const nextType = member.tarifaHabitual || 'Mensualidad';
+    const rawType = member.tarifaHabitual || member.plan || 'Mensualidad General';
+    const matchedPlan = resolveMembershipPlan(rawType, activeMembershipPlans);
+    const nextType = matchedPlan?.name || rawType;
+    const resolvedPrice = Number(matchedPlan?.price ?? planPrices[nextType] ?? planPrices[rawType]);
     setChargingMemberId(member.id);
     setFeeType(nextType);
-    setAmount(planPrices[nextType] || member.montoHabitualMXN || 750);
+    setAmount(Number.isFinite(resolvedPrice) && resolvedPrice >= 1 ? resolvedPrice : Number(member.montoHabitualMXN) || 0);
   };
 
   const sendMemberDirectlyToCaja = (member) => {
     if (!isCashOpen || !member?.id) return;
-    const nextType = member.tarifaHabitual || 'Mensualidad';
-    const matchedPlan = activeMembershipPlans.find(
-      (p) => p.name.toLowerCase() === String(nextType || 'Mensualidad').toLowerCase()
+    const rawType = member.tarifaHabitual || member.plan || 'Mensualidad General';
+    const matchedPlan = resolveMembershipPlan(rawType, activeMembershipPlans);
+    const nextType = matchedPlan?.name || rawType;
+    const resolvedPrice = Number(
+      matchedPlan?.price ?? planPrices[nextType] ?? planPrices[rawType] ?? member.montoHabitualMXN ?? 0
     );
-    const resolvedAmount = Math.max(
-      10,
-      Number(planPrices[nextType] ?? matchedPlan?.price ?? member.montoHabitualMXN ?? 750) || 750
-    );
+    const resolvedAmount = Number.isFinite(resolvedPrice) && resolvedPrice >= 1 ? resolvedPrice : 1;
     onRegisterPayment?.({
       memberId: member.id,
       feeType: nextType,
@@ -833,10 +851,15 @@ export default function CashAndMembersPage({
   const handleConfirmInlineCharge = (memberId) => {
     if (inlineChargeLockRef.current || isCharging || !isCashOpen) return;
     inlineChargeLockRef.current = true;
-    const matchedPlan = activeMembershipPlans.find(
-      (p) => p.name.toLowerCase() === String(feeType || 'Mensualidad').toLowerCase()
-    );
-    const finalAmt = Math.max(10, Number(amount) || planPrices[feeType]);
+    const matchedPlan = resolveMembershipPlan(feeType, activeMembershipPlans);
+    const planPrice = Number(matchedPlan?.price ?? planPrices[feeType] ?? 0);
+    const typedAmt = Number(amount);
+    const finalAmt =
+      Number.isFinite(typedAmt) && typedAmt >= 1
+        ? typedAmt
+        : Number.isFinite(planPrice) && planPrice >= 1
+        ? planPrice
+        : 1;
     setIsCharging(true);
     setTimeout(() => {
       try {
@@ -1626,10 +1649,12 @@ export default function CashAndMembersPage({
                       (p) =>
                         p.name.toLowerCase() === String(req.modalidad || '').toLowerCase() ||
                         String(p.id || '').toLowerCase() === String(req.plan_id || '').toLowerCase()
-                    ) || activeMembershipPlans[0];
-                  const planName = matchedPlan?.name || req.modalidad || 'Mensualidad';
+                    ) ||
+                    resolveMembershipPlan(req.modalidad || req.plan_id, activeMembershipPlans) ||
+                    activeMembershipPlans[0];
+                  const planName = matchedPlan?.name || req.modalidad || 'Mensualidad General';
                   const planPrice =
-                    Number(matchedPlan?.price ?? planPrices[planName] ?? 750) || 750;
+                    Number(matchedPlan?.price ?? planPrices[planName] ?? 0) || 0;
                   const planDays = Number(matchedPlan?.duration_days) || 30;
                   const todayISO = toISODate();
                   const expiryDraft =
@@ -2036,7 +2061,7 @@ export default function CashAndMembersPage({
                                 <span className="text-xs text-zinc-600">Monto:</span>
                                 <input
                                   type="number"
-                                  min={10}
+                                  min={1}
                                   disabled={!isAdmin}
                                   value={amount}
                                   onChange={(e) => setAmount(e.target.value)}
@@ -2080,7 +2105,7 @@ export default function CashAndMembersPage({
                                     const previewTicket = buildMembershipTicketPayload(
                                       m,
                                       feeType,
-                                      Math.max(10, Number(amount) || planPrices[feeType]),
+                                      Math.max(1, Number(amount) || Number(planPrices[feeType]) || 1),
                                       payMethod
                                     );
                                     setLastMembershipTicket(previewTicket);

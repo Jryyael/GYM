@@ -282,11 +282,112 @@ export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) 
   }).sort((a, b) => a.sort_order - b.sort_order);
 }
 
+const MEMBERSHIP_PLAN_ALIAS_MAP = {
+  mensualidad: 'Mensualidad General',
+  mensual: 'Mensualidad General',
+  general: 'Mensualidad General',
+  'mensualidad general': 'Mensualidad General',
+  estudiante: 'Mensualidad Estudiante',
+  'mensualidad estudiante': 'Mensualidad Estudiante',
+  quincenal: 'Quincena',
+  quincena: 'Quincena',
+  semanal: 'Semana',
+  semana: 'Semana',
+  box: 'Mensualidad Box',
+  'mensualidad box': 'Mensualidad Box',
+  visita: 'Visita',
+  dia: 'Visita',
+  diario: 'Visita',
+  'acceso socios': 'Acceso Socios',
+  acceso_socios: 'Acceso Socios',
+};
+
+const MEMBERSHIP_CANONICAL_ALIASES = {
+  'mensualidad general': ['Mensualidad General', 'Mensualidad', 'mensualidad general', 'mensualidad', 'mensual', 'general'],
+  mensualidad: ['Mensualidad', 'Mensualidad General', 'mensualidad', 'mensual', 'general'],
+  'mensualidad estudiante': ['Mensualidad Estudiante', 'Estudiante', 'mensualidad estudiante', 'estudiante'],
+  quincena: ['Quincena', 'quincena', 'quincenal'],
+  semana: ['Semana', 'semana', 'semanal'],
+  'mensualidad box': ['Mensualidad Box', 'Box', 'mensualidad box', 'box'],
+  visita: ['Visita', 'visita', 'dia', 'diario'],
+  'acceso socios': ['Acceso Socios', 'acceso socios', 'acceso_socios'],
+};
+
+export function resolveMembershipPlan(planNameOrId, membershipPlans = []) {
+  const activePlans = (Array.isArray(membershipPlans) ? membershipPlans : []).filter(
+    (p) => p && typeof p === 'object' && p.active !== false && p.is_active !== false
+  );
+  if (activePlans.length === 0) return null;
+
+  const rawStr = String(planNameOrId || '').trim();
+  const normQuery = normalizeText(rawStr);
+  const rawLower = rawStr.toLowerCase();
+  const canonicalTargetName =
+    MEMBERSHIP_PLAN_ALIAS_MAP[normQuery] ||
+    MEMBERSHIP_PLAN_ALIAS_MAP[rawLower] ||
+    '';
+  const normCanonical = normalizeText(canonicalTargetName);
+
+  if (normQuery) {
+    const directMatch = activePlans.find((p) => {
+      const pIdNorm = normalizeText(p.id || '');
+      const pNameNorm = normalizeText(p.name || p.nombre || '');
+      return (
+        (pIdNorm && (pIdNorm === normQuery || String(p.id || '').trim().toLowerCase() === rawLower)) ||
+        (pNameNorm && pNameNorm === normQuery)
+      );
+    });
+    if (directMatch) return directMatch;
+  }
+
+  if (normCanonical) {
+    const aliasMatch = activePlans.find((p) => {
+      const pIdNorm = normalizeText(p.id || '');
+      const pNameNorm = normalizeText(p.name || p.nombre || '');
+      if (pNameNorm === normCanonical) return true;
+      if (normCanonical === 'mensualidad general' && (pNameNorm === 'mensualidad' || pIdNorm === 'mensual' || pIdNorm === 'plan mensualidad')) {
+        return true;
+      }
+      if (normCanonical === 'acceso socios' && pIdNorm === 'acceso_socios') return true;
+      return false;
+    });
+    if (aliasMatch) return aliasMatch;
+  }
+
+  return (
+    activePlans.find((p) => {
+      const pNameNorm = normalizeText(p.name || p.nombre || '');
+      const pIdNorm = normalizeText(p.id || '');
+      return pNameNorm === 'mensualidad general' || pNameNorm === 'mensualidad' || pNameNorm.includes('mensual') || pIdNorm.includes('mensual');
+    }) || activePlans[0]
+  );
+}
+
 export function buildPricesMapFromPlans(plans = []) {
   const normalized = normalizeMembershipPlans(plans);
   const map = {};
   normalized.forEach((p) => {
-    map[p.name] = Number(p.price) || 0;
+    const price = Number(p.price) || 0;
+    if (p.name) {
+      map[p.name] = price;
+      const normName = normalizeText(p.name);
+      if (normName) map[normName] = price;
+    }
+    if (p.id) {
+      map[p.id] = price;
+      const normId = normalizeText(p.id);
+      if (normId) map[normId] = price;
+    }
+  });
+  normalized.forEach((p) => {
+    const price = Number(p.price) || 0;
+    const normName = normalizeText(p.name);
+    const aliases = MEMBERSHIP_CANONICAL_ALIASES[normName] || [];
+    aliases.forEach((aliasKey) => {
+      if (map[aliasKey] === undefined) {
+        map[aliasKey] = price;
+      }
+    });
   });
   return map;
 }

@@ -26,12 +26,10 @@ import {
 } from '../utils/timerAudioEngine';
 
 const QUICK_PRESETS = [
-  { secs: 45, label: '45s' },
   { secs: 60, label: '1:00' },
   { secs: 90, label: '1:30' },
   { secs: 120, label: '2:00' },
   { secs: 180, label: '3:00' },
-  { secs: 300, label: '5:00' },
 ];
 
 const QUICK_LABELS = ['Descanso', 'Serie', 'Plancha', 'Cardio', 'HIIT'];
@@ -72,11 +70,15 @@ export default function ProGymTimerModal({
 }) {
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [labelEditorOpen, setLabelEditorOpen] = useState(false);
+  const [clockEditOpen, setClockEditOpen] = useState(false);
+  const [clockMinInput, setClockMinInput] = useState('1');
+  const [clockSecInput, setClockSecInput] = useState('30');
 
   useEffect(() => {
     if (!isOpen) {
       setSoundSheetOpen(false);
       setLabelEditorOpen(false);
+      setClockEditOpen(false);
     }
   }, [isOpen]);
 
@@ -129,12 +131,19 @@ export default function ProGymTimerModal({
 
   const adjustSetupDelta = (delta) => {
     const base = isMidSession && isTimerMode ? Math.ceil(remainingMs / 1000) : setupSeconds;
-    const next = Math.max(10, Math.min(3600, base + delta));
+    const minFloor = delta === -15 ? 15 : 5;
+    const next = Math.max(minFloor, Math.min(3600, base + delta));
     onSetDuration?.(next);
   };
 
-  const stepMins = (deltaMin) => adjustSetupDelta(deltaMin * 60);
-  const stepSecs = (deltaSec) => adjustSetupDelta(deltaSec);
+  const commitClockEdit = (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const m = Math.max(0, Math.min(60, Math.round(Number(clockMinInput) || 0)));
+    const s = Math.max(0, Math.min(59, Math.round(Number(clockSecInput) || 0)));
+    const total = Math.max(15, Math.min(3600, m * 60 + s));
+    onSetDuration?.(total);
+    setClockEditOpen(false);
+  };
 
   const modalContent = (
     <div
@@ -295,47 +304,58 @@ export default function ProGymTimerModal({
             </div>
 
             {isTimerMode ? (
-              <div className="grid grid-cols-3 gap-2.5 shrink-0">
+              <div className="space-y-2.5 shrink-0">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={runningSeconds <= 15 && !doneAlert}
+                    onClick={() => onAdjustSecs?.(-15)}
+                    className="rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 disabled:cursor-not-allowed py-3.5 px-3 text-xs sm:text-sm font-black text-white bh-tabular bh-press cursor-pointer"
+                  >
+                    -15s
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockTimerAudio();
+                      onStartPause?.();
+                    }}
+                    className={`rounded-2xl py-3.5 px-3 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer ${
+                      isRunning
+                        ? 'border border-amber-400/45 bg-amber-500/20 text-amber-100'
+                        : 'bh-cta-skin text-white shadow-lg'
+                    }`}
+                  >
+                    {isRunning ? (
+                      <>
+                        <Pause className="h-4 w-4 shrink-0 fill-current" />
+                        <span>Pausar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-4 w-4 shrink-0 fill-current" />
+                        <span>{doneAlert ? 'Repetir' : 'Reanudar'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onAdjustSecs?.(15)}
+                    className="rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-3.5 px-3 text-xs sm:text-sm font-black text-white bh-tabular bh-press cursor-pointer"
+                  >
+                    +15s
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={onReset}
-                  className="rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-3.5 px-3 text-xs sm:text-sm font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer"
+                  className="w-full rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.09] py-2.5 px-3 text-xs font-bold text-zinc-300 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer"
                 >
-                  <RotateCcw className="h-4 w-4 shrink-0" />
-                  <span>Cancelar</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockTimerAudio();
-                    onStartPause?.();
-                  }}
-                  className={`rounded-2xl py-3.5 px-3 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer ${
-                    isRunning
-                      ? 'border border-amber-400/45 bg-amber-500/20 text-amber-100'
-                      : 'bh-cta-skin text-white shadow-lg'
-                  }`}
-                >
-                  {isRunning ? (
-                    <>
-                      <Pause className="h-4 w-4 shrink-0 fill-current" />
-                      <span>Pausar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-4 w-4 shrink-0 fill-current" />
-                      <span>{doneAlert ? 'Repetir' : 'Reanudar'}</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onAdjustSecs?.(15)}
-                  className="rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-3.5 px-3 text-xs sm:text-sm font-black text-white bh-tabular bh-press cursor-pointer"
-                >
-                  +15s
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Reiniciar / Cambiar tiempo</span>
                 </button>
               </div>
             ) : (
@@ -375,19 +395,22 @@ export default function ProGymTimerModal({
         ) : (
           /* VISTA SETUP RÁPIDA (1 TOQUE) */
           <div className="space-y-4 pb-4">
-            {/* Presets de 1 toque */}
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+            {/* 4 presets limpios */}
+            <div className="grid grid-cols-4 gap-2">
               {QUICK_PRESETS.map((p) => {
                 const active = setupSeconds === p.secs;
                 return (
                   <button
                     key={p.secs}
                     type="button"
-                    onClick={() => onSetDuration?.(p.secs)}
-                    className={`rounded-xl border py-2 text-xs font-black bh-tabular bh-press cursor-pointer ${
+                    onClick={() => {
+                      setClockEditOpen(false);
+                      onSetDuration?.(p.secs);
+                    }}
+                    className={`rounded-2xl border py-2.5 text-sm font-black bh-tabular bh-press cursor-pointer ${
                       active
                         ? 'bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.2)]'
-                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white'
+                        : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
                     }`}
                   >
                     {p.label}
@@ -396,112 +419,133 @@ export default function ProGymTimerModal({
               })}
             </div>
 
-            {/* Display gigante + ajuste fino táctil (-15s / +15s y steppers) */}
+            {/* Display gigante editable + ajuste fino (-15s / +15s) */}
             <div className="bh-glass rounded-[28px] p-5 text-center space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => adjustSetupDelta(-15)}
-                  disabled={setupSeconds <= 10}
-                  className="h-11 px-3.5 rounded-2xl border border-white/12 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-black text-white bh-tabular bh-press cursor-pointer"
+                  disabled={setupSeconds <= 15}
+                  className="h-12 px-4 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 disabled:cursor-not-allowed text-sm font-black text-white bh-tabular bh-press cursor-pointer"
                 >
                   -15s
                 </button>
 
-                <div className="font-mono text-5xl sm:text-6xl font-black tracking-tight text-white bh-tabular leading-none">
-                  {formatMmSs(setupSeconds)}
-                </div>
+                {clockEditOpen ? (
+                  <form onSubmit={commitClockEdit} className="inline-flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={clockMinInput}
+                      onChange={(e) => setClockMinInput(e.target.value)}
+                      aria-label="Minutos"
+                      className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-3xl font-black text-white focus:border-[var(--bh-accent)] focus:outline-none bh-tabular"
+                    />
+                    <span className="font-mono text-3xl font-black text-zinc-400">:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      value={clockSecInput}
+                      onChange={(e) => setClockSecInput(e.target.value)}
+                      aria-label="Segundos"
+                      className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-3xl font-black text-white focus:border-[var(--bh-accent)] focus:outline-none bh-tabular"
+                    />
+                    <button
+                      type="submit"
+                      className="ml-1 h-9 w-9 rounded-xl bg-white text-black flex items-center justify-center cursor-pointer"
+                      aria-label="Aplicar tiempo"
+                    >
+                      <Check className="h-4 w-4 stroke-[2.75]" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClockMinInput(String(Math.floor(setupSeconds / 60)));
+                      setClockSecInput(String(setupSeconds % 60).padStart(2, '0'));
+                      setClockEditOpen(true);
+                    }}
+                    title="Toca para editar tiempo exacto"
+                    className="group flex flex-col items-center cursor-pointer"
+                  >
+                    <div className="font-mono text-6xl font-black tracking-tight text-white bh-tabular leading-none">
+                      {formatMmSs(setupSeconds)}
+                    </div>
+                    <span className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300">
+                      Toca para ajustar
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() => adjustSetupDelta(15)}
                   disabled={setupSeconds >= 3600}
-                  className="h-11 px-3.5 rounded-2xl border border-white/12 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-xs font-black text-white bh-tabular bh-press cursor-pointer"
+                  className="h-12 px-4 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-35 text-sm font-black text-white bh-tabular bh-press cursor-pointer"
                 >
                   +15s
                 </button>
               </div>
-
-              <div className="grid grid-cols-4 gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => stepMins(-1)}
-                  disabled={setupSeconds < 70}
-                  className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] disabled:opacity-30 py-1.5 text-[11px] font-bold text-zinc-300 bh-tabular bh-press cursor-pointer"
-                >
-                  -1m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepSecs(-5)}
-                  disabled={setupSeconds <= 10}
-                  className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] disabled:opacity-30 py-1.5 text-[11px] font-bold text-zinc-300 bh-tabular bh-press cursor-pointer"
-                >
-                  -5s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepSecs(5)}
-                  disabled={setupSeconds >= 3600}
-                  className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] disabled:opacity-30 py-1.5 text-[11px] font-bold text-zinc-300 bh-tabular bh-press cursor-pointer"
-                >
-                  +5s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepMins(1)}
-                  disabled={setupSeconds > 3540}
-                  className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] disabled:opacity-30 py-1.5 text-[11px] font-bold text-zinc-300 bh-tabular bh-press cursor-pointer"
-                >
-                  +1m
-                </button>
-              </div>
             </div>
 
-            {/* 2 filas limpias estilo iOS */}
-            <div className="bh-glass rounded-[24px] divide-y divide-white/[0.08] overflow-hidden">
-              {/* Fila 1: Etiqueta */}
-              <div className="p-3.5 space-y-2.5">
+            {/* Barra compacta de Etiqueta + Sonido */}
+            <div className="bh-glass rounded-2xl px-3.5 py-2.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => setLabelEditorOpen((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                  onClick={() => {
+                    setSoundSheetOpen(false);
+                    setLabelEditorOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] px-3 py-1.5 text-xs font-bold text-zinc-200 cursor-pointer truncate"
                 >
-                  <span className="inline-flex items-center gap-2 text-xs font-bold text-zinc-300">
-                    <Tag className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>Etiqueta</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-black text-white">
-                    <span>{displayLabel}</span>
-                    <ChevronRight
-                      className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${
-                        labelEditorOpen ? 'rotate-90' : ''
-                      }`}
-                    />
-                  </span>
+                  <Tag className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                  <span className="truncate">{displayLabel}</span>
                 </button>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_LABELS.map((lbl) => {
-                    const activeLbl = displayLabel.toLowerCase() === lbl.toLowerCase();
-                    return (
-                      <button
-                        key={lbl}
-                        type="button"
-                        onClick={() => onChangeLabel?.(lbl)}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
-                          activeLbl
-                            ? 'bg-white text-black border-white'
-                            : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockTimerAudio();
+                    setLabelEditorOpen(false);
+                    setSoundSheetOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] px-3 py-1.5 text-xs font-bold text-amber-200 cursor-pointer shrink-0"
+                >
+                  <Bell className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                  <span>{activeSoundMeta.icon} {activeSoundMeta.label}</span>
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${
+                      soundSheetOpen ? 'rotate-90' : ''
+                    }`}
+                  />
+                </button>
+              </div>
 
-                {labelEditorOpen && (
+              {labelEditorOpen && (
+                <div className="space-y-2 pt-1.5 border-t border-white/[0.06] animate-[bhFadeUp_0.18s_ease-out]">
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_LABELS.map((lbl) => {
+                      const activeLbl = displayLabel.toLowerCase() === lbl.toLowerCase();
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => onChangeLabel?.(lbl)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                            activeLbl
+                              ? 'bg-white text-black border-white'
+                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
                     type="text"
                     maxLength={28}
@@ -510,95 +554,68 @@ export default function ProGymTimerModal({
                     placeholder="Nombre personalizado (ej. Descanso pesado)"
                     className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
                   />
-                )}
-              </div>
+                </div>
+              )}
 
-              {/* Fila 2: Al finalizar */}
-              <div className="p-3.5 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    unlockTimerAudio();
-                    setSoundSheetOpen((v) => !v);
-                  }}
-                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2 text-xs font-bold text-zinc-300">
-                    <Bell className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>Al finalizar</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-black text-amber-200">
-                    <span>
-                      {activeSoundMeta.icon} {activeSoundMeta.label}
-                    </span>
-                    <ChevronRight
-                      className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${
-                        soundSheetOpen ? 'rotate-90' : ''
-                      }`}
-                    />
-                  </span>
-                </button>
-
-                {soundSheetOpen && (
-                  <div className="space-y-1.5 pt-1 animate-[bhFadeUp_0.2s_ease-out]">
-                    {PRO_TIMER_SOUNDS.map((snd) => {
-                      const activeSnd = normalizedSound === snd.id;
-                      return (
-                        <button
-                          key={snd.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectSound?.(snd.id);
-                            previewTimerSound(snd.id);
-                          }}
-                          className={`w-full rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-left bh-press cursor-pointer ${
-                            activeSnd
-                              ? 'border-white/40 bg-white/10 text-white'
-                              : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-sm leading-none">{snd.icon}</span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold truncate">{snd.label}</div>
-                              <div className="text-[10px] text-zinc-400 truncate">{snd.hint}</div>
-                            </div>
+              {soundSheetOpen && (
+                <div className="space-y-1.5 pt-1.5 border-t border-white/[0.06] animate-[bhFadeUp_0.2s_ease-out]">
+                  {PRO_TIMER_SOUNDS.map((snd) => {
+                    const activeSnd = normalizedSound === snd.id;
+                    return (
+                      <button
+                        key={snd.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectSound?.(snd.id);
+                          previewTimerSound(snd.id);
+                        }}
+                        className={`w-full rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-left bh-press cursor-pointer ${
+                          activeSnd
+                            ? 'border-white/40 bg-white/10 text-white'
+                            : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm leading-none">{snd.icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold truncate">{snd.label}</div>
+                            <div className="text-[10px] text-zinc-400 truncate">{snd.hint}</div>
                           </div>
-                          {activeSnd && <Check className="h-4 w-4 text-emerald-400 shrink-0" />}
-                        </button>
-                      );
-                    })}
+                        </div>
+                        {activeSnd && <Check className="h-4 w-4 text-emerald-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
 
-                    <div className="flex items-center justify-between gap-2 pt-1.5">
-                      {vibSupported && !iosDevice ? (
-                        <button
-                          type="button"
-                          onClick={() => onToggleVibrate?.()}
-                          className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
-                            vibrateEnabled
-                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                              : 'border-white/12 bg-white/[0.04] text-zinc-400'
-                          }`}
-                        >
-                          {vibrateEnabled ? 'Vibración: Activada' : 'Vibración: Desactivada'}
-                        </button>
-                      ) : (
-                        <span className="text-[10px] text-zinc-500">
-                          {iosDevice ? 'Compatible con Spotify / música en segundo plano' : ''}
-                        </span>
-                      )}
-
+                  <div className="flex items-center justify-between gap-2 pt-1.5">
+                    {vibSupported && !iosDevice ? (
                       <button
                         type="button"
-                        onClick={() => setSoundSheetOpen(false)}
-                        className="rounded-xl bg-white text-black px-3.5 py-1.5 text-[11px] font-black bh-press cursor-pointer"
+                        onClick={() => onToggleVibrate?.()}
+                        className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                          vibrateEnabled
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                            : 'border-white/12 bg-white/[0.04] text-zinc-400'
+                        }`}
                       >
-                        Listo
+                        {vibrateEnabled ? 'Vibración: Activada' : 'Vibración: Desactivada'}
                       </button>
-                    </div>
+                    ) : (
+                      <span className="text-[10px] text-zinc-500">
+                        {iosDevice ? 'Compatible con música en segundo plano' : ''}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSoundSheetOpen(false)}
+                      className="rounded-xl bg-white text-black px-3.5 py-1.5 text-[11px] font-black bh-press cursor-pointer"
+                    >
+                      Listo
+                    </button>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Botón grande Iniciar */}

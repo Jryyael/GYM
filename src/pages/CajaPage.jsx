@@ -1934,6 +1934,8 @@ export default function CajaPage({
                 embedded
                 hideSubTabs
                 gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE'}
+                gymConfig={gymConfig}
+                membershipPlans={gymConfig?.membershipPlans}
                 products={activeProducts}
                 inventoryMovements={inventoryMovements}
                 transactions={transactions}

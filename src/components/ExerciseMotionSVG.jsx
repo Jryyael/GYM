@@ -115,6 +115,8 @@ export default function ExerciseMotionSVG({
             @keyframes bhBenchBar { 0%,100%{transform:translate(0,0)} 50%{transform:translate(0,28px)} }
             @keyframes bhBenchUpper { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(-112deg)} }
             @keyframes bhBenchForearm { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(102deg)} }
+            @keyframes bhHammerPushArm { 0%,100%{transform:translate(0,0)} 50%{transform:translate(28px,0)} }
+            @keyframes bhHammerLever { 0%,100%{transform:rotate(-14deg)} 50%{transform:rotate(12deg)} }
             @keyframes bhFlyPadL { 0%,100%{transform:translateX(0)} 50%{transform:translateX(42px)} }
             @keyframes bhFlyPadR { 0%,100%{transform:translateX(0)} 50%{transform:translateX(-42px)} }
             @keyframes bhFlyArmL { 0%,100%{transform:scaleX(1)} 50%{transform:scaleX(-0.36)} }
@@ -230,6 +232,40 @@ function renderPropBar(x1, y1, x2, y2, equipmentProp) {
 function renderArchetypeRig(archetype, equipmentProp, animStyle) {
   switch (archetype) {
     case 'bench_press':
+      if (equipmentProp === 'machine') {
+        return (
+          <g>
+            {/* Torre trasera máquina Hammer / Press de pecho sentado */}
+            <line x1="68" y1="30" x2="68" y2="148" stroke={BENCH_STROKE} strokeWidth="4" strokeLinecap="round" />
+            <rect x="74" y="48" width="9" height="44" rx="2.5" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+            <rect x="76" y="96" width="38" height="8" rx="2.5" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+            <line x1="94" y1="104" x2="94" y2="148" stroke={BENCH_STROKE} strokeWidth="4" />
+            <line x1="50" y1="148" x2="152" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+            {/* Atleta sentado vertical empujando al frente */}
+            <circle cx="92" cy="40" r="8" fill={BONE} />
+            <line x1="90" y1="50" x2="92" y2="94" stroke={BONE} strokeWidth="10" strokeLinecap="round" />
+            <line x1="94" y1="94" x2="122" y2="96" stroke={BONE} strokeWidth="7.5" strokeLinecap="round" />
+            <line x1="122" y1="96" x2="125" y2="148" stroke={BONE} strokeWidth="6.5" strokeLinecap="round" />
+            <line x1="121" y1="148" x2="138" y2="148" stroke={BONE} strokeWidth="5" strokeLinecap="round" />
+            {/* Pectoral activo con glow */}
+            <ActiveTarget>
+              <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
+                <ellipse cx="98" cy="64" rx="9" ry="7.5" />
+              </g>
+            </ActiveTarget>
+            {/* Brazo mecánico Hammer + brazo empujando horizontalmente al frente */}
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhHammerLever', transformOrigin: '68px 34px' }}>
+              <line x1="68" y1="34" x2="112" y2="62" stroke="#52525b" strokeWidth="4.2" strokeLinecap="round" />
+              <circle cx="78" cy="42" r="7" fill="#27272a" stroke={PROP_FILL} strokeWidth="2.2" />
+            </g>
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhHammerPushArm' }}>
+              <line x1="94" y1="62" x2="122" y2="62" stroke={BONE} strokeWidth="5.8" strokeLinecap="round" />
+              <circle cx="122" cy="62" r="4" fill={PROP_FILL} />
+            </g>
+            <JointDot cx={94} cy={62} />
+          </g>
+        );
+      }
       return (
         <g>
           {/* Rack lateral + Banco horizontal firme */}

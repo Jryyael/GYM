@@ -60,7 +60,7 @@ function detectEquipmentFromName(normalizedName) {
   if (/\b(polea|poleas|cuerda|cuerdas|jaula|cable|cables|tobillera|crossover|face ?pulls?|pull through)\b/.test(normalizedName)) {
     return 'cable';
   }
-  if (/\b(maquina|maquinas|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(normalizedName)) {
+  if (/\b(maquina|maquinas|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente|chest press|press de pecho)\b/.test(normalizedName) && !/\b(barra|mancuerna|smith)\b/.test(normalizedName)) {
     return 'machine';
   }
   if (/\b(barra|barras|barbell|olimpica|smith|scott|rueda)\b/.test(normalizedName)) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -51,6 +51,7 @@ import {
 } from '../utils/routinePdf';
 import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
+import { deleteMemberRoutineInCloud } from '../services/syncEngine';
 import { parseRoutineText } from '../utils/routineTextParser';
 
 const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Resistencia', 'Acondicionamiento'];
@@ -62,6 +63,12 @@ const INJURY_ZONE_LABELS = {
   lower_back: 'Espalda baja',
   wrist_elbow: 'Muñeca / Codo',
 };
+
+function normalizeScopedGymId(rawGymId = 'default') {
+  const clean = String(rawGymId || '').trim().toLowerCase();
+  if (!clean || clean === 'default' || clean === 'black-horse') return 'default';
+  return clean;
+}
 
 function getMemberInitials(name = '') {
   const parts = String(name || 'SG').trim().split(/\s+/).filter(Boolean);
@@ -107,7 +114,10 @@ export default function RoutinesPage({
   onSaveMachine,
   onSaveMember,
   onSaveMemberRoutine,
+  onDeleteMemberRoutine,
   onResolveFrequencyRequest,
+  initialMemberId = null,
+  onInitialMemberConsumed = null,
 }) {
   const [selectedMemberId, setSelectedMemberId] = useState(members[0]?.id || 'general');
   const [memberSearch, setMemberSearch] = useState('');
@@ -133,7 +143,11 @@ export default function RoutinesPage({
   const [isSavingRoutine, setIsSavingRoutine] = useState(false);
   const [lastSavedRoutine, setLastSavedRoutine] = useState(null);
   const [selectedGeneralTemplateId, setSelectedGeneralTemplateId] = useState('');
+  const [selectedRoutineId, setSelectedRoutineId] = useState('');
+  const [cloudUpdateNotice, setCloudUpdateNotice] = useState(false);
+  const [highlightedEmptyDayIdx, setHighlightedEmptyDayIdx] = useState(null);
   const [overrideDays, setOverrideDays] = useState(null);
+  const lastSyncedSelectionKeyRef = useRef('');
 
   // Importador directo de rutina pegada de WhatsApp
   const [waImportModalOpen, setWaImportModalOpen] = useState(false);
@@ -144,8 +158,13 @@ export default function RoutinesPage({
   // Colapsables y Drawers limpios
   const [showWarmupBanner, setShowWarmupBanner] = useState(false);
   const [templatesDrawerOpen, setTemplatesDrawerOpen] = useState(false);
-  const [templatesDrawerTab, setTemplatesDrawerTab] = useState('base'); // 'base' | 'saved'
+  const [templatesDrawerTab, setTemplatesDrawerTab] = useState('saved'); // 'base' | 'saved'
   const [templatesDayFilter, setTemplatesDayFilter] = useState('all');
+  const [newTemplateTitleDraft, setNewTemplateTitleDraft] = useState('');
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [confirmDeleteTemplateId, setConfirmDeleteTemplateId] = useState('');
+  const [deletingTemplateId, setDeletingTemplateId] = useState('');
+  const [templateDrawerNotice, setTemplateDrawerNotice] = useState('');
 
   // Edición inline de ejercicios, notas y picker rápido
   const [editingCell, setEditingCell] = useState(null); // { uid, field: 'series' | 'reps' | 'rest' }
@@ -173,83 +192,97 @@ export default function RoutinesPage({
     ? selectedMember.nombre || selectedMember.name || 'Socio'
     : 'Rutina General del Gimnasio';
 
-  const generalCloudTemplates = useMemo(
-    () =>
-      (Array.isArray(memberRoutines) ? memberRoutines : []).filter(
-        (r) => r?.is_general && Array.isArray(r.days) && r.days.length > 0
-      ),
-    [memberRoutines]
+  const normalizedActiveGymId = useMemo(
+    () => normalizeScopedGymId(gymConfig?.gym_id || 'default'),
+    [gymConfig?.gym_id]
   );
 
-  const savedCloudRoutineForMember = useMemo(() => {
+  const memberMaxRoutines = Math.max(1, Math.min(4, Number(selectedMember?.max_routines) || 1));
+
+  const generalCloudTemplates = useMemo(
+    () =>
+      (Array.isArray(memberRoutines) ? memberRoutines : []).filter((r) => {
+        if (!r?.is_general || !Array.isArray(r.days) || r.days.length === 0) return false;
+        const rGym = normalizeScopedGymId(r.gym_id);
+        return rGym === normalizedActiveGymId || rGym === 'default';
+      }),
+    [memberRoutines, normalizedActiveGymId]
+  );
+
+  const memberPersonalRoutines = useMemo(() => {
     const cleanId = String(selectedMemberId || '');
-    const mergedList = [
-      ...(lastSavedRoutine ? [lastSavedRoutine] : []),
+    if (!selectedMember || !cleanId || cleanId === 'general') return [];
+    const byId = new Map();
+    [
       ...(Array.isArray(memberRoutines) ? memberRoutines : []),
-    ];
-    if (selectedMember && cleanId && cleanId !== 'general') {
-      const personalMatches = mergedList.filter(
-        (r) => !r?.is_general && String(r?.member_id || '') === cleanId
-      );
-      if (personalMatches.length > 0) {
-        return personalMatches.sort(
-          (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
-        )[0];
+      ...(lastSavedRoutine ? [lastSavedRoutine] : []),
+    ].forEach((r) => {
+      if (!r || r.is_general) return;
+      if (String(r.member_id || '') !== cleanId) return;
+      if (normalizeScopedGymId(r.gym_id) !== normalizedActiveGymId) return;
+      const key = String(r.id || `tmp-${r.title || ''}`);
+      const prev = byId.get(key);
+      if (
+        !prev ||
+        new Date(r?.updated_at || 0).getTime() >= new Date(prev?.updated_at || 0).getTime()
+      ) {
+        byId.set(key, r);
       }
+    });
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+    );
+  }, [memberRoutines, lastSavedRoutine, selectedMember, selectedMemberId, normalizedActiveGymId]);
+
+  const savedCloudRoutineForMember = useMemo(() => {
+    if (selectedMember && selectedRoutineId === '__new__' && canEditCoach) {
+      return null;
     }
-    const generalMatches = mergedList.filter((r) => Boolean(r?.is_general));
-    if (generalMatches.length > 0) {
-      return generalMatches.sort(
+    if (memberPersonalRoutines.length > 0) {
+      if (selectedRoutineId) {
+        const picked = memberPersonalRoutines.find(
+          (r) => String(r.id || '') === String(selectedRoutineId)
+        );
+        if (picked) return picked;
+      }
+      return memberPersonalRoutines[0];
+    }
+    if (generalCloudTemplates.length > 0) {
+      return [...generalCloudTemplates].sort(
         (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
       )[0];
     }
     return null;
-  }, [memberRoutines, lastSavedRoutine, selectedMember, selectedMemberId]);
-
-  useEffect(() => {
-    if (savedCloudRoutineForMember) {
-      const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
-      const matchedMeth = ROUTINE_METHODOLOGIES.find(
-        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
-      );
-      if (matchedMeth) {
-        setSelectedMethodologyId(matchedMeth.id);
-        setCustomMethodologyName('');
-      } else {
-        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
-        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
-      }
-      setGoalDraft(
-        savedCloudRoutineForMember.goal ||
-          selectedMember?.objetivo ||
-          matchedMeth?.goal ||
-          'Hipertrofia'
-      );
-      setDaysPerWeekDraft(
-        Number(
-          savedCloudRoutineForMember.days_per_week ||
-            savedCloudRoutineForMember.days?.length ||
-            matchedMeth?.daysPerWeek
-        ) || 5
-      );
-      setOverrideDays(null);
-      setSelectedGeneralTemplateId('');
-      setSelectedDayIdx(0);
-      setEditingCell(null);
-      setEditingNoteUid(null);
-      setSaveNotice('');
-      setSaveNoticeIsError(false);
-    } else {
-      setCustomMethodologyName('');
-      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
-    }
-  }, [selectedMemberId, savedCloudRoutineForMember?.id, savedCloudRoutineForMember?.updated_at]);
+  }, [
+    selectedMember,
+    selectedRoutineId,
+    canEditCoach,
+    memberPersonalRoutines,
+    generalCloudTemplates,
+  ]);
 
   useEffect(() => {
     if (!routineToast) return undefined;
     const t = setTimeout(() => setRoutineToast(''), 3200);
     return () => clearTimeout(t);
   }, [routineToast]);
+
+  useEffect(() => {
+    if (!initialMemberId) return;
+    setSelectedMemberId(String(initialMemberId));
+    setSelectedRoutineId('');
+    setOverrideDays(null);
+    setSelectedGeneralTemplateId('');
+    setCloudUpdateNotice(false);
+    setHighlightedEmptyDayIdx(null);
+    setEditingCell(null);
+    setEditingNoteUid(null);
+    setSelectedDayIdx(0);
+    setSaveNotice('');
+    setSaveNoticeIsError(false);
+    setViewMode('auto');
+    onInitialMemberConsumed?.();
+  }, [initialMemberId, onInitialMemberConsumed]);
 
   const activeMethodology = useMemo(
     () =>
@@ -296,6 +329,7 @@ export default function RoutinesPage({
   const hasUnsavedChanges = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) return true;
     if (Boolean(selectedGeneralTemplateId)) return true;
+    if (selectedMember && selectedRoutineId === '__new__' && canEditCoach) return true;
     const baselineGoal = String(
       savedCloudRoutineForMember?.goal || selectedMember?.objetivo || 'Hipertrofia'
     );
@@ -314,12 +348,78 @@ export default function RoutinesPage({
   }, [
     overrideDays,
     selectedGeneralTemplateId,
+    selectedMember,
+    selectedRoutineId,
+    canEditCoach,
     savedCloudRoutineForMember,
     selectedMember?.objetivo,
     goalDraft,
     resolvedMethodologyName,
     customMethodologyName,
     selectedMethodologyId,
+  ]);
+
+  useEffect(() => {
+    const selectionKey = `${selectedMemberId || ''}::${selectedRoutineId || ''}`;
+    const isSameSelection = lastSyncedSelectionKeyRef.current === selectionKey;
+    if (isSameSelection && hasUnsavedChanges) {
+      if (savedCloudRoutineForMember?.id) {
+        setCloudUpdateNotice(true);
+      }
+      return;
+    }
+    lastSyncedSelectionKeyRef.current = selectionKey;
+    setCloudUpdateNotice(false);
+    setHighlightedEmptyDayIdx(null);
+
+    if (savedCloudRoutineForMember) {
+      const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
+      const matchedMeth = ROUTINE_METHODOLOGIES.find(
+        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
+      );
+      if (matchedMeth) {
+        setSelectedMethodologyId(matchedMeth.id);
+        setCustomMethodologyName('');
+      } else {
+        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
+        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
+      }
+      setGoalDraft(
+        savedCloudRoutineForMember.goal ||
+          selectedMember?.objetivo ||
+          matchedMeth?.goal ||
+          'Hipertrofia'
+      );
+      setDaysPerWeekDraft(
+        Number(
+          savedCloudRoutineForMember.days_per_week ||
+            savedCloudRoutineForMember.days?.length ||
+            matchedMeth?.daysPerWeek
+        ) || 5
+      );
+      setOverrideDays(null);
+      setSelectedGeneralTemplateId('');
+      setSelectedDayIdx(0);
+      setEditingCell(null);
+      setEditingNoteUid(null);
+      setSaveNotice('');
+      setSaveNoticeIsError(false);
+    } else {
+      setCustomMethodologyName('');
+      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
+      setOverrideDays(null);
+      setSelectedGeneralTemplateId('');
+      setSelectedDayIdx(0);
+      setEditingCell(null);
+      setEditingNoteUid(null);
+      setSaveNotice('');
+      setSaveNoticeIsError(false);
+    }
+  }, [
+    selectedMemberId,
+    selectedRoutineId,
+    savedCloudRoutineForMember?.id,
+    savedCloudRoutineForMember?.updated_at,
   ]);
 
   const currentDayPlan = activeDays[selectedDayIdx] || activeDays[0] || {
@@ -450,16 +550,95 @@ export default function RoutinesPage({
       }
       setOverrideDays(null);
       setSelectedGeneralTemplateId('');
+      setSelectedRoutineId('');
+      setCloudUpdateNotice(false);
+      setHighlightedEmptyDayIdx(null);
       setEditingCell(null);
       setEditingNoteUid(null);
       setSelectedDayIdx(0);
       setSaveNotice('');
+      setSaveNoticeIsError(false);
       setSelectedMemberId(targetStr);
     }
     setMemberSearch('');
     setShowMemberPicker(false);
     if (targetViewMode) {
       setViewMode(targetViewMode);
+    }
+  };
+
+  const handleSelectRoutineSlot = (nextRoutineId) => {
+    const cleanNext = String(nextRoutineId || '');
+    if (cleanNext === String(selectedRoutineId || '')) return;
+    if (
+      hasUnsavedChanges &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        'Tienes cambios sin guardar en esta rutina. ¿Deseas cambiar de rutina de todos modos?'
+      )
+    ) {
+      return;
+    }
+    setSelectedRoutineId(cleanNext);
+    setOverrideDays(null);
+    setSelectedGeneralTemplateId('');
+    setCloudUpdateNotice(false);
+    setHighlightedEmptyDayIdx(null);
+    setSelectedDayIdx(0);
+    setEditingCell(null);
+    setEditingNoteUid(null);
+    setSaveNotice('');
+    setSaveNoticeIsError(false);
+    if (cleanNext === '__new__') {
+      const defaultMeth = ROUTINE_METHODOLOGIES[0];
+      setSelectedMethodologyId(defaultMeth.id);
+      setCustomMethodologyName('');
+      setGoalDraft(selectedMember?.objetivo || defaultMeth.goal || 'Hipertrofia');
+      setDaysPerWeekDraft(defaultMeth.daysPerWeek || 5);
+      setOverrideDays(
+        buildMethodologyRoutineDays({
+          methodologyId: defaultMeth.id,
+          daysCount: defaultMeth.daysPerWeek || 5,
+          catalog: exerciseCatalog,
+        })
+      );
+    }
+  };
+
+  const handleReloadCloudVersion = () => {
+    setOverrideDays(null);
+    setSelectedGeneralTemplateId('');
+    setCloudUpdateNotice(false);
+    setHighlightedEmptyDayIdx(null);
+    setEditingCell(null);
+    setEditingNoteUid(null);
+    setSaveNotice('');
+    setSaveNoticeIsError(false);
+    if (savedCloudRoutineForMember) {
+      const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
+      const matchedMeth = ROUTINE_METHODOLOGIES.find(
+        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
+      );
+      if (matchedMeth) {
+        setSelectedMethodologyId(matchedMeth.id);
+        setCustomMethodologyName('');
+      } else {
+        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
+        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
+      }
+      setGoalDraft(
+        savedCloudRoutineForMember.goal ||
+          selectedMember?.objetivo ||
+          matchedMeth?.goal ||
+          'Hipertrofia'
+      );
+      setDaysPerWeekDraft(
+        Number(
+          savedCloudRoutineForMember.days_per_week ||
+            savedCloudRoutineForMember.days?.length ||
+            matchedMeth?.daysPerWeek
+        ) || 5
+      );
     }
   };
 
@@ -866,47 +1045,103 @@ export default function RoutinesPage({
     setViewMode('auto');
   };
 
-  const handleSaveMethodologyToMemberRoutines = async () => {
-    if (!onSaveMemberRoutine || isSavingRoutine) return;
-    setIsSavingRoutine(true);
-    setSaveNotice('');
-    setSaveNoticeIsError(false);
-    try {
-      const isGen = !selectedMember;
-      const matchingSavedRoutine = [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
-        if (!r) return false;
-        if (isGen) return Boolean(r.is_general);
-        return !r.is_general && String(r.member_id || '') === String(selectedMember.id || '');
-      });
-      const daysConfig = activeDays.map((d, idx) => ({
+  const validateAndBuildRoutinePayloadDays = () => {
+    if (!Array.isArray(activeDays) || activeDays.length < 1 || activeDays.length > 7) {
+      setSaveNoticeIsError(true);
+      setSaveNotice('La rutina debe tener entre 1 y 7 días configurados antes de guardar.');
+      return null;
+    }
+    const emptyDayIdx = activeDays.findIndex(
+      (d) => !Array.isArray(d?.exercises) || d.exercises.length === 0
+    );
+    if (emptyDayIdx !== -1) {
+      const emptyLabel = activeDays[emptyDayIdx]?.label || `Día ${emptyDayIdx + 1}`;
+      setSelectedDayIdx(emptyDayIdx);
+      setHighlightedEmptyDayIdx(emptyDayIdx);
+      setSaveNoticeIsError(true);
+      setSaveNotice(`El ${emptyLabel} no tiene ejercicios. Agrega al menos uno antes de guardar.`);
+      return null;
+    }
+    for (let dIdx = 0; dIdx < activeDays.length; dIdx += 1) {
+      const d = activeDays[dIdx];
+      const dayLabel = d?.label || `Día ${dIdx + 1}`;
+      const exList = Array.isArray(d?.exercises) ? d.exercises : [];
+      for (let eIdx = 0; eIdx < exList.length; eIdx += 1) {
+        const ex = exList[eIdx];
+        const cleanExName = String(
+          ex?.name ?? ex?.nombre ?? ex?.ejercicio ?? ex?.exercise_name ?? ''
+        ).trim();
+        if (!cleanExName) {
+          setSelectedDayIdx(dIdx);
+          setHighlightedEmptyDayIdx(dIdx);
+          setSaveNoticeIsError(true);
+          setSaveNotice(`En ${dayLabel}, el ejercicio #${eIdx + 1} no tiene nombre.`);
+          return null;
+        }
+      }
+    }
+    const daysConfig = activeDays.map((d, idx) => {
+      const usedDayUids = new Set();
+      return {
         dayIndex: idx + 1,
         label: d?.label || `Día ${idx + 1}`,
         focus: d?.focus || '',
         exercises: normalizeSupersetGroups(d?.exercises || []).map((ex, eIdx) => {
           const restSeconds = parseRestSeconds(ex);
+          let finalUid = String(ex?.uid || '').trim() || `EX-${idx + 1}-${eIdx + 1}`;
+          if (usedDayUids.has(finalUid)) {
+            let bump = eIdx + 1;
+            while (usedDayUids.has(`${finalUid}-${bump}`)) bump += 1;
+            finalUid = `${finalUid}-${bump}`;
+          }
+          usedDayUids.add(finalUid);
           return {
             ...ex,
-            uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}`,
+            uid: finalUid,
             rest_seconds: restSeconds,
             rest: `${restSeconds}s`,
             tempo: String(ex?.tempo || '').trim(),
             dropset: Boolean(ex?.dropset || ex?.drop_set),
           };
         }),
-      }));
-      const flatExercises = daysConfig.flatMap((d) =>
-        (d.exercises || []).map((ex) => ({
-          ...ex,
-          dayIndex: d.dayIndex,
-          dayLabel: d.label,
-          dayFocus: d.focus,
-        }))
-      );
+      };
+    });
+    const flatExercises = daysConfig.flatMap((d) =>
+      (d.exercises || []).map((ex) => ({
+        ...ex,
+        dayIndex: d.dayIndex,
+        dayLabel: d.label,
+        dayFocus: d.focus,
+      }))
+    );
+    return { daysConfig, flatExercises };
+  };
+
+  const handleSaveMethodologyToMemberRoutines = async () => {
+    if (!onSaveMemberRoutine || isSavingRoutine || !canEditCoach) return;
+    const built = validateAndBuildRoutinePayloadDays();
+    if (!built) return;
+    const { daysConfig, flatExercises } = built;
+
+    setHighlightedEmptyDayIdx(null);
+    setIsSavingRoutine(true);
+    setSaveNotice('');
+    setSaveNoticeIsError(false);
+    try {
+      const isGen = !selectedMember;
+      const isCreatingNewSlot = Boolean(!isGen && selectedRoutineId === '__new__');
+      const matchingSavedRoutine = isCreatingNewSlot
+        ? null
+        : [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
+            if (!r) return false;
+            if (isGen) return Boolean(r.is_general);
+            return !r.is_general && String(r.member_id || '') === String(selectedMember.id || '');
+          });
       const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
       const methToSave = resolvedMethodologyName;
       const res = await onSaveMemberRoutine({
         id: matchingSavedRoutine?.id || '',
-        gym_id: gymConfig?.gym_id || 'default',
+        gym_id: normalizedActiveGymId,
         is_general: isGen,
         member_id: isGen ? null : selectedMember.id,
         member_name: isGen ? 'General' : String(selectedMember.nombre || selectedMember.name || 'Socio'),
@@ -916,14 +1151,21 @@ export default function RoutinesPage({
         goal: goalDraft,
         methodology: methToSave,
         days_per_week: daysConfig.length,
+        maxRoutines: isGen ? 1 : memberMaxRoutines,
+        createNewSlot: isCreatingNewSlot,
         title: `${methToSave} (${daysConfig.length} días)`,
         days_config: daysConfig,
         exercises: flatExercises,
       });
       if (res?.ok && res?.routine) {
         setLastSavedRoutine(res.routine);
+        if (!isGen && res.routine.id) {
+          setSelectedRoutineId(String(res.routine.id));
+        }
         setSelectedGeneralTemplateId('');
         setOverrideDays(null);
+        setCloudUpdateNotice(false);
+        setHighlightedEmptyDayIdx(null);
         setSaveNoticeIsError(false);
         const savedMethRaw = String(res.routine.methodology || '').trim();
         const savedMeth = ROUTINE_METHODOLOGIES.find(
@@ -953,13 +1195,82 @@ export default function RoutinesPage({
         setSaveNotice(res?.message || `Rutina "${methToSave}" guardada correctamente.`);
       } else {
         setSaveNoticeIsError(true);
-        setSaveNotice(res?.message || 'Error guardando rutina en la nube.');
+        setSaveNotice(res?.error || res?.message || 'Error guardando rutina en la nube.');
       }
     } catch (err) {
       setSaveNoticeIsError(true);
       setSaveNotice(err?.message || 'Error guardando rutina en Supabase.');
     } finally {
       setIsSavingRoutine(false);
+    }
+  };
+
+  const handleSaveCurrentAsGeneralTemplate = async () => {
+    if (!onSaveMemberRoutine || isSavingTemplate || !canEditCoach) return;
+    const built = validateAndBuildRoutinePayloadDays();
+    if (!built) {
+      setTemplateDrawerNotice('Revisa que todos los días de la rutina tengan al menos 1 ejercicio con nombre.');
+      return;
+    }
+    const { daysConfig, flatExercises } = built;
+    const cleanTitle =
+      String(newTemplateTitleDraft || '').trim() ||
+      `${resolvedMethodologyName} (${daysConfig.length} días)`;
+    const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
+    setIsSavingTemplate(true);
+    setTemplateDrawerNotice('');
+    try {
+      const res = await onSaveMemberRoutine({
+        id: '',
+        gym_id: normalizedActiveGymId,
+        is_general: true,
+        forceNewTemplate: true,
+        member_id: null,
+        member_name: 'General',
+        assigned_by_name: assigneeName,
+        coach_name: assigneeName,
+        assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
+        goal: goalDraft,
+        methodology: resolvedMethodologyName,
+        days_per_week: daysConfig.length,
+        maxRoutines: 1,
+        title: cleanTitle,
+        days_config: daysConfig,
+        exercises: flatExercises,
+      });
+      if (res?.ok && res?.routine) {
+        setNewTemplateTitleDraft('');
+        setTemplateDrawerNotice(`✓ Plantilla "${cleanTitle}" guardada en Plantillas del gym.`);
+        setRoutineToast(`Plantilla "${cleanTitle}" guardada`);
+      } else {
+        setTemplateDrawerNotice(res?.message || 'No se pudo guardar la plantilla.');
+      }
+    } catch (err) {
+      setTemplateDrawerNotice(err?.message || 'Error guardando plantilla.');
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  };
+
+  const handleDeleteGeneralTemplate = async (tpl) => {
+    if (!tpl?.id || deletingTemplateId || !canEditCoach) return;
+    setDeletingTemplateId(String(tpl.id));
+    setTemplateDrawerNotice('');
+    try {
+      const res = onDeleteMemberRoutine
+        ? await onDeleteMemberRoutine(tpl)
+        : await deleteMemberRoutineInCloud(tpl.id, tpl.gym_id || normalizedActiveGymId);
+      if (res?.ok) {
+        setConfirmDeleteTemplateId('');
+        if (selectedGeneralTemplateId === String(tpl.id)) {
+          setSelectedGeneralTemplateId('');
+        }
+        setTemplateDrawerNotice(res.message || 'Plantilla eliminada ✓');
+      } else {
+        setTemplateDrawerNotice(res?.message || 'No se pudo eliminar la plantilla.');
+      }
+    } finally {
+      setDeletingTemplateId('');
     }
   };
 
@@ -1027,6 +1338,11 @@ export default function RoutinesPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-zinc-900">Rutinas</h1>
+          {!canEditCoach && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-zinc-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-700">
+              Solo lectura
+            </span>
+          )}
           {isSavingRoutine ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-extrabold text-blue-700">
               <span className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
@@ -1035,12 +1351,12 @@ export default function RoutinesPage({
           ) : hasUnsavedChanges ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              Borrador
+              Cambios sin guardar
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              En vivo
+              Sincronizado
             </span>
           )}
 
@@ -1104,11 +1420,15 @@ export default function RoutinesPage({
 
           <button
             type="button"
-            onClick={() => setTemplatesDrawerOpen(true)}
+            onClick={() => {
+              setTemplateDrawerNotice('');
+              setConfirmDeleteTemplateId('');
+              setTemplatesDrawerOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#E10600] transition cursor-pointer shadow-xs"
           >
             <LayoutTemplate className="h-3.5 w-3.5" />
-            <span>Plantillas</span>
+            <span>Plantillas ({generalCloudTemplates.length})</span>
           </button>
         </div>
       </div>
@@ -1116,8 +1436,33 @@ export default function RoutinesPage({
       {/* Aviso de calentamiento colapsado por defecto */}
       {showWarmupBanner && <CoachWarmupBanner />}
 
+      {cloudUpdateNotice && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shadow-2xs">
+          <span className="font-bold">
+            Hay una actualización reciente en la nube para esta rutina. Tus cambios locales siguen protegidos.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReloadCloudVersion}
+              className="rounded-xl bg-amber-900 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-amber-950 cursor-pointer"
+            >
+              Recargar versión de la nube
+            </button>
+            <button
+              type="button"
+              onClick={() => setCloudUpdateNotice(false)}
+              className="rounded-lg p-1 text-amber-800 hover:bg-amber-100 cursor-pointer"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Barra del Socio Activo (tarjeta blanca limpia) */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm space-y-3">
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3.5 min-w-0">
             {(() => {
@@ -1154,9 +1499,10 @@ export default function RoutinesPage({
               <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   aria-label="Objetivo de la rutina"
+                  disabled={!canEditCoach}
                   value={goalDraft}
                   onChange={(e) => setGoalDraft(e.target.value)}
-                  className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none cursor-pointer"
+                  className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none cursor-pointer disabled:opacity-75 disabled:cursor-default"
                 >
                   {GOALS.map((g) => (
                     <option key={g} value={g}>
@@ -1272,6 +1618,53 @@ export default function RoutinesPage({
           </div>
         </div>
 
+        {/* Selector de múltiples rutinas del socio + cupo max_routines */}
+        {selectedMember &&
+          (memberPersonalRoutines.length > 1 ||
+            (canEditCoach && memberPersonalRoutines.length < memberMaxRoutines)) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-zinc-100">
+              <span className="text-[11px] font-black uppercase tracking-wider text-zinc-500 mr-1">
+                Rutinas del socio ({memberPersonalRoutines.length}/{memberMaxRoutines}):
+              </span>
+              {memberPersonalRoutines.map((rt, rIdx) => {
+                const rtId = String(rt.id || '');
+                const isSelectedSlot =
+                  selectedRoutineId !== '__new__' &&
+                  String(savedCloudRoutineForMember?.id || '') === rtId;
+                const rtDaysCount = Number(rt.days_per_week || rt.days?.length || 0) || 5;
+                const rtTitle = String(rt.methodology || rt.title || `Rutina ${rIdx + 1}`).trim();
+                return (
+                  <button
+                    key={rtId || `slot-${rIdx}`}
+                    type="button"
+                    onClick={() => handleSelectRoutineSlot(rtId)}
+                    className={`rounded-full border px-3 py-1 text-xs font-extrabold transition cursor-pointer ${
+                      isSelectedSlot
+                        ? 'border-zinc-950 bg-zinc-950 text-white shadow-2xs'
+                        : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
+                    }`}
+                  >
+                    {rtTitle} · {rtDaysCount}d
+                  </button>
+                );
+              })}
+              {canEditCoach && memberPersonalRoutines.length < memberMaxRoutines && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectRoutineSlot('__new__')}
+                  className={`inline-flex items-center gap-1 rounded-full border border-dashed px-3 py-1 text-xs font-extrabold transition cursor-pointer ${
+                    selectedRoutineId === '__new__'
+                      ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                      : 'border-zinc-300 bg-white text-zinc-700 hover:border-[#E10600] hover:text-[#E10600]'
+                  }`}
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Nueva rutina</span>
+                </button>
+              )}
+            </div>
+          )}
+
         {/* Buscador rápido desplegable al picar "Cambiar" */}
         {showMemberPicker && (
           <div className="pt-2 border-t border-zinc-200 space-y-2">
@@ -1309,18 +1702,34 @@ export default function RoutinesPage({
               </button>
               {filteredMembers.map((m) => {
                 const isSel = selectedMember?.id === m.id;
+                const hasMemberSelfEdit = (Array.isArray(memberRoutines) ? memberRoutines : []).some(
+                  (r) =>
+                    !r?.is_general &&
+                    String(r?.member_id || '') === String(m.id || '') &&
+                    normalizeScopedGymId(r?.gym_id) === normalizedActiveGymId &&
+                    (r?.last_modified_by === 'member' ||
+                      (Array.isArray(r?.days) && r.days.some((d) => Boolean(d?.modified_by_member))))
+                );
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => handleSafeSelectMember(m.id)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
                       isSel
                         ? 'border-zinc-950 bg-zinc-950 text-white'
+                        : hasMemberSelfEdit
+                        ? 'border-red-300 bg-red-50 text-red-900 hover:border-[#E10600]'
                         : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
                     }`}
                   >
-                    {m.nombre || m.name}
+                    {hasMemberSelfEdit && (
+                      <span
+                        title="Modificado por el socio"
+                        className="h-2 w-2 rounded-full bg-[#E10600] animate-pulse shrink-0"
+                      />
+                    )}
+                    <span>{m.nombre || m.name}</span>
                   </button>
                 );
               })}
@@ -1473,17 +1882,75 @@ export default function RoutinesPage({
         />
       ) : viewMode === 'auto' ? (
         <div className="space-y-4">
-          {/* Pestañas de Días */}
+          {selectedMember &&
+            savedCloudRoutineForMember &&
+            !savedCloudRoutineForMember.is_general &&
+            (savedCloudRoutineForMember.last_modified_by === 'member' ||
+              activeDays.some((d) => Boolean(d?.modified_by_member))) && (() => {
+                const modAtRaw =
+                  savedCloudRoutineForMember.last_modified_at ||
+                  activeDays.find((d) => d?.modified_at)?.modified_at ||
+                  '';
+                const modSummary =
+                  savedCloudRoutineForMember.last_change_summary ||
+                  activeDays.find((d) => d?.modified_note)?.modified_note ||
+                  'Cambió un día desde /mi-gym';
+                const modTimeStr = modAtRaw
+                  ? new Intl.DateTimeFormat('es-MX', {
+                      timeZone: 'America/Mexico_City',
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: true,
+                    }).format(new Date(modAtRaw))
+                  : '';
+                return (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                  >
+                    <div className="flex items-center gap-2 text-red-900 font-bold min-w-0">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#E10600] animate-pulse shrink-0" />
+                      <span className="truncate sm:whitespace-normal">
+                        Modificado por el socio{modTimeStr ? ` · ${modTimeStr}` : ''} · {modSummary}
+                      </span>
+                    </div>
+                    {canEditCoach && (
+                      <button
+                        type="button"
+                        disabled={isSavingRoutine}
+                        onClick={handleSaveMethodologyToMemberRoutines}
+                        className="shrink-0 rounded-xl bg-[#E10600] px-3 py-1.5 text-[11px] font-black text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
+                      >
+                        Marcar revisado
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+          {/* Pestañas de Días con contador y alerta visual si algún día está vacío */}
           <div className="flex flex-wrap items-center gap-2">
             {activeDays.map((d, idx) => {
               const isDayActive = idx === selectedDayIdx;
               const shortFocus = String(d?.focus || '').trim();
+              const exCount = Array.isArray(d?.exercises) ? d.exercises.length : 0;
+              const isEmptyDay = exCount === 0;
+              const isHighlightedEmpty = highlightedEmptyDayIdx === idx && isEmptyDay;
+              const isMemberEditedDay = Boolean(d?.modified_by_member);
               return (
                 <div
                   key={`${d.label}-${idx}`}
                   className={`inline-flex items-center rounded-full border transition ${
                     isDayActive
-                      ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
+                      ? isHighlightedEmpty
+                        ? 'border-amber-600 bg-amber-600 text-white shadow-sm'
+                        : 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
+                      : isEmptyDay
+                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500'
+                      : isMemberEditedDay
+                      ? 'border-red-300 bg-red-50 text-red-900 hover:border-[#E10600]'
                       : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
                   }`}
                 >
@@ -1491,17 +1958,44 @@ export default function RoutinesPage({
                     type="button"
                     onClick={() => {
                       setSelectedDayIdx(idx);
+                      setHighlightedEmptyDayIdx(null);
                       setEditingCell(null);
                       setEditingNoteUid(null);
                     }}
-                    className={`py-2 text-xs sm:text-sm font-extrabold cursor-pointer ${
+                    className={`py-2 text-xs sm:text-sm font-extrabold cursor-pointer inline-flex items-center gap-1.5 ${
                       canEditCoach && activeDays.length > 1 && isDayActive
                         ? 'pl-4 pr-2'
                         : 'px-4'
                     }`}
                   >
-                    {d.label}
-                    {isDayActive && shortFocus ? ` · ${shortFocus}` : ''}
+                    {(isEmptyDay || isMemberEditedDay) && (
+                      <span
+                        className={`h-2 w-2 rounded-full shrink-0 ${
+                          isMemberEditedDay
+                            ? isDayActive
+                              ? 'bg-white'
+                              : 'bg-[#E10600] animate-pulse'
+                            : isDayActive
+                            ? 'bg-amber-200'
+                            : 'bg-amber-500'
+                        }`}
+                      />
+                    )}
+                    <span>
+                      {d.label} · {exCount}
+                      {isDayActive && shortFocus ? ` · ${shortFocus}` : ''}
+                    </span>
+                    {isMemberEditedDay && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.2 text-[9px] font-black uppercase ${
+                          isDayActive
+                            ? 'bg-white/25 text-white'
+                            : 'bg-[#E10600] text-white'
+                        }`}
+                      >
+                        Socio
+                      </span>
+                    )}
                   </button>
                   {canEditCoach && activeDays.length > 1 && isDayActive && (
                     <button
@@ -1530,10 +2024,10 @@ export default function RoutinesPage({
               <button
                 type="button"
                 onClick={handleAddDraftDay}
-                className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-300 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-700 hover:border-[#E10600] hover:text-[#E10600] transition cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-400 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-800 hover:border-[#E10600] hover:text-[#E10600] transition cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Día</span>
+                <span>+ Día</span>
               </button>
             )}
           </div>
@@ -1541,8 +2035,33 @@ export default function RoutinesPage({
           {/* Lista limpia de ejercicios del día activo */}
           <div className="space-y-3">
             {!currentDayPlan.exercises || currentDayPlan.exercises.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-600">
-                No hay ejercicios en {currentDayPlan.label}. Agrega ejercicios abajo o carga una plantilla.
+              <div
+                className={`rounded-2xl border border-dashed p-8 text-center space-y-3 ${
+                  highlightedEmptyDayIdx === selectedDayIdx
+                    ? 'border-amber-400 bg-amber-50/70'
+                    : 'border-zinc-300 bg-white'
+                }`}
+              >
+                <p className="text-sm font-bold text-zinc-800">
+                  {currentDayPlan.label} aún no tiene ejercicios.
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Agrega al menos un ejercicio o aplica una plantilla para poder guardar.
+                </p>
+                {canEditCoach && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickPickerSearch('');
+                      setQuickPickerMuscle('Todos');
+                      setQuickPickerMode({ type: 'add' });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-extrabold text-white hover:bg-[#E10600] transition cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Agregar ejercicio a {currentDayPlan.label}</span>
+                  </button>
+                )}
               </div>
             ) : (
               (() => {
@@ -1923,35 +2442,46 @@ export default function RoutinesPage({
             )}
           </div>
 
-          {/* Barra Sticky de Cambios sin Guardar */}
-          {canEditCoach && hasUnsavedChanges && (
-            <div className="sticky bottom-4 z-30 rounded-2xl bg-zinc-950 text-white px-4 py-3 shadow-2xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0" />
-                <span>Cambios sin enviar</span>
-              </div>
+          {/* Barra Sticky inferior: Cambios sin guardar vs Sincronizado */}
+          {canEditCoach &&
+            (hasUnsavedChanges ? (
+              <div className="sticky bottom-4 z-30 rounded-2xl bg-zinc-950 text-white px-4 py-3 shadow-2xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0" />
+                  <span>Cambios sin guardar</span>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isSavingRoutine}
-                  onClick={handleDiscardDraft}
-                  className="rounded-xl bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 transition cursor-pointer"
-                >
-                  Descartar
-                </button>
-                <button
-                  type="button"
-                  disabled={isSavingRoutine}
-                  onClick={handleSaveMethodologyToMemberRoutines}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs sm:text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-sm"
-                >
-                  <Check className="h-4 w-4" />
-                  <span>{isSavingRoutine ? 'Enviando...' : 'Guardar y enviar al socio'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSavingRoutine}
+                    onClick={handleDiscardDraft}
+                    className="rounded-xl bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    Descartar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSavingRoutine}
+                    onClick={handleSaveMethodologyToMemberRoutines}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs sm:text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-sm"
+                  >
+                    <Check className="h-4 w-4" />
+                    <span>{isSavingRoutine ? 'Enviando...' : 'Guardar y enviar al socio'}</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="sticky bottom-4 z-20 rounded-2xl border border-emerald-200 bg-emerald-50/95 backdrop-blur-xs text-emerald-900 px-4 py-2.5 shadow-sm flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                  <span>Sincronizado con la nube</span>
+                </div>
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  {activeDays.length} {activeDays.length === 1 ? 'día' : 'días'} activos
+                </span>
+              </div>
+            ))}
         </div>
       ) : (
         /* Catálogo Filtrado de Ejercicios + Máquinas Reales */
@@ -2117,7 +2647,7 @@ export default function RoutinesPage({
                       : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
-                  Base ({ROUTINE_METHODOLOGIES.length})
+                  Metodologías base ({ROUTINE_METHODOLOGIES.length})
                 </button>
                 <button
                   type="button"
@@ -2128,7 +2658,7 @@ export default function RoutinesPage({
                       : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
-                  Guardadas ({generalCloudTemplates.length})
+                  Plantillas del gym ({generalCloudTemplates.length})
                 </button>
               </div>
 
@@ -2151,6 +2681,38 @@ export default function RoutinesPage({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+              {templatesDrawerTab === 'saved' && canEditCoach && (
+                <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-3 space-y-2">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-700">
+                    Guardar rutina actual como plantilla
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={newTemplateTitleDraft}
+                      onChange={(e) => setNewTemplateTitleDraft(e.target.value)}
+                      placeholder={`${resolvedMethodologyName} (${activeDays.length} días)`}
+                      className="flex-1 min-w-0 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingTemplate}
+                      onClick={handleSaveCurrentAsGeneralTemplate}
+                      className="whitespace-nowrap rounded-xl bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {isSavingTemplate ? 'Guardando...' : '+ Guardar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {templatesDrawerTab === 'saved' && templateDrawerNotice && (
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800">
+                  {templateDrawerNotice}
+                </div>
+              )}
+
               {templatesDrawerTab === 'base' ? (
                 filteredBaseTemplates.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-xs text-zinc-500">
@@ -2192,30 +2754,90 @@ export default function RoutinesPage({
                   const isCloudSelected =
                     Boolean(selectedGeneralTemplateId) && selectedGeneralTemplateId === tplKey;
                   const coachBadge = String(tpl.assigned_by_name || tpl.coach_name || 'Coach').trim();
+                  const totalExercises = (Array.isArray(tpl.days) ? tpl.days : []).reduce(
+                    (sum, d) => sum + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
+                    0
+                  );
+                  const isConfirmingDel = confirmDeleteTemplateId === tplKey;
+                  const isDeletingThis = deletingTemplateId === tplKey;
                   return (
-                    <button
+                    <div
                       key={tplKey}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => handleSelectGeneralCloudTemplate(tpl)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectGeneralCloudTemplate(tpl);
+                        }
+                      }}
                       className={`w-full text-left rounded-2xl border p-3.5 transition cursor-pointer space-y-2 ${
                         isCloudSelected
                           ? 'border-[#E10600] bg-red-50/50 ring-1 ring-[#E10600]/40'
                           : 'border-zinc-200 bg-slate-50/70 hover:border-zinc-400 hover:bg-white'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-black text-zinc-950">
-                          {tpl.title || tpl.methodology || 'Plantilla General'}
-                        </span>
-                        <span className="rounded-full bg-white border border-zinc-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-zinc-700">
-                          {tpl.days?.length || 0} días
-                        </span>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-zinc-950 truncate">
+                            {tpl.title || tpl.methodology || 'Plantilla General'}
+                          </div>
+                          {tpl.methodology && (
+                            <div className="text-[11px] font-semibold text-zinc-500 truncate">
+                              {tpl.methodology}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="rounded-full bg-white border border-zinc-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-zinc-700">
+                            {tpl.days?.length || 0}d · {totalExercises} ej.
+                          </span>
+                          {canEditCoach && tpl.id && !isConfirmingDel && (
+                            <button
+                              type="button"
+                              title="Eliminar plantilla del gym"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteTemplateId(tplKey);
+                              }}
+                              className="rounded-lg border border-zinc-200 bg-white p-1 text-zinc-500 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-bold text-zinc-600">Coach: {coachBadge}</span>
                         <span className="font-bold text-[#E10600]">{tpl.goal || 'Hipertrofia'}</span>
                       </div>
-                    </button>
+                      {isConfirmingDel && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 text-[11px]"
+                        >
+                          <span className="font-bold text-red-700">¿Eliminar esta plantilla?</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={() => handleDeleteGeneralTemplate(tpl)}
+                              className="rounded-lg bg-[#E10600] px-2.5 py-1 font-extrabold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isDeletingThis ? 'Eliminando...' : 'Confirmar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTemplateId('')}
+                              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1 font-bold text-zinc-700 hover:border-zinc-950 cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   );
                 })
               )}

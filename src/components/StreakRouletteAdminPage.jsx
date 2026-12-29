@@ -26,6 +26,7 @@ import {
   resolveSeasonPrizeImage,
 } from '../utils/streakRoulette';
 import {
+  fetchGymStreakLeaderboardFromCloud,
   fetchSeasonVouchersFromCloud,
   isSupabaseConfigured,
   redeemSeasonVoucherInCloud,
@@ -188,6 +189,15 @@ export default function StreakRouletteAdminPage({
   const [seasonVouchers, setSeasonVouchers] = useState([]);
   const [loadingVouchers, setLoadingVouchers] = useState(false);
   const [redeemingVoucherId, setRedeemingVoucherId] = useState('');
+  const [canonicalLeaderboardRows, setCanonicalLeaderboardRows] = useState([]);
+
+  const loadCanonicalLeaderboard = async () => {
+    if (!isSupabaseConfigured()) return;
+    const res = await fetchGymStreakLeaderboardFromCloud(gymId);
+    if (res?.ok && Array.isArray(res.rows)) {
+      setCanonicalLeaderboardRows(res.rows);
+    }
+  };
 
   const loadSeasonVouchers = async () => {
     if (!isSupabaseConfigured()) return;
@@ -204,6 +214,7 @@ export default function StreakRouletteAdminPage({
 
   useEffect(() => {
     loadSeasonVouchers();
+    loadCanonicalLeaderboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gymId]);
 
@@ -274,14 +285,56 @@ export default function StreakRouletteAdminPage({
     activeRoulette?.season_label,
   ]);
 
+  const unifiedRouletteMembers = useMemo(() => {
+    const baseList = Array.isArray(members) ? members : [];
+    const rpcById = new Map(
+      (Array.isArray(canonicalLeaderboardRows) ? canonicalLeaderboardRows : [])
+        .filter((r) => r && r.id)
+        .map((r) => [String(r.id), r])
+    );
+    const merged = baseList
+      .filter((m) => {
+        if (!m || m.eliminado === true || m.exclude_from_streak_ranking === true) return false;
+        const st = String(m.estado || m.status || '').toLowerCase();
+        const isExplicitInactive =
+          m.activo === false ||
+          st === 'inactivo' ||
+          st === 'inactive' ||
+          st === 'cancelado' ||
+          st === 'baja';
+        return !isExplicitInactive;
+      })
+      .map((m) => {
+        const rpc = rpcById.get(String(m.id));
+        if (!rpc) return m;
+        return {
+          ...m,
+          streak:
+            rpc.streak !== undefined && rpc.streak !== null && rpc.streak !== ''
+              ? Number(rpc.streak) || 0
+              : m.streak,
+          best_streak:
+            rpc.best_streak !== undefined && rpc.best_streak !== null
+              ? Math.max(Number(rpc.best_streak) || 0, Number(m.best_streak) || 0)
+              : m.best_streak,
+          exclude_from_streak_ranking:
+            typeof rpc.exclude_from_streak_ranking === 'boolean'
+              ? rpc.exclude_from_streak_ranking
+              : m.exclude_from_streak_ranking,
+        };
+      })
+      .filter((m) => m && m.exclude_from_streak_ranking !== true);
+    return merged;
+  }, [members, canonicalLeaderboardRows]);
+
   const seasonRanking = useMemo(
     () =>
       computeSeasonTop100Ranking({
-        members,
+        members: unifiedRouletteMembers,
         accessLogs,
         diasApertura,
       }),
-    [members, accessLogs, diasApertura]
+    [unifiedRouletteMembers, accessLogs, diasApertura]
   );
 
   const top100Participants = seasonRanking.top100Participants;
@@ -423,7 +476,7 @@ export default function StreakRouletteAdminPage({
             onClick={async () => {
               setIsRefreshing(true);
               try {
-                await onRefreshRoulettes?.();
+                await Promise.all([onRefreshRoulettes?.(), loadCanonicalLeaderboard(), loadSeasonVouchers()]);
               } finally {
                 setIsRefreshing(false);
               }
@@ -565,17 +618,18 @@ export default function StreakRouletteAdminPage({
                     >
                       #{p.rank || idx + 1}
                     </span>
-                    <div className="min-w-0">
-                      <div className="font-bold text-zinc-900 truncate flex items-center gap-1.5">
-                        <span>{p.nombre}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-zinc-900 flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">{p.nombre}</span>
                         {idx === 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.2 text-[9px] font-black text-amber-800">
-                            <Crown className="h-2.5 w-2.5 text-amber-600" /> MES GRATIS
+                          <span className="shrink-0 inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-black text-amber-800 whitespace-nowrap">
+                            <Crown className="h-2.5 w-2.5 text-amber-600 shrink-0" />
+                            <span>MES GRATIS</span>
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-zinc-500">
-                        {p.folio || p.id} · {p.plan}
+                      <div className="text-[11px] font-medium text-zinc-500 truncate">
+                        {[p.folio ? `Folio ${p.folio}` : '', p.plan].filter(Boolean).join(' · ') || 'Socio activo'}
                       </div>
                     </div>
                   </div>

@@ -97,10 +97,13 @@ export function computeSeasonTop100Ranking({
     .map((entry, idx) => {
       const rawMember = memberById.get(String(entry.memberId));
       const cleanRank = idx + 1;
+      const rawFolio = String(rawMember?.huellaId || rawMember?.fingerprint_id || '').trim();
+      const safeFolio =
+        rawFolio && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawFolio) ? rawFolio : '';
       return {
         id: String(entry.memberId),
         nombre: String(entry.nombre || rawMember?.nombre || 'Socio').trim(),
-        folio: String(rawMember?.huellaId || rawMember?.fingerprint_id || entry.memberId || '').trim(),
+        folio: safeFolio,
         streak: Number(entry.streakDays ?? entry?.streak ?? 0) || 0,
         rank: cleanRank,
         diasMes: Number(entry.diasMes) || 0,

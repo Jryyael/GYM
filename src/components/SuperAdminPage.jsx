@@ -41,6 +41,7 @@ import {
   fetchGlobalSponsoredPostsFromCloud,
   fetchGymExercisesFromCloud,
   fetchSuperAdminDashboardDataFromCloud,
+  fetchSupportTicketsFromCloud,
   getSupabaseClient,
   isGymSubscriptionBlocked,
   provisionNewGymSaasInCloud,
@@ -412,6 +413,42 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     };
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (!authorizedEmail) return undefined;
+    const client = getSupabaseClient();
+    if (!client) return undefined;
+    let active = true;
+    const refreshTicketsOnly = () => {
+      fetchSupportTicketsFromCloud()
+        .then((res) => {
+          if (active && res?.ok && Array.isArray(res.tickets)) {
+            setTickets(res.tickets);
+          }
+        })
+        .catch(() => {});
+    };
+    const channel = client
+      .channel('superadmin-support-tickets-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'support_tickets' },
+        () => {
+          refreshTicketsOnly();
+        }
+      )
+      .subscribe();
+    const intervalId = setInterval(refreshTicketsOnly, 30000);
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+      try {
+        client.removeChannel(channel);
+      } catch {
+        // ignore
+      }
+    };
+  }, [authorizedEmail]);
+
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     if (isLoggingIn) return;
@@ -519,7 +556,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   }, [damagedMachines]);
 
   const openTicketsCount = useMemo(
-    () => tickets.filter((t) => String(t?.status || 'Abierto') !== 'Resuelto').length,
+    () =>
+      tickets.filter(
+        (t) => !['Resuelto', 'Atendido'].includes(String(t?.status || 'Abierto'))
+      ).length,
     [tickets]
   );
 
@@ -1391,16 +1431,34 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             ...(coaches || []).map((c) => {
               const digits = String(c.phone || '').replace(/\D/g, '');
               const pinStr = String(c.pin || '').trim();
+              const roleLow = String(c.role_type || 'coach').trim().toLowerCase();
+              const normalizedRole =
+                roleLow === 'admin'
+                  ? 'admin'
+                  : roleLow === 'receptionist' || roleLow === 'recepcionista'
+                  ? 'receptionist'
+                  : 'coach';
+              const hasPlainPin = /^\d{4}$/.test(pinStr);
+              const hasAuthLink = Boolean(c.auth_user_id);
+              const isInternalAdminPhone =
+                normalizedRole === 'admin' && digits.slice(-10) === '0000000000';
               return {
                 targetType: 'gym_coach',
-                roleBadge: c.role_type === 'receptionist' ? 'Recepción' : 'Coach',
+                roleType: normalizedRole,
+                roleBadge:
+                  normalizedRole === 'admin'
+                    ? 'Admin'
+                    : normalizedRole === 'receptionist'
+                    ? 'Recepción'
+                    : 'Coach',
                 id: String(c.id),
                 gym_id: String(c.gym_id || 'default'),
                 name: String(c.name || 'Coach').trim(),
                 phone: digits.length >= 10 ? digits.slice(-10) : digits,
-                pin: /^\d{4}$/.test(pinStr) ? pinStr : '',
-                missingPhone: digits.length < 10,
-                missingPin: !/^\d{4}$/.test(pinStr),
+                pin: hasPlainPin ? pinStr : '',
+                hasAuthLink,
+                missingPhone: !isInternalAdminPhone && digits.length < 10,
+                missingPin: !hasPlainPin && !hasAuthLink,
                 photoUrl: c.avatar_url || c.photo_url || '',
                 streak: 0,
                 status: c.active === false || c.is_active === false ? 'Inactivo' : 'Activo',
@@ -1408,7 +1466,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 unlockedSkins: [],
                 activeSkin: '',
                 maxRoutines: 1,
-                plan: c.specialty || (c.role_type === 'receptionist' ? 'Recepción' : 'Coach'),
+                plan:
+                  c.specialty ||
+                  (normalizedRole === 'admin'
+                    ? 'Admin'
+                    : normalizedRole === 'receptionist'
+                    ? 'Recepción'
+                    : 'Coach'),
               };
             }),
             ...(members || []).map((m) => {
@@ -1548,12 +1612,19 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
-                              u.targetType === 'gym_coach'
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
+                              u.targetType === 'gym_coach' && u.roleType === 'admin'
+                                ? 'border border-amber-400/50 bg-amber-500/20 text-amber-200'
+                                : u.targetType === 'gym_coach' && u.roleType === 'receptionist'
+                                ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
+                                : u.targetType === 'gym_coach'
                                 ? 'bg-[#DC2626] text-white'
                                 : 'bg-zinc-800 text-zinc-200'
                             }`}
                           >
+                            {u.targetType === 'gym_coach' && u.roleType === 'admin' && (
+                              <Crown className="h-2.5 w-2.5 text-amber-300" />
+                            )}
                             {u.roleBadge}
                           </span>
                           {(u.activeSkin || u.unlockedSkins?.length > 0) && (
@@ -1577,7 +1648,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                           </span>
                           <span className="inline-flex items-center gap-1 font-mono text-zinc-200">
                             <KeyRound className="h-3 w-3 text-zinc-500" />
-                            NIP: {u.pin || '—'}
+                            NIP: {u.pin || (u.hasAuthLink ? '•••• (Seguro)' : '—')}
                           </span>
                           {u.missingPhone && (
                             <span className="rounded bg-amber-950/70 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
@@ -1619,7 +1690,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                         Editar Tel / NIP
                       </button>
 
-                      {u.targetType === 'gym_coach' && (
+                      {u.targetType === 'gym_coach' && u.roleType !== 'admin' && (
                         confirmDeleteCoachId === u.id ? (
                           <div className="ml-auto inline-flex items-center gap-1 rounded-xl border border-rose-500/60 bg-rose-950/60 px-2 py-1">
                             <span className="text-[10px] font-bold text-rose-200 px-1">
@@ -1970,11 +2041,18 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           <section className="space-y-4">
             <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                  <LifeBuoy className="h-4 w-4 text-[#DC2626]" /> Tickets de Soporte
-                </h2>
-                <div className="flex flex-wrap gap-1">
-                  {['Todos', 'Abierto', 'En proceso', 'Resuelto'].map((st) => (
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                    <LifeBuoy className="h-4 w-4 text-[#DC2626]" /> Notificaciones y Soporte
+                  </h2>
+                  {openTicketsCount > 0 && (
+                    <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-black text-white">
+                      {openTicketsCount} {openTicketsCount === 1 ? 'nuevo' : 'nuevos'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {['Todos', 'Abierto', 'En proceso', 'Atendido', 'Resuelto'].map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -1988,6 +2066,17 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       {st}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetchSupportTicketsFromCloud();
+                      if (res?.ok) setTickets(res.tickets || []);
+                    }}
+                    aria-label="Actualizar tickets"
+                    className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
 
@@ -1996,21 +2085,70 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   .filter((t) => ticketStatusFilter === 'Todos' || t.status === ticketStatusFilter)
                   .map((t) => {
                     const stVal = ticketStatusDrafts[t.id] || t.status || 'Abierto';
+                    const isSolved = stVal === 'Atendido' || stVal === 'Resuelto';
                     const replyVal = ticketReplyDrafts[t.id] ?? t.admin_reply ?? '';
+                    const rawDesc = String(t.description || t.message || '').trim();
+                    const metaMatch = rawDesc.match(/^\[([^\]]+)\]\s*\n?([\s\S]*)$/);
+                    const metaStr = metaMatch ? metaMatch[1] : '';
+                    const bodyDesc = metaMatch ? metaMatch[2].trim() : rawDesc;
+                    const metaPairs = metaStr ? metaStr.split('|').map((s) => s.trim()).filter(Boolean) : [];
+                    const mxCreated = t.created_at
+                      ? new Intl.DateTimeFormat('es-MX', {
+                          timeZone: 'America/Mexico_City',
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true,
+                        }).format(new Date(t.created_at))
+                      : '';
                     return (
                       <div
                         key={t.id}
-                        className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 space-y-2"
+                        className={`rounded-xl border p-3.5 space-y-2.5 ${
+                          isSolved
+                            ? 'border-zinc-800 bg-zinc-950/70'
+                            : 'border-[#DC2626]/40 bg-[#170f11]'
+                        }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-xs font-black text-white">{t.title}</div>
-                          <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-mono text-zinc-300">
-                            {t.gym_name} · {t.status}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                                isSolved
+                                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-[#DC2626] text-white'
+                              }`}
+                            >
+                              {stVal === 'Abierto' ? 'Nuevo' : stVal}
+                            </span>
+                            <div className="text-xs font-black text-white truncate">{t.title}</div>
+                          </div>
+                          <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-mono text-zinc-300 shrink-0">
+                            {t.gym_name || t.gym_id}
+                            {mxCreated ? ` · ${mxCreated}` : ''}
                           </span>
                         </div>
-                        {t.description && (
-                          <p className="text-xs text-zinc-300">{t.description}</p>
+
+                        {metaPairs.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {metaPairs.map((item, mIdx) => (
+                              <span
+                                key={`${t.id}-m-${mIdx}`}
+                                className="rounded-lg border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] font-semibold text-zinc-300"
+                              >
+                                {item}
+                              </span>
+                            ))}
+                          </div>
                         )}
+
+                        {bodyDesc && (
+                          <p className="text-xs sm:text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap">
+                            {bodyDesc}
+                          </p>
+                        )}
+
                         <div className="flex flex-col sm:flex-row gap-2 pt-1">
                           <select
                             value={stVal}
@@ -2021,6 +2159,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                           >
                             <option value="Abierto">Abierto</option>
                             <option value="En proceso">En proceso</option>
+                            <option value="Atendido">Atendido</option>
                             <option value="Resuelto">Resuelto</option>
                           </select>
                           <input
@@ -2029,9 +2168,30 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                             onChange={(e) =>
                               setTicketReplyDrafts((p) => ({ ...p, [t.id]: e.target.value }))
                             }
-                            placeholder="Respuesta del Super Admin..."
+                            placeholder="Nota o respuesta técnica..."
                             className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
                           />
+                          {!isSolved && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const r = await updateSupportTicketReplyInCloud({
+                                  ticketId: t.id,
+                                  status: 'Atendido',
+                                  adminReply: replyVal,
+                                });
+                                setFeedback(r.message);
+                                if (r.ok) {
+                                  setTicketStatusDrafts((p) => ({ ...p, [t.id]: 'Atendido' }));
+                                  const fresh = await fetchSupportTicketsFromCloud();
+                                  if (fresh?.ok) setTickets(fresh.tickets || []);
+                                }
+                              }}
+                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/25 cursor-pointer shrink-0"
+                            >
+                              ✓ Atendido
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={async () => {
@@ -2043,7 +2203,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                               setFeedback(r.message);
                               if (r.ok) await loadDashboard();
                             }}
-                            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-black text-white cursor-pointer"
+                            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-black text-white cursor-pointer shrink-0"
                           >
                             Guardar
                           </button>
@@ -2053,7 +2213,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   })}
                 {tickets.length === 0 && (
                   <p className="text-xs text-zinc-500 py-3 text-center">
-                    Sin tickets de soporte pendientes.
+                    Sin reportes de soporte por ahora.
                   </p>
                 )}
               </div>
@@ -3354,8 +3514,14 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 )}
                 <div className="min-w-0 space-y-1">
                   <span
-                    className={`inline-block rounded px-2 py-0.5 text-[10px] font-black uppercase ${
-                      selectedUserDetail.targetType === 'gym_coach'
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-black uppercase ${
+                      selectedUserDetail.targetType === 'gym_coach' &&
+                      selectedUserDetail.roleType === 'admin'
+                        ? 'border border-amber-400/50 bg-amber-500/20 text-amber-200'
+                        : selectedUserDetail.targetType === 'gym_coach' &&
+                          selectedUserDetail.roleType === 'receptionist'
+                        ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
+                        : selectedUserDetail.targetType === 'gym_coach'
                         ? 'bg-[#DC2626] text-white'
                         : 'bg-zinc-800 text-zinc-200'
                     }`}
@@ -3390,7 +3556,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                 <div className="text-[10px] font-bold uppercase text-zinc-400">NIP Actual</div>
                 <div className="font-mono font-bold text-white mt-0.5 tracking-widest">
-                  {selectedUserDetail.pin || 'Sin NIP'}
+                  {selectedUserDetail.pin || (selectedUserDetail.hasAuthLink ? '•••• (Seguro)' : 'Sin NIP')}
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">

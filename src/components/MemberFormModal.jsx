@@ -116,8 +116,8 @@ export default function MemberFormModal({
   });
 
   const [cobrarAhora, setCobrarAhora] = useState(true);
-  const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad');
-  const [amount, setAmount] = useState(availablePlans[0]?.price ?? prices.Mensualidad ?? 750);
+  const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad General');
+  const [amount, setAmount] = useState(availablePlans[0]?.price ?? prices.Mensualidad ?? 0);
   const [method, setMethod] = useState('Efectivo');
 
   const [error, setError] = useState('');
@@ -257,6 +257,12 @@ export default function MemberFormModal({
     const cleanExpiryDate = String(fechaVencimiento || '').trim().slice(0, 10);
     if (isEditing && cleanExpiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanExpiryDate)) {
       setError('La fecha de vencimiento debe tener formato YYYY-MM-DD.');
+      return;
+    }
+
+    const numericChargeAmt = Number(amount);
+    if (!isEditing && cobrarAhora && (!Number.isFinite(numericChargeAmt) || numericChargeAmt < 1)) {
+      setError('El monto de la membresía debe ser mayor o igual a $1 MXN.');
       return;
     }
 
@@ -786,7 +792,7 @@ export default function MemberFormModal({
                     </select>
                     <input
                       type="number"
-                      min={10}
+                      min={1}
                       disabled={!isAdmin}
                       value={
                         isAdmin

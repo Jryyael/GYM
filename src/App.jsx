@@ -1,5 +1,15 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  Copy,
+  Dumbbell,
+  ExternalLink,
+  MessageCircle,
+  Send,
+  X,
+} from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary';
 import Navbar from './components/Navbar';
 import CheckinSplashModal from './components/CheckinSplashModal';
@@ -96,6 +106,9 @@ import {
 import {
   buildPricesMapFromPlans,
   enrichMember,
+  getMexicoDateString,
+  normalizeMembershipPlans,
+  resolveMembershipPlan,
   schedulesToDiasApertura,
 } from './utils/memberEnrich';
 import {
@@ -180,6 +193,7 @@ import {
   clearAllLocalBrowserCache,
   clearStaffSession,
   createEmptyMobilePortalState,
+  dedupeStaffUsers,
   formatMXN,
   getLocalResetEpoch,
   loadGymState,
@@ -187,7 +201,9 @@ import {
   loadPortalSession,
   loadPosCart,
   loadStaffSession,
+  normalizarTelefono,
   normalizePhone,
+  normalizeStaffNameKey,
   purgeLegacyMobilePortalCache,
   resetGymState,
   resetSystemToZero,
@@ -210,6 +226,7 @@ import {
   deleteGymExpenseInCloud,
   deleteGymMachineInCloud,
   deleteMemberFromCloud,
+  deleteMemberRoutineInCloud,
   deleteOrDeactivateProductInCloud,
   deleteStreakRouletteInCloud,
   deterministicUuidFromKey,
@@ -226,6 +243,7 @@ import {
   flushOfflineQueueToSupabase,
   getSupabaseClient,
   hydrateMemberFromSupabaseRow,
+  hydrateMemberRoutineRow,
   insertMemberToCloud,
   isGymSubscriptionBlocked,
   isSupabaseConfigured,
@@ -577,6 +595,11 @@ export default function App() {
   }, []);
   const [confirmedMembershipModal, setConfirmedMembershipModal] = useState(null);
   const [copiedWelcomeMsg, setCopiedWelcomeMsg] = useState(false);
+  const [preselectedRoutineMemberId, setPreselectedRoutineMemberId] = useState(null);
+  const [routineRequestNote, setRoutineRequestNote] = useState('');
+  const [isSendingRoutineRequest, setIsSendingRoutineRequest] = useState(false);
+  const [routineRequestSentDone, setRoutineRequestSentDone] = useState(false);
+  const [routineRequestError, setRoutineRequestError] = useState('');
   const [barcodeDraftForNewProduct, setBarcodeDraftForNewProduct] = useState(null);
   const [handoverConfirmIntent, setHandoverConfirmIntent] = useState(null); // null | 'switch' | 'logout'
   const [backendOnline, setBackendOnline] = useState(false);
@@ -727,10 +750,20 @@ export default function App() {
     () => filterCollectionByGymId(gymState.coaches || [], activeGymId),
     [gymState.coaches, activeGymId]
   );
-  const scopedMemberRoutines = useMemo(
-    () => filterCollectionByGymId(gymState.memberRoutines || [], activeGymId),
-    [gymState.memberRoutines, activeGymId]
-  );
+  const scopedMemberRoutines = useMemo(() => {
+    const rawList = Array.isArray(gymState.memberRoutines) ? gymState.memberRoutines : [];
+    const memberScoped = filterCollectionByGymId(
+      rawList.filter((r) => r && !r.is_general),
+      activeGymId
+    );
+    const generalScoped = rawList.filter((r) => {
+      if (!r?.is_general) return false;
+      const rGym = resolveCanonicalGymId(r.gym_id || activeGymId);
+      const currGym = resolveCanonicalGymId(activeGymId);
+      return rGym === currGym || rGym === 'default' || r.gym_id === 'black-horse';
+    });
+    return [...memberScoped, ...generalScoped];
+  }, [gymState.memberRoutines, activeGymId]);
   const scopedMemberFingerprints = useMemo(
     () => filterCollectionByGymId(gymState.memberFingerprints || [], activeGymId),
     [gymState.memberFingerprints, activeGymId]
@@ -1425,8 +1458,95 @@ export default function App() {
       if (cloudGym?.hardwareConfig) {
         saveHardwareConfig(cloudGym.hardwareConfig);
       }
+      const canonicalActiveGymId = resolveCanonicalGymId(activeGymId);
+      const prevUsersRaw = Array.isArray(prev.users) ? prev.users : [];
+      const prevUsersDeduped = dedupeStaffUsers(prevUsersRaw, { stripLegacyDemos: true });
+      const cloudCoachesRaw = Array.isArray(cloudData.coaches) ? cloudData.coaches : [];
+      const branchStaffCoaches = cloudCoachesRaw.filter((c) => {
+        if (!c || c.active === false) return false;
+        const roleType = String(c.role_type || '').trim().toLowerCase();
+        if (roleType !== 'admin' && roleType !== 'receptionist') return false;
+        const cGym = resolveCanonicalGymId(c.gym_id || canonicalActiveGymId);
+        return cGym === canonicalActiveGymId;
+      });
+      const mappedCloudStaffUsers =
+        branchStaffCoaches.length > 0
+          ? dedupeStaffUsers(
+              branchStaffCoaches.map((c) => {
+                const isAdminRole = String(c.role_type || '').trim().toLowerCase() === 'admin';
+                const rol = isAdminRole ? 'Admin' : 'Recepcionista';
+                const rawPhone = String(c.phone || c.telefono || '').trim();
+                const clean10Phone = normalizarTelefono(rawPhone);
+                const cNameKey = normalizeStaffNameKey(c.name || c.nombre || '');
+                const matchedPrev =
+                  prevUsersRaw.find((u) => String(u?.id || '') === String(c.id || '')) ||
+                  (clean10Phone.length >= 10
+                    ? prevUsersRaw.find((u) => normalizarTelefono(u?.telefono || '') === clean10Phone)
+                    : null) ||
+                  prevUsersRaw.find(
+                    (u) =>
+                      normalizeStaffNameKey(u?.nombre || '') === cNameKey &&
+                      (isAdminRole ? u?.rol === 'Admin' : u?.rol !== 'Admin')
+                  ) ||
+                  null;
+                return {
+                  id: String(c.id),
+                  gym_id: c.gym_id || activeGymId || 'default',
+                  nombre: String(c.name || c.nombre || (isAdminRole ? 'Admin' : 'Recepción')).trim(),
+                  rol,
+                  telefono: clean10Phone.length >= 10 ? clean10Phone : rawPhone,
+                  pin: String(c.pin || matchedPrev?.pin || '').trim(),
+                  activo: c.active !== false,
+                  permisos: isAdminRole
+                    ? {
+                        editarRutinasCoach: true,
+                        atiendeRecepcion: true,
+                        supervisarTurnos: true,
+                        eliminarHistorial: true,
+                      }
+                    : {
+                        editarRutinasCoach: false,
+                        atiendeRecepcion: true,
+                        supervisarTurnos: false,
+                        eliminarHistorial: false,
+                      },
+                };
+              }),
+              { stripLegacyDemos: true }
+            )
+          : [];
+      const nextUsersList =
+        mappedCloudStaffUsers.length > 0 ? mappedCloudStaffUsers : prevUsersDeduped;
+      const prevActiveObj = prevUsersRaw.find(
+        (u) => String(u?.id || '') === String(prev.activeUserId || '')
+      );
+      let nextActiveUserId = prev.activeUserId || '';
+      if (nextUsersList.length > 0) {
+        const activeStillValid = nextUsersList.some(
+          (u) => String(u?.id || '') === String(nextActiveUserId)
+        );
+        if (!activeStillValid) {
+          const prevPhone = normalizarTelefono(prevActiveObj?.telefono || '');
+          const prevNameKey = normalizeStaffNameKey(prevActiveObj?.nombre || '');
+          const prevRol = String(prevActiveObj?.rol || '').toLowerCase();
+          const equivalentUser =
+            (prevPhone.length >= 10
+              ? nextUsersList.find((u) => normalizarTelefono(u.telefono || '') === prevPhone)
+              : null) ||
+            (prevNameKey
+              ? nextUsersList.find((u) => normalizeStaffNameKey(u.nombre || '') === prevNameKey)
+              : null) ||
+            (prevRol
+              ? nextUsersList.find((u) => String(u.rol || '').toLowerCase() === prevRol)
+              : null) ||
+            nextUsersList[0];
+          nextActiveUserId = equivalentUser?.id || '';
+        }
+      }
       return {
         ...prev,
+        users: nextUsersList,
+        activeUserId: nextActiveUserId,
         members: nextMembers,
         ...(cloudGym
           ? {
@@ -1975,13 +2095,49 @@ export default function App() {
               : [...prevList.filter((r) => r.id !== targetRow.id), targetRow];
             return { ...prev, streakRoulettes: nextList };
           });
+        } else if (table === 'member_routines' && (newRow || remoteSnapshot.oldRow)) {
+          const evtType = String(remoteSnapshot.eventType || '').toUpperCase();
+          const targetRoutineRow = newRow || remoteSnapshot.oldRow;
+          const targetGymId = resolveCanonicalGymId(targetRoutineRow?.gym_id || activeGymId);
+          const currentCanonicalGym = resolveCanonicalGymId(activeGymId);
+          if (targetGymId !== currentCanonicalGym && !targetRoutineRow?.is_general) {
+            return;
+          }
+          if (evtType === 'DELETE' || newRow?.deleted_at) {
+            const deletedId = String(remoteSnapshot.oldRow?.id || newRow?.id || '').trim();
+            if (deletedId) {
+              commitGymState((prev) => ({
+                ...prev,
+                memberRoutines: (Array.isArray(prev.memberRoutines) ? prev.memberRoutines : []).filter(
+                  (r) => String(r?.id || '') !== deletedId
+                ),
+              }));
+            }
+          } else if (newRow) {
+            const hydratedRoutine = hydrateMemberRoutineRow(newRow);
+            commitGymState((prev) => {
+              const prevList = Array.isArray(prev.memberRoutines) ? prev.memberRoutines : [];
+              const nextId = String(hydratedRoutine?.id || '').trim();
+              const filtered = prevList.filter((r) => {
+                if (!r) return false;
+                if (nextId && r.id) return String(r.id) !== nextId;
+                if (hydratedRoutine.is_general) return true;
+                return (
+                  r.is_general || String(r.member_id || '') !== String(hydratedRoutine.member_id || '')
+                );
+              });
+              return {
+                ...prev,
+                memberRoutines: [hydratedRoutine, ...filtered],
+              };
+            });
+          }
         } else if (
           (table === 'announcements' ||
             table === 'gyms' ||
             table === 'coach_requests' ||
             table === 'gym_coaches' ||
-            table === 'gym_machines' ||
-            table === 'member_routines') &&
+            table === 'gym_machines') &&
           newRow
         ) {
           pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
@@ -4461,10 +4617,11 @@ export default function App() {
       : [];
 
     const mergeRoutineIntoList = (list = [], nextRow) => {
+      const nextId = String(nextRow?.id || '').trim();
       const filtered = (Array.isArray(list) ? list : []).filter((r) => {
         if (!r) return false;
-        if (nextRow.is_general) return !r.is_general;
-        if (nextRow.id && r.id) return String(r.id) !== String(nextRow.id);
+        if (nextId && r.id) return String(r.id) !== nextId;
+        if (nextRow.is_general) return true;
         return r.is_general || String(r.member_id || '') !== String(nextRow.member_id || '');
       });
       return [nextRow, ...filtered];
@@ -4902,12 +5059,16 @@ export default function App() {
             cartMatch?.planLabel ||
             mItem.planName ||
             mItem.planId ||
-            'Mensualidad';
+            'Mensualidad General';
           const amount =
             Number(mItem.amount ?? mItem.precioMXN ?? cartMatch?.amount ?? cartMatch?.precioMXN) || 0;
           const method =
             payload.method || mItem.method || mItem.paymentMethod || cartMatch?.method || 'Efectivo';
           const isNewMember = Boolean(mItem.isNewMember || cartMatch?.isNewMember);
+          const validUntil =
+            String(updatedMember?.expiry_date || updatedMember?.fechaVencimiento || '')
+              .trim()
+              .slice(0, 10) || getMexicoDateString();
 
           return {
             memberId: resolvedId,
@@ -4916,9 +5077,15 @@ export default function App() {
             memberPin,
             memberData: updatedMember,
             planLabel,
+            planName: planLabel,
             amount,
+            amountPaid: amount,
             method,
+            paymentMethod: method,
+            validUntil,
+            phone: memberPhone,
             isNewMember,
+            isRenewal: !isNewMember,
           };
         });
 
@@ -4935,8 +5102,17 @@ export default function App() {
             },
             pin: primaryMembership.memberPin,
             gymConfig: gymStateRef.current?.gymConfig,
+            planName: primaryMembership.planName,
+            amountPaid: primaryMembership.amountPaid,
+            paymentMethod: primaryMembership.paymentMethod,
+            validUntil: primaryMembership.validUntil,
+            isRenewal: primaryMembership.isRenewal,
           });
           setCopiedWelcomeMsg(false);
+          setRoutineRequestNote('');
+          setIsSendingRoutineRequest(false);
+          setRoutineRequestSentDone(false);
+          setRoutineRequestError('');
           setConfirmedMembershipModal({
             ...primaryMembership,
             pin: waBundle.pin,
@@ -4948,6 +5124,76 @@ export default function App() {
       }
     }
     return ok;
+  };
+
+  const handleRequestRoutineRenewalFromModal = async () => {
+    if (!confirmedMembershipModal || isSendingRoutineRequest || routineRequestSentDone) return;
+    setIsSendingRoutineRequest(true);
+    setRoutineRequestError('');
+    try {
+      const reqId = `CREQ-${Date.now()}`;
+      const noteText =
+        String(routineRequestNote || '').trim() || 'Pagó renovación, cambiar rutina';
+      const payload = {
+        id: reqId,
+        gymId: activeGymId,
+        memberId: String(confirmedMembershipModal.memberId || ''),
+        memberName: String(confirmedMembershipModal.memberName || 'Socio'),
+        memberPhone: String(
+          confirmedMembershipModal.phone || confirmedMembershipModal.memberPhone || ''
+        ),
+        coachId: null,
+        coachName: '',
+        requestType: 'Renovación de rutina',
+        notes: noteText,
+        direction: 'member_to_coach',
+        bypassCooldown: true,
+      };
+      let savedReq = {
+        id: reqId,
+        gym_id: activeGymId,
+        memberId: payload.memberId,
+        member_id: payload.memberId,
+        memberNombre: payload.memberName,
+        member_name: payload.memberName,
+        memberPhone: payload.memberPhone,
+        member_phone: payload.memberPhone,
+        coachId: '',
+        coach_id: '',
+        coachName: '',
+        coach_name: '',
+        direction: 'member_to_coach',
+        request_type: 'Renovación de rutina',
+        requestType: 'Renovación de rutina',
+        nota: noteText,
+        notes: noteText,
+        status: 'pending',
+        estado: 'pending',
+        created_at: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      };
+      if (isSupabaseConfigured() && !isOfflineEffective) {
+        const res = await createCoachRequestInCloud(payload);
+        if (!res?.ok) {
+          setRoutineRequestError(res?.message || 'No se pudo enviar la solicitud al coach.');
+          return;
+        }
+        if (res.request) savedReq = res.request;
+      }
+      commitGymState((prev) => ({
+        ...prev,
+        frequencyRequests: [
+          savedReq,
+          ...(prev.frequencyRequests || []).filter((r) => r?.id !== savedReq.id),
+        ],
+      }));
+      setRoutineRequestSentDone(true);
+      showToast('Solicitud de renovación de rutina enviada al Coach.');
+    } catch (err) {
+      setRoutineRequestError(err?.message || 'Error al solicitar renovación de rutina.');
+    } finally {
+      setIsSendingRoutineRequest(false);
+    }
   };
 
   /** Envía un concepto pendiente de mensualidad al ticket activo de Caja (sin registrar pago aún). */
@@ -5247,14 +5493,27 @@ export default function App() {
         }
 
         if (shouldQueueInitialPayment && createdMember) {
-          const ticketPlan = payload.feeType || createdMember.tarifaHabitual || 'Mensualidad';
+          const rawTicketPlan = payload.feeType || createdMember.tarifaHabitual || 'Mensualidad General';
+          const activePlansList = normalizeMembershipPlans(
+            gymStateRef.current?.gymConfig?.membershipPlans,
+            gymStateRef.current?.gymConfig?.preciosPlanes
+          );
+          const matchedPlan = resolveMembershipPlan(rawTicketPlan, activePlansList);
+          const ticketPlan = matchedPlan?.name || rawTicketPlan;
+          const planPricesMap = {
+            ...(gymStateRef.current?.gymConfig?.preciosPlanes || {}),
+            ...buildPricesMapFromPlans(activePlansList),
+          };
           const configuredPrice =
-            gymStateRef.current?.gymConfig?.preciosPlanes?.[ticketPlan] ||
-            createdMember.montoHabitualMXN ||
-            750;
+            matchedPlan?.price ??
+            planPricesMap[ticketPlan] ??
+            planPricesMap[rawTicketPlan] ??
+            createdMember.montoHabitualMXN ??
+            0;
+          const rawAmt = Number(payload.amount);
           const ticketAmount = Math.max(
-            10,
-            Number(payload.amount) || Number(configuredPrice) || 750
+            1,
+            Number.isFinite(rawAmt) && rawAmt >= 1 ? rawAmt : Number(configuredPrice) || 1
           );
           const ticketMethod = payload.method || 'Efectivo';
           const resolvedPinForTicket = resolveMemberPortalPin({
@@ -6096,14 +6355,29 @@ export default function App() {
                 showToast('Socio no encontrado para enviar a cobro.');
                 return;
               }
-              const ticketPlan =
-                payload.feeType || targetMember.tarifaHabitual || 'Mensualidad';
+              const rawTicketPlan =
+                payload.feeType || targetMember.tarifaHabitual || targetMember.plan || 'Mensualidad General';
+              const activePlansList = normalizeMembershipPlans(
+                gymState.gymConfig?.membershipPlans,
+                gymState.gymConfig?.preciosPlanes
+              );
+              const matchedPlan = resolveMembershipPlan(rawTicketPlan, activePlansList);
+              const ticketPlan = matchedPlan?.name || rawTicketPlan;
+              const planPricesMap = {
+                ...(gymState.gymConfig?.preciosPlanes || {}),
+                ...buildPricesMapFromPlans(activePlansList),
+              };
               const configuredPrice =
-                gymState.gymConfig?.preciosPlanes?.[ticketPlan] ||
-                targetMember.montoHabitualMXN ||
-                750;
-              const ticketAmount =
-                Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
+                matchedPlan?.price ??
+                planPricesMap[ticketPlan] ??
+                planPricesMap[rawTicketPlan] ??
+                targetMember.montoHabitualMXN ??
+                0;
+              const rawAmt = Number(payload.amount);
+              const ticketAmount = Math.max(
+                1,
+                Number.isFinite(rawAmt) && rawAmt >= 1 ? rawAmt : Number(configuredPrice) || 1
+              );
               const ticketMethod = payload.method || 'Efectivo';
               pushMembershipToTicketAndOpenCaja({
                 nombre: `Membresía ${ticketPlan} - ${targetMember.nombre}`,
@@ -6111,9 +6385,10 @@ export default function App() {
                 metodo: ticketMethod,
                 memberId: targetMember.id,
                 memberData: targetMember,
-                planId: ticketPlan,
+                planId: matchedPlan?.id || ticketPlan,
                 planName: ticketPlan,
-                durationDays: payload.durationDays || null,
+                planLabel: ticketPlan,
+                durationDays: payload.durationDays || matchedPlan?.duration_days || null,
               });
             }}
             onConfirmPaymentNotice={(notice) => {
@@ -6491,7 +6766,7 @@ export default function App() {
                 theme={theme}
                 timeSlot={gymState.timeSlot}
                 liveOccupancy={liveOccupancy}
-                canEditCoach={canEditCoach || canReception || isAdmin}
+                canEditCoach={canEditCoach || isAdmin}
                 activeUser={activeUser}
                 onChangeTimeSlot={(slotId) =>
                   commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
@@ -6547,7 +6822,30 @@ export default function App() {
                 }}
                 onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
                 onSaveMemberRoutine={handleSaveMemberRoutine}
+                onDeleteMemberRoutine={async (tpl) => {
+                  const targetId = String(tpl?.id || '').trim();
+                  if (!targetId) return { ok: false, message: 'ID de plantilla requerido.' };
+                  const targetGym = tpl?.gym_id || activeGymId;
+                  const res = await deleteMemberRoutineInCloud(targetId, targetGym);
+                  if (res?.ok) {
+                    commitGymState((prev) => ({
+                      ...prev,
+                      memberRoutines: (prev.memberRoutines || []).filter(
+                        (r) => String(r?.id || '') !== targetId
+                      ),
+                    }));
+                    showToast(res.message || 'Plantilla eliminada ✓');
+                  } else {
+                    showToast({
+                      message: res?.message || 'No se pudo eliminar la plantilla.',
+                      variant: 'error',
+                    });
+                  }
+                  return res;
+                }}
                 onResolveFrequencyRequest={handleResolveFrequencyRequest}
+                initialMemberId={preselectedRoutineMemberId}
+                onInitialMemberConsumed={() => setPreselectedRoutineMemberId(null)}
               />
             </Suspense>
           </ErrorBoundary>
@@ -7177,7 +7475,20 @@ export default function App() {
         </div>
       )}
 
-      {confirmedMembershipModal && (
+      {confirmedMembershipModal && (() => {
+        const modalMemberId = String(confirmedMembershipModal.memberId || '').trim();
+        const modalCurrentRoutine = modalMemberId
+          ? [...scopedMemberRoutines]
+              .filter((r) => !r?.is_general && String(r?.member_id || '') === modalMemberId)
+              .sort(
+                (a, b) =>
+                  new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+              )[0] || null
+          : null;
+        const modalRoutineUpdatedStr = modalCurrentRoutine?.updated_at
+          ? getMexicoDateString(modalCurrentRoutine.updated_at)
+          : '';
+        return (
         <div
           role="dialog"
           aria-modal="true"
@@ -7187,16 +7498,17 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-[#27272A] bg-[#09090B] text-white shadow-2xl overflow-hidden"
+            className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-[#27272A] bg-[#09090B] text-white shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-3 border-b border-[#27272A] bg-[#111114] px-5 py-4">
+            <div className="flex items-center justify-between gap-3 border-b border-[#27272A] bg-[#111114] px-5 py-4 sticky top-0 z-10">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E10600]/15 border border-[#E10600]/40 text-[#E10600]">
                   <CheckCircle2 className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
                   <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#E10600]">
-                    {resolveTenantBrandName(gymState?.gymConfig?.nombreGym)} · Membresía Activada
+                    {resolveTenantBrandName(gymState?.gymConfig?.nombreGym)} ·{' '}
+                    {confirmedMembershipModal.isRenewal ? 'Renovación Confirmada' : 'Membresía Activada'}
                   </div>
                   <h2 className="text-base sm:text-lg font-black text-white truncate">
                     ¡Cobro Confirmado y Socio Listo!
@@ -7214,19 +7526,40 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
+              {/* a) Resumen claro de pago */}
               <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                      {confirmedMembershipModal.isNewMember ? 'Socio Nuevo' : 'Socio'}
+                      {confirmedMembershipModal.isNewMember
+                        ? 'Socio Nuevo'
+                        : confirmedMembershipModal.isRenewal
+                        ? 'Renovación de Socio'
+                        : 'Socio'}
                     </div>
                     <div className="text-lg font-black text-white truncate">
                       {confirmedMembershipModal.memberName}
                     </div>
-                    <div className="text-xs font-semibold text-zinc-300 mt-0.5">
-                      Plan: <span className="text-white font-bold">{confirmedMembershipModal.planLabel}</span>
-                      {' · '}
-                      Método: <span className="text-zinc-200">{confirmedMembershipModal.method}</span>
+                    <div className="text-xs font-semibold text-zinc-300 mt-0.5 space-y-0.5">
+                      <div>
+                        Plan:{' '}
+                        <span className="text-white font-bold">
+                          {confirmedMembershipModal.planName || confirmedMembershipModal.planLabel}
+                        </span>
+                        {' · '}
+                        Método:{' '}
+                        <span className="text-zinc-200">
+                          {confirmedMembershipModal.paymentMethod || confirmedMembershipModal.method}
+                        </span>
+                      </div>
+                      {confirmedMembershipModal.validUntil && (
+                        <div>
+                          Vigencia hasta:{' '}
+                          <span className="font-mono font-bold text-emerald-400">
+                            {confirmedMembershipModal.validUntil}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -7234,7 +7567,7 @@ export default function App() {
                       Monto cobrado
                     </div>
                     <div className="font-mono text-xl font-black text-[#E10600]">
-                      {formatMXN(confirmedMembershipModal.amount)}
+                      {formatMXN(confirmedMembershipModal.amountPaid ?? confirmedMembershipModal.amount)}
                     </div>
                   </div>
                 </div>
@@ -7259,16 +7592,17 @@ export default function App() {
                 </div>
               </div>
 
+              {/* b) Botón Enviar comprobante por WhatsApp */}
               <div className="space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                  Vista previa del mensaje de bienvenida
+                  Comprobante y acceso para WhatsApp
                 </div>
-                <pre className="whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#111114] p-3 text-xs font-sans text-zinc-200 leading-relaxed max-h-40 overflow-y-auto">
+                <pre className="whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#111114] p-3 text-xs font-sans text-zinc-200 leading-relaxed max-h-36 overflow-y-auto">
                   {confirmedMembershipModal.plainText}
                 </pre>
               </div>
 
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-2">
                 <a
                   href={confirmedMembershipModal.waLink}
                   target="_blank"
@@ -7276,50 +7610,154 @@ export default function App() {
                   className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white shadow-sm hover:bg-emerald-500 transition"
                 >
                   <MessageCircle className="h-4 w-4 shrink-0" />
-                  <span>Enviar por WhatsApp</span>
+                  <span>Enviar comprobante por WhatsApp</span>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
                 </a>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                          await navigator.clipboard.writeText(confirmedMembershipModal.plainText);
-                        }
-                        setCopiedWelcomeMsg(true);
-                        showToast('Mensaje de bienvenida copiado.');
-                        setTimeout(() => setCopiedWelcomeMsg(false), 2500);
-                      } catch {
-                        showToast('No se pudo copiar automáticamente.');
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(confirmedMembershipModal.plainText);
                       }
-                    }}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white transition cursor-pointer"
-                  >
-                    {copiedWelcomeMsg ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copiedWelcomeMsg ? 'Mensaje copiado ✓' : 'Copiar Mensaje'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmedMembershipModal(null);
-                      handleSelectTab('membresias');
-                    }}
-                    className="min-h-[42px] inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer"
-                  >
-                    Cerrar / Volver a Recepción
-                  </button>
+                      setCopiedWelcomeMsg(true);
+                      showToast('Comprobante copiado.');
+                      setTimeout(() => setCopiedWelcomeMsg(false), 2500);
+                    } catch {
+                      showToast('No se pudo copiar automáticamente.');
+                    }
+                  }}
+                  className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+                >
+                  {copiedWelcomeMsg ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedWelcomeMsg ? 'Comprobante copiado ✓' : 'Copiar comprobante'}</span>
+                </button>
+              </div>
+
+              {/* c) Sección integrada Renovar rutina */}
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Dumbbell className="h-4 w-4 text-[#E10600] shrink-0" />
+                    <span className="text-xs font-black uppercase tracking-wider text-white">
+                      Renovar rutina
+                    </span>
+                  </div>
+                  {modalCurrentRoutine ? (
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      Rutina activa
+                    </span>
+                  ) : (
+                    <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-400">
+                      Sin rutina asignada
+                    </span>
+                  )}
+                </div>
+
+                {modalCurrentRoutine ? (
+                  <div className="rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs space-y-0.5">
+                    <div className="font-bold text-white truncate">
+                      {modalCurrentRoutine.title ||
+                        modalCurrentRoutine.methodology ||
+                        'Rutina Personalizada'}
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {modalCurrentRoutine.days?.length || modalCurrentRoutine.days_per_week || 0}{' '}
+                      días
+                      {modalRoutineUpdatedStr ? ` · Actualizada ${modalRoutineUpdatedStr}` : ''}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-zinc-400">
+                    Sin rutina personalizada asignada
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={routineRequestNote}
+                  onChange={(e) => setRoutineRequestNote(e.target.value)}
+                  disabled={routineRequestSentDone}
+                  placeholder="Nota opcional para el coach (ej. Pagó renovación, cambiar rutina)"
+                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
+                />
+
+                {routineRequestError && (
+                  <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-300">
+                    {routineRequestError}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  {(isAdmin || canReception) && (
+                    <button
+                      type="button"
+                      disabled={isSendingRoutineRequest || routineRequestSentDone}
+                      onClick={handleRequestRoutineRenewalFromModal}
+                      className={`flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black transition cursor-pointer ${
+                        routineRequestSentDone
+                          ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 cursor-default'
+                          : 'border border-zinc-600 bg-zinc-900 text-white hover:border-[#E10600] hover:bg-[#E10600]/20'
+                      } disabled:opacity-75`}
+                    >
+                      {routineRequestSentDone ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                          <span>✓ Solicitud de rutina enviada</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellRing className="h-3.5 w-3.5 shrink-0 text-[#E10600]" />
+                          <span>
+                            {isSendingRoutineRequest
+                              ? 'Enviando...'
+                              : 'Solicitar renovación de rutina'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {(isAdmin || canEditCoach) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (modalMemberId) {
+                          setPreselectedRoutineMemberId(modalMemberId);
+                        }
+                        setConfirmedMembershipModal(null);
+                        handleSelectTab('routines');
+                      }}
+                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5 shrink-0" />
+                      <span>Cambiar rutina ahora</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmedMembershipModal(null);
+                  handleSelectTab('membresias');
+                }}
+                className="w-full min-h-[42px] inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer"
+              >
+                Cerrar / Volver a Recepción
+              </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <ThermalReceiptPrintHost />
     </div>

@@ -15,6 +15,7 @@ import {
   enrichMember,
   normalizeGymSchedules,
   normalizeMembershipPlans,
+  resolveMembershipPlan,
   resolvePlanDurationDays,
   schedulesToDiasApertura,
   toISODate,
@@ -26,16 +27,19 @@ import { normalizeMotivationalQuotes } from '../utils/portalRecommendations.js';
 import { detectShiftFromDate, normalizeShiftLabel } from '../utils/shiftUtils.ts';
 import {
   DEFAULT_GYM_ID,
+  dedupeStaffUsers,
   deriveMachineStatus,
   formatMXN,
   formatShortTimeNow,
   formatTimeNow,
   generateRandomPortalPin,
+  isLegacyDemoStaffUser,
   isValidEmail,
   loadStaffSession,
   normalizeEmail,
   normalizeLoadedState,
   normalizeMachineRecord,
+  normalizeStaffNameKey,
   normalizarTelefono,
   resolveMemberPortalPin,
   roundMoney,
@@ -447,22 +451,38 @@ export function registerMemberPayment(
   }
 
   const today = toISODate();
-  const activePlans = state.gymConfig?.membershipPlans || null;
-  const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
-  const basePrice = configuredPrices[feeType] || 750;
+  const activePlans =
+    (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+      ? state.membershipPlans
+      : state.gymConfig?.membershipPlans) || [];
+  const matchedPlan = resolveMembershipPlan(feeType, activePlans);
+  const resolvedFeeType = matchedPlan?.name || feeType || 'Mensualidad General';
+  const configuredPrices = {
+    ...(state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+    ...buildPricesMapFromPlans(activePlans),
+  };
+  const basePrice = Number(
+    matchedPlan?.price ?? configuredPrices[resolvedFeeType] ?? configuredPrices[feeType] ?? 0
+  );
+  const requestedAmount = Number(amount);
   const finalAmount = isManagerOrAdmin(state)
-    ? Math.max(10, Number(amount) || basePrice)
+    ? Number.isFinite(requestedAmount) && requestedAmount >= 1
+      ? Math.round(requestedAmount * 100) / 100
+      : basePrice
     : basePrice;
+  if (!Number.isFinite(finalAmount) || finalAmount < 1) {
+    throw new Error(`Monto inválido para cobrar el plan "${resolvedFeeType}".`);
+  }
 
-  const resolvedDays = resolvePlanDurationDays(feeType, activePlans);
+  const resolvedDays = resolvePlanDurationDays(resolvedFeeType, activePlans);
   const finalDays =
     Number.isFinite(Number(durationDays)) && Number(durationDays) > 0
       ? Math.round(Number(durationDays))
-      : resolvedDays;
+      : matchedPlan?.duration_days || resolvedDays;
 
   const baseDate =
     member.fechaVencimiento && member.fechaVencimiento >= today ? member.fechaVencimiento : today;
-  const expiryStr = computeMembershipExpiryISO(baseDate, feeType, finalDays, activePlans);
+  const expiryStr = computeMembershipExpiryISO(baseDate, resolvedFeeType, finalDays, activePlans);
   const activeUser = getActiveUser(state);
   const turno = getActiveShiftName(state);
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
@@ -473,7 +493,7 @@ export function registerMemberPayment(
     fecha: today,
     hora: formatShortTimeNow(),
     origen: 'Membresía',
-    concepto: `${feeType} — ${member.nombre}`,
+    concepto: `${resolvedFeeType} — ${member.nombre}`,
     metodo: method,
     montoMXN: finalAmount,
     turno,
@@ -489,7 +509,7 @@ export function registerMemberPayment(
     hora: formatShortTimeNow(),
     memberId: member.id,
     memberNombre: member.nombre,
-    tipo: feeType,
+    tipo: resolvedFeeType,
     metodo: method,
     montoMXN: finalAmount,
   };
@@ -501,8 +521,8 @@ export function registerMemberPayment(
         m.id === memberId
           ? {
               ...m,
-              plan: feeType,
-              tarifaHabitual: feeType,
+              plan: resolvedFeeType,
+              tarifaHabitual: resolvedFeeType,
               montoHabitualMXN: finalAmount,
               fechaVencimiento: expiryStr,
               expiry_date: expiryStr,
@@ -515,7 +535,7 @@ export function registerMemberPayment(
       transactions: [trx, ...state.transactions],
       auditTrail: appendAudit(state.auditTrail, {
         accion: 'COBRO_MEMBRESIA',
-        detalle: `${member.nombre} · ${feeType} ${formatMXN(finalAmount)} (${method})`,
+        detalle: `${member.nombre} · ${resolvedFeeType} ${formatMXN(finalAmount)} (${method})`,
       }),
     },
     message: `Cobro de ${formatMXN(finalAmount)} registrado para ${member.nombre}.`,
@@ -539,7 +559,14 @@ export function saveMemberProfile(state, payload) {
   );
 
   if (exists) {
-    const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
+    const activePlans =
+      (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+        ? state.membershipPlans
+        : state.gymConfig?.membershipPlans) || [];
+    const configuredPrices = {
+      ...(state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+      ...buildPricesMapFromPlans(activePlans),
+    };
     const rawIncomingPin = payload.pinPortal !== undefined ? payload.pinPortal : payload.pin;
     const cleanIncomingPin =
       typeof rawIncomingPin === 'string' && /^\d{4}$/.test(rawIncomingPin.replace(/\D/g, '').trim())
@@ -767,14 +794,31 @@ export function saveMemberProfile(state, payload) {
     };
   }
 
-  const feeType = payload.feeType || 'Mensualidad';
-  const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
-  const basePrice = configuredPrices[feeType] || 750;
+  const rawFeeType = payload.feeType || 'Mensualidad General';
+  const activePlans =
+    (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+      ? state.membershipPlans
+      : state.gymConfig?.membershipPlans) || [];
+  const matchedPlan = resolveMembershipPlan(rawFeeType, activePlans);
+  const feeType = matchedPlan?.name || rawFeeType;
+  const configuredPrices = {
+    ...(state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+    ...buildPricesMapFromPlans(activePlans),
+  };
+  const basePrice = Number(
+    matchedPlan?.price ?? configuredPrices[feeType] ?? configuredPrices[rawFeeType] ?? 0
+  );
+  const requestedAmount = Number(payload.amount);
   const finalAmount = isAdminUser(state)
-    ? Math.max(10, Number(payload.amount) || basePrice)
+    ? Number.isFinite(requestedAmount) && requestedAmount >= 1
+      ? Math.round(requestedAmount * 100) / 100
+      : basePrice
     : basePrice;
   const method = payload.method || 'Efectivo';
   const cobrarAhora = payload.cobrarAhora !== false;
+  if (cobrarAhora && (!Number.isFinite(finalAmount) || finalAmount < 1)) {
+    throw new Error(`Monto inválido para cobrar el plan "${feeType}".`);
+  }
   const newId =
     payload.id && String(payload.id).trim()
       ? String(payload.id).trim()
@@ -1347,7 +1391,14 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
   const actorLabel = `${activeUser.nombre} (${activeUser.rol})`;
   const turno = getActiveShiftName(state);
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
-  const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
+  const activePlans =
+    (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+      ? state.membershipPlans
+      : state.gymConfig?.membershipPlans) || [];
+  const configuredPrices = {
+    ...(state.gymConfig?.preciosPlanes || {}),
+    ...buildPricesMapFromPlans(activePlans),
+  };
   const canAdjustAmount = isManagerOrAdmin(state);
 
   let catalogTotalMXN = 0;
@@ -1357,20 +1408,35 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
 
   for (const item of items) {
     if (item?.type === 'membership' || item?.isMembership) {
-      const planName = item.planName || item.planId || 'Mensualidad';
-      const basePrice = configuredPrices[planName] || 750;
+      const rawPlanName = item.planName || item.planId || 'Mensualidad General';
+      const matchedPlan = resolveMembershipPlan(rawPlanName, activePlans);
+      const planName = matchedPlan?.name || rawPlanName;
+      const basePrice = Number(
+        matchedPlan?.price ?? configuredPrices[planName] ?? configuredPrices[rawPlanName] ?? 0
+      );
+      const requestedUnit = Number(item.amount ?? item.precioMXN);
       const unitAmt = canAdjustAmount
-        ? Math.max(10, Number(item.amount ?? item.precioMXN) || basePrice)
-        : Number(item.amount ?? item.precioMXN) || basePrice;
-      const qty = Math.max(1, Number(item.qty) || 1);
+        ? Number.isFinite(requestedUnit) && requestedUnit >= 1
+          ? Math.round(requestedUnit * 100) / 100
+          : basePrice
+        : basePrice;
+      if (!Number.isFinite(unitAmt) || unitAmt < 1) {
+        throw new Error(`Monto inválido para el plan "${planName}".`);
+      }
+      const qty = 1;
       const lineAmount = Math.round(unitAmt * qty * 100) / 100;
+      const durationDays =
+        Number(item.durationDays) > 0
+          ? Math.round(Number(item.durationDays))
+          : Number(matchedPlan?.duration_days) || resolvePlanDurationDays(planName, activePlans);
       processedMembershipItems.push({
         memberId: item.memberId || item.memberData?.id || null,
         memberData: item.memberData || null,
         planName,
+        durationDays,
         amount: lineAmount,
         qty,
-        nombre: item.nombre || `Mensualidad (${planName})`,
+        nombre: item.nombre || `Membresía ${planName}`,
       });
       continue;
     }
@@ -1445,10 +1511,12 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
       throw new Error(`Socio no encontrado para aplicar mensualidad (${mItem.nombre}).`);
     }
 
-    const baseDate =
-      targetMember.fechaVencimiento && targetMember.fechaVencimiento >= today
-        ? targetMember.fechaVencimiento
-        : today;
+    const currentExpiryRaw = String(
+      targetMember.fechaVencimiento || targetMember.expiry_date || ''
+    )
+      .trim()
+      .slice(0, 10);
+    const baseDate = currentExpiryRaw && currentExpiryRaw >= today ? currentExpiryRaw : today;
     const expiryStr = computeMembershipExpiryISO(
       baseDate,
       mItem.planName,
@@ -2659,21 +2727,39 @@ export function authenticateStaffLocal(state, { email, password }) {
 export function applyAuthenticatedStaffSession(state, { user, gym }) {
   if (!user) return { state, message: '' };
   const targetGymId = user.gym_id || gym?.gym_id || state?.gymConfig?.gym_id || DEFAULT_GYM_ID;
-  const rawExistingUsers = Array.isArray(state?.users) ? state.users : DEFAULT_STAFF_USERS;
-  const existingUsers = rawExistingUsers.filter(
-    (u) =>
-      u &&
-      u.id !== 'super-admin-impersonate' &&
-      !/super\s*admin\s*\(due[ñn]o\)/i.test(String(u.nombre || ''))
+  const rawExistingUsers = Array.isArray(state?.users) ? state.users : [];
+  const stripDemos = !isLegacyDemoStaffUser(user);
+  const existingUsers = dedupeStaffUsers(
+    rawExistingUsers.filter(
+      (u) =>
+        u &&
+        u.id !== 'super-admin-impersonate' &&
+        !/super\s*admin\s*\(due[ñn]o\)/i.test(String(u.nombre || ''))
+    ),
+    { stripLegacyDemos: stripDemos }
   );
   const isSuperAdminImpersonation =
     user.id === 'super-admin-impersonate' ||
     /super\s*admin\s*\(due[ñn]o\)/i.test(String(user.nombre || ''));
 
-  const existingUser = existingUsers.find((u) => u.id === user.id) || null;
-  const hasUser = Boolean(existingUser);
+  const incomingRole = normalizeOfficialRole(user.rol || 'Admin');
+  const incomingPhone = normalizarTelefono(user.telefono || '');
+  const incomingNameKey = normalizeStaffNameKey(user.nombre || user.email || '');
+
+  let matchedIdx = existingUsers.findIndex((u) => String(u.id || '') === String(user.id || ''));
+  if (matchedIdx === -1 && incomingPhone.length >= 10) {
+    matchedIdx = existingUsers.findIndex((u) => normalizarTelefono(u.telefono || '') === incomingPhone);
+  }
+  if (matchedIdx === -1 && incomingRole === 'Admin' && incomingNameKey) {
+    matchedIdx = existingUsers.findIndex(
+      (u) =>
+        normalizeOfficialRole(u.rol) === 'Admin' &&
+        normalizeStaffNameKey(u.nombre || '') === incomingNameKey
+    );
+  }
+  const existingUser = matchedIdx >= 0 ? existingUsers[matchedIdx] : null;
   const sanitizedUser = {
-    id: user.id,
+    id: user.id || existingUser?.id,
     gym_id: targetGymId,
     nombre: user.nombre || existingUser?.nombre || user.email || 'Usuario',
     email: normalizeEmail(user.email || existingUser?.email || ''),
@@ -2695,9 +2781,12 @@ export function applyAuthenticatedStaffSession(state, { user, gym }) {
   };
   const nextUsers = isSuperAdminImpersonation
     ? existingUsers
-    : hasUser
-    ? existingUsers.map((u) => (u.id === user.id ? { ...u, ...sanitizedUser } : u))
-    : [...existingUsers, sanitizedUser];
+    : dedupeStaffUsers(
+        matchedIdx >= 0
+          ? existingUsers.map((u, idx) => (idx === matchedIdx ? { ...u, ...sanitizedUser } : u))
+          : [...existingUsers, sanitizedUser],
+        { stripLegacyDemos: stripDemos }
+      );
 
   const existingGyms = Array.isArray(state?.gyms) ? state.gyms : [];
   const currentNombre = String(state?.gymConfig?.nombreGym || '').trim();
@@ -3545,10 +3634,20 @@ export function createMemberPaymentNotice(
     throw new Error('Ya tienes un aviso pendiente de confirmación en recepción.');
   }
 
-  const prices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
-  const cleanTarifa = tarifa === 'Semana' ? 'Semana' : 'Mensualidad';
+  const activePlans =
+    (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+      ? state.membershipPlans
+      : state.gymConfig?.membershipPlans) || [];
+  const matchedPlan = resolveMembershipPlan(tarifa || 'Mensualidad General', activePlans);
+  const cleanTarifa = matchedPlan?.name || (tarifa === 'Semana' ? 'Semana' : 'Mensualidad General');
   const cleanMethod = metodoPago === 'Transferencia' ? 'Transferencia' : 'Efectivo';
-  const montoMXN = Number(prices[cleanTarifa]) || (cleanTarifa === 'Semana' ? 260 : 750);
+  const prices = {
+    ...(state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+    ...buildPricesMapFromPlans(activePlans),
+  };
+  const montoMXN =
+    Number(matchedPlan?.price ?? prices[cleanTarifa] ?? prices[tarifa]) ||
+    (cleanTarifa === 'Semana' ? 260 : 0);
   const nowIso = createdAt || new Date().toISOString();
   const displayNombre = member?.nombre || memberNombre || 'Socio';
 
@@ -4085,7 +4184,14 @@ export function importBulkMembers(state, candidateRows = []) {
     throw new Error('Permiso denegado: solo Admin o Encargado puede importar socios masivamente.');
   }
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
-  const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
+  const activePlans =
+    (Array.isArray(state.membershipPlans) && state.membershipPlans.length > 0
+      ? state.membershipPlans
+      : state.gymConfig?.membershipPlans) || [];
+  const configuredPrices = {
+    ...(state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+    ...buildPricesMapFromPlans(activePlans),
+  };
   const today = toISODate();
   const nowIso = new Date().toISOString();
   const actor = getActiveUser(state).nombre;
@@ -4138,9 +4244,12 @@ export function importBulkMembers(state, candidateRows = []) {
       continue;
     }
 
-    const plan = ['Mensualidad', 'Semana', 'Visita'].includes(raw.tarifaHabitual)
-      ? raw.tarifaHabitual
-      : 'Mensualidad';
+    const rawPlan = raw.tarifaHabitual || 'Mensualidad General';
+    const matchedPlan = resolveMembershipPlan(rawPlan, activePlans);
+    const plan = matchedPlan?.name || rawPlan;
+    const resolvedBulkPrice = Number(
+      matchedPlan?.price ?? configuredPrices[plan] ?? configuredPrices[rawPlan] ?? 0
+    );
     const pin =
       typeof raw.pinPortal === 'string' && /^\d{4}$/.test(raw.pinPortal.trim())
         ? raw.pinPortal.trim()
@@ -4151,7 +4260,7 @@ export function importBulkMembers(state, candidateRows = []) {
     const expiry =
       typeof raw.fechaVencimiento === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.fechaVencimiento)
         ? raw.fechaVencimiento
-        : computeMembershipExpiryISO(today, plan);
+        : computeMembershipExpiryISO(today, plan, matchedPlan?.duration_days || null, activePlans);
 
     const newMember = {
       id: raw.id && !existingIds.has(raw.id) ? raw.id : nextUniqueId(),
@@ -4168,7 +4277,9 @@ export function importBulkMembers(state, candidateRows = []) {
       telefono: cleanPhone || '',
       fotoUrl: '',
       tarifaHabitual: plan,
-      montoHabitualMXN: Number(raw.montoHabitualMXN) || configuredPrices[plan] || 750,
+      montoHabitualMXN:
+        Number(raw.montoHabitualMXN) ||
+        (Number.isFinite(resolvedBulkPrice) && resolvedBulkPrice > 0 ? resolvedBulkPrice : null),
       fechaInicioGym: today,
       fechaVencimiento: expiry,
       ultimoPagoFecha: today,

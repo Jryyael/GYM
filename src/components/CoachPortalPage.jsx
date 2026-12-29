@@ -281,7 +281,9 @@ export default function CoachPortalPage({
     const seen = new Set();
     [...remoteMemberRoutines, ...localList].forEach((r) => {
       if (!r) return;
-      const key = r.is_general ? 'GENERAL' : String(r.id || `MEM:${r.member_id || ''}`);
+      const key = r.is_general
+        ? `GENERAL::${r.id || r.title || ''}`
+        : String(r.id || `MEM:${r.member_id || ''}`);
       if (!seen.has(key)) {
         seen.add(key);
         merged.push(r);
@@ -986,11 +988,13 @@ export default function CoachPortalPage({
       const res = await onSaveMemberRoutine(payload, options);
       if (res?.routine) {
         setRemoteMemberRoutines((prev) => {
-          const filtered = prev.filter((r) =>
-            res.routine.is_general
-              ? !r.is_general
-              : String(r.id || '') !== String(res.routine.id || '')
-          );
+          const nextId = String(res.routine.id || '').trim();
+          const filtered = prev.filter((r) => {
+            if (!r) return false;
+            if (nextId && r.id) return String(r.id) !== nextId;
+            if (res.routine.is_general) return true;
+            return r.is_general || String(r.member_id || '') !== String(res.routine.member_id || '');
+          });
           return [res.routine, ...filtered];
         });
       }
@@ -1010,11 +1014,16 @@ export default function CoachPortalPage({
       const cloudRes = await upsertMemberRoutineInCloud(savedRow, gymId);
       if (cloudRes?.ok && cloudRes.routine) {
         setRemoteMemberRoutines((prev) => {
-          const filtered = prev.filter((r) =>
-            cloudRes.routine.is_general
-              ? !r.is_general
-              : String(r.id || '') !== String(cloudRes.routine.id || '')
-          );
+          const nextId = String(cloudRes.routine.id || '').trim();
+          const filtered = prev.filter((r) => {
+            if (!r) return false;
+            if (nextId && r.id) return String(r.id) !== nextId;
+            if (cloudRes.routine.is_general) return true;
+            return (
+              r.is_general ||
+              String(r.member_id || '') !== String(cloudRes.routine.member_id || '')
+            );
+          });
           return [cloudRes.routine, ...filtered];
         });
       }

@@ -23,6 +23,7 @@ import {
   Crown,
   Dumbbell,
   ExternalLink,
+  Eye,
   EyeOff,
   Flag,
   Flame,
@@ -2049,7 +2050,6 @@ export default function MemberPortalPage({
     setSubmittingCommentPostId(pid);
     try {
       const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
-      const isAnon = Boolean(commentAnonByPostId[pid]);
       const replyTarget = replyTargetByPostId[pid] || null;
       const res = await createCommunityCommentInCloud({
         postId: pid,
@@ -2057,7 +2057,7 @@ export default function MemberPortalPage({
         memberId: rawMember?.id || sessionMemberId || null,
         authorName: rawMember?.nombre || rawMember?.name || 'Socio',
         authorPhotoUrl: rawMember?.fotoUrl || rawMember?.photo_url || '',
-        isAnonymous: isAnon,
+        isAnonymous: false,
         parentId: replyTarget?.id || null,
         content: rawDraft.trim(),
       });
@@ -2362,7 +2362,7 @@ export default function MemberPortalPage({
         memberId: rawMember?.id || sessionMemberId || null,
         authorName: rawMember?.nombre || rawMember?.name || 'Socio',
         authorPhotoUrl: rawMember?.fotoUrl || rawMember?.photo_url || '',
-        isAnonymous: Boolean(postComposerIsAnonymous),
+        isAnonymous: false,
         postType: uploadedPhotoUrl ? (composedContent ? 'mixed' : 'photo') : 'text',
         content: composedContent,
         photoUrl: uploadedPhotoUrl,
@@ -2549,11 +2549,17 @@ export default function MemberPortalPage({
   const [fullscreenPromoImage, setFullscreenPromoImage] = useState(null);
   const [bugReportModalOpen, setBugReportModalOpen] = useState(false);
   const [bugReportOrigin, setBugReportOrigin] = useState('login');
-  const [bugReportPhone, setBugReportPhone] = useState('');
+  const [bugReportCategory, setBugReportCategory] = useState('Rutina');
   const [bugReportDesc, setBugReportDesc] = useState('');
   const [bugReportSending, setBugReportSending] = useState(false);
   const [bugReportError, setBugReportError] = useState('');
   const [bugReportSuccess, setBugReportSuccess] = useState('');
+  const [planPreviewModalState, setPlanPreviewModalState] = useState(null);
+  const [planPreviewExpandedDayKey, setPlanPreviewExpandedDayKey] = useState('');
+  const [planPreviewReplaceMode, setPlanPreviewReplaceMode] = useState(false);
+  const [planPreviewSourceDayKey, setPlanPreviewSourceDayKey] = useState('lun');
+  const [planPreviewTargetWeekKey, setPlanPreviewTargetWeekKey] = useState('lun');
+  const [isApplyingPlanPreview, setIsApplyingPlanPreview] = useState(false);
   const noticeSwipeStartXRef = useRef(null);
   const [selectedTechniqueExercise, setSelectedTechniqueExercise] = useState(null);
   const [techniquePrepCountdown, setTechniquePrepCountdown] = useState(null);
@@ -2941,23 +2947,31 @@ export default function MemberPortalPage({
 
   const handleProTimerAdjustSecs = useCallback(
     (deltaSecs) => {
-      const deltaMs = (Number(deltaSecs) || 0) * 1000;
+      const numericDelta = Number(deltaSecs) || 0;
+      const deltaMs = numericDelta * 1000;
       const now = Date.now();
+      const minFloorMs = numericDelta <= -15 ? 15000 : 5000;
       setProTimerDoneAlert(false);
       setProTimerFlashAlert(false);
       if (proTimerEndTs !== null) {
         const remMs = Math.max(0, proTimerEndTs - now);
-        const nextRemMs = Math.max(1000, Math.min(3600 * 1000, remMs + deltaMs));
+        const nextRemMs =
+          numericDelta < 0
+            ? remMs <= minFloorMs
+              ? minFloorMs
+              : Math.max(minFloorMs, remMs + deltaMs)
+            : Math.min(3600 * 1000, remMs + deltaMs);
+        const nextRemSecs = Math.ceil(nextRemMs / 1000);
         proTimerAlertedEndRef.current = null;
         proTimerLastBeepKeyRef.current = null;
         setProTimerEndTs(now + nextRemMs);
         setProTimerTotalSecs((prev) =>
-          Math.max(Math.ceil(nextRemMs / 1000), Math.min(3600, Math.max(10, prev + deltaSecs)))
+          Math.max(nextRemSecs, Math.min(3600, Math.max(Math.round(minFloorMs / 1000), prev + numericDelta)))
         );
         setProClockNowTs(now);
       } else {
         const baseMs = proTimerPausedMs > 0 ? proTimerPausedMs : proTimerTotalSecs * 1000;
-        const nextMs = Math.max(10 * 1000, Math.min(3600 * 1000, baseMs + deltaMs));
+        const nextMs = Math.max(minFloorMs, Math.min(3600 * 1000, baseMs + deltaMs));
         setProTimerPausedMs(nextMs);
         setProTimerTotalSecs(Math.round(nextMs / 1000));
         if (proTimerRoundsTotal === 1 && proTimerRestSecs === 0) {
@@ -3179,8 +3193,8 @@ export default function MemberPortalPage({
   }, [hasCloudPortal, portalSession?.memberId]);
 
   const [selectedDayKey, setSelectedDayKey] = useState(() => {
-    const keys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
-    return keys[new Date().getDay()] || getWeekdayKey();
+    const mxToday = getMexicoDateString();
+    return getWeekdayKey(new Date(`${mxToday}T18:00:00.000Z`));
   });
   const [completedExercises, setCompletedExercises] = useState({});
   const completedExercisesRef = useRef({});
@@ -3299,6 +3313,9 @@ export default function MemberPortalPage({
   const [expandedWeeklyPlanId, setExpandedWeeklyPlanId] = useState(null);
   const [assignMenuTplId, setAssignMenuTplId] = useState(null);
   const [plantillasToastMsg, setPlantillasToastMsg] = useState('');
+  const [routineUpdatedToast, setRoutineUpdatedToast] = useState('');
+  const routineUpdateToastTimerRef = useRef(null);
+  const lastSyncedCloudRoutineSigRef = useRef('');
   const [plantillasErrorMsg, setPlantillasErrorMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
@@ -3410,19 +3427,34 @@ export default function MemberPortalPage({
       let active = true;
       let lastRoutineRefreshAt = 0;
 
-      const syncMemberRoutineStateFromCloud = () => {
+      const syncMemberRoutineStateFromCloud = (fromRealtime = false) => {
         fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId)
           .then((rRes) => {
             if (!active || !rRes?.ok) return;
-            setRemoteMemberRoutine(rRes.routine || null);
+            const nextRoutine = rRes.routine || null;
+            const nextSig = nextRoutine
+              ? `${nextRoutine.id || ''}::${nextRoutine.updated_at || ''}::${(nextRoutine.days || []).length}`
+              : 'none';
+            const prevSig = lastSyncedCloudRoutineSigRef.current;
+            lastSyncedCloudRoutineSigRef.current = nextSig;
+            setRemoteMemberRoutine(nextRoutine);
             if (Array.isArray(rRes.allRoutines)) {
               setRemoteMemberRoutinesList(rRes.allRoutines);
             }
             const nextRoutineId =
-              rRes.routine && !rRes.routine.is_general ? String(rRes.routine.id || '') : '';
+              nextRoutine && !nextRoutine.is_general ? String(nextRoutine.id || '') : '';
             setSelectedMemberRoutineId((prevId) =>
               prevId !== nextRoutineId ? nextRoutineId : prevId
             );
+            if (fromRealtime && prevSig && prevSig !== nextSig) {
+              setRoutineUpdatedToast('Rutina actualizada');
+              if (routineUpdateToastTimerRef.current) {
+                clearTimeout(routineUpdateToastTimerRef.current);
+              }
+              routineUpdateToastTimerRef.current = setTimeout(() => {
+                setRoutineUpdatedToast('');
+              }, 3200);
+            }
           })
           .catch(() => {});
       };
@@ -3615,7 +3647,7 @@ export default function MemberPortalPage({
         }
 
         if (table === 'member_routines') {
-          syncMemberRoutineStateFromCloud();
+          syncMemberRoutineStateFromCloud(true);
           return;
         }
 
@@ -3654,6 +3686,9 @@ export default function MemberPortalPage({
       return () => {
         active = false;
         unsubRealtime();
+        if (routineUpdateToastTimerRef.current) {
+          clearTimeout(routineUpdateToastTimerRef.current);
+        }
         if (typeof window !== 'undefined') {
           window.removeEventListener('focus', handleRoutineResumeSync);
         }
@@ -7764,6 +7799,267 @@ export default function MemberPortalPage({
     setWorkoutViewState('preview');
   };
 
+  const syncMemberRoutineAuditToCloud = async ({
+    updatedDaysMap = {},
+    replaceFullSchedule = null,
+    summaryText = 'Socio actualizó su rutina desde /mi-gym',
+    planTitle = '',
+  } = {}) => {
+    if (!hasCloudPortal || !member?.id) return { ok: false };
+    const nowIso = new Date().toISOString();
+    const serializeExList = (list = [], dIdx = 0) =>
+      normalizeSupersetGroups(Array.isArray(list) ? list : []).map((item, idx) => ({
+        uid: item?.uid || `EX-M-${Date.now()}-${dIdx}-${idx}`,
+        id: item?.id || undefined,
+        name: item?.name || item?.ejercicio || `Ejercicio ${idx + 1}`,
+        ejercicio: item?.ejercicio || item?.name || `Ejercicio ${idx + 1}`,
+        muscle_group: item?.muscle_group || 'General',
+        equipment_type: item?.equipment_type || 'Máquina',
+        animation_url: item?.animation_url || '',
+        series: Math.max(1, Math.min(10, Number(item?.series) || 4)),
+        reps: String(item?.reps || '10–12').trim() || '10–12',
+        rest_seconds: Number(item?.restSeconds ?? item?.descansoSeg ?? item?.rest_seconds) || 90,
+        rest: `${Number(item?.restSeconds ?? item?.descansoSeg ?? item?.rest_seconds) || 90}s`,
+        tempo: String(item?.tempo || '').trim(),
+        dropset: Boolean(item?.dropset || item?.drop_set),
+        supersetGroup: item?.supersetGroup || '',
+        supersetLabel: item?.supersetLabel || '',
+        supersetId: item?.supersetId || '',
+        notes: item?.notas || item?.notes || '',
+      }));
+
+    let nextDaysConfig = [];
+    if (replaceFullSchedule && Array.isArray(replaceFullSchedule) && replaceFullSchedule.length > 0) {
+      nextDaysConfig = replaceFullSchedule.map((dayObj, dIdx) => ({
+        dayIndex: dIdx + 1,
+        dayKey: dayObj.key || `dia-${dIdx + 1}`,
+        day: dayObj.label || `Día ${dIdx + 1}`,
+        label: dayObj.label || `Día ${dIdx + 1}`,
+        focus: dayObj.name || dayObj.focus || '',
+        modified_by_member: true,
+        modified_at: nowIso,
+        modified_note: summaryText,
+        last_modified_by: 'member',
+        last_modified_at: nowIso,
+        last_change_summary: summaryText,
+        exercises: serializeExList(dayObj.exercises || [], dIdx),
+      }));
+    } else {
+      const sourceDays =
+        effectiveMemberRoutine &&
+        Array.isArray(effectiveMemberRoutine.days_config || effectiveMemberRoutine.days) &&
+        (effectiveMemberRoutine.days_config || effectiveMemberRoutine.days).length > 0
+          ? effectiveMemberRoutine.days_config || effectiveMemberRoutine.days
+          : monthlyDays.map((md, idx) => ({
+              dayIndex: idx + 1,
+              dayKey: md.dayKey,
+              day: md.dayLabel,
+              label: md.dayLabel,
+              focus: md.focusLabel,
+              exercises: md.exercises || [],
+            }));
+
+      const matchedTargetKeys = new Set();
+      nextDaysConfig = sourceDays.map((d, dIdx) => {
+        const wKey = normalizeWeekDayKey(d?.dayKey || `dia-${dIdx + 1}`, d?.label || d?.day || '');
+        const replacementDay = updatedDaysMap[wKey];
+        if (!replacementDay) return d;
+        matchedTargetKeys.add(wKey);
+        return {
+          ...d,
+          focus: replacementDay.focus || replacementDay.name || d?.focus || '',
+          modified_by_member: true,
+          modified_at: nowIso,
+          modified_note: summaryText,
+          last_modified_by: 'member',
+          last_modified_at: nowIso,
+          last_change_summary: summaryText,
+          exercises: serializeExList(replacementDay.exercises || [], dIdx),
+        };
+      });
+
+      Object.entries(updatedDaysMap).forEach(([wKey, replacementDay]) => {
+        if (matchedTargetKeys.has(wKey) || !replacementDay) return;
+        const meta = CUSTOM_WEEK_DAYS.find((c) => c.key === wKey);
+        nextDaysConfig.push({
+          dayIndex: nextDaysConfig.length + 1,
+          dayKey: wKey,
+          day: meta?.label || replacementDay.label || `Día ${nextDaysConfig.length + 1}`,
+          label: meta?.label || replacementDay.label || `Día ${nextDaysConfig.length + 1}`,
+          focus: replacementDay.focus || replacementDay.name || '',
+          modified_by_member: true,
+          modified_at: nowIso,
+          modified_note: summaryText,
+          last_modified_by: 'member',
+          last_modified_at: nowIso,
+          last_change_summary: summaryText,
+          exercises: serializeExList(replacementDay.exercises || [], nextDaysConfig.length),
+        });
+      });
+    }
+
+    if (nextDaysConfig.length === 0) return { ok: false };
+    const flatExercises = nextDaysConfig.flatMap((d, dIdx) =>
+      (d.exercises || []).map((ex) => ({
+        ...ex,
+        dayIndex: d.dayIndex || dIdx + 1,
+        dayLabel: d.label || d.day || `Día ${dIdx + 1}`,
+        dayFocus: d.focus || '',
+      }))
+    );
+
+    const isUpdatingPersonal = Boolean(effectiveMemberRoutine?.id && !effectiveMemberRoutine.is_general);
+    const payload = isUpdatingPersonal
+      ? {
+          ...effectiveMemberRoutine,
+          member_id: member.id,
+          member_name: member.nombre || member.name || 'Socio',
+          days_per_week: nextDaysConfig.length,
+          days_config: nextDaysConfig,
+          exercises: flatExercises,
+          last_modified_by: 'member',
+          last_modified_at: nowIso,
+          last_change_summary: summaryText,
+        }
+      : {
+          gym_id: member?.gym_id || gymId || 'default',
+          member_id: member.id,
+          member_name: member.nombre || member.name || 'Socio',
+          is_general: false,
+          assigned_by_name: effectiveMemberRoutine?.assigned_by_name || coachNombre || 'Osvaldo Sánchez',
+          assigned_by_role: 'Coach',
+          coach_name: effectiveMemberRoutine?.coach_name || coachNombre || 'Osvaldo Sánchez',
+          goal: effectiveMemberRoutine?.goal || getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal),
+          methodology: planTitle || effectiveMemberRoutine?.methodology || 'Personalizada por socio',
+          title: planTitle || `${effectiveMemberRoutine?.title || `Rutina ${tenantBrandName}`} (Editada)`,
+          days_per_week: nextDaysConfig.length,
+          days_config: nextDaysConfig,
+          exercises: flatExercises,
+          notes: effectiveMemberRoutine?.notes || '',
+          last_modified_by: 'member',
+          last_modified_at: nowIso,
+          last_change_summary: summaryText,
+        };
+
+    const upRes = await upsertMemberRoutineInCloud(payload, gymId);
+    if (upRes?.ok && upRes.routine) {
+      setRemoteMemberRoutine(upRes.routine);
+      if (!isUpdatingPersonal) {
+        setSelectedMemberRoutineId(String(upRes.routine.id));
+        setRemoteMemberRoutinesList((prev) => [
+          upRes.routine,
+          ...(Array.isArray(prev) ? prev.filter((r) => String(r.id) !== String(upRes.routine.id)) : []),
+        ]);
+      } else {
+        setRemoteMemberRoutinesList((prev) =>
+          (Array.isArray(prev) ? prev : []).map((r) =>
+            String(r.id) === String(upRes.routine.id) ? upRes.routine : r
+          )
+        );
+      }
+    }
+    return upRes;
+  };
+
+  const openWeeklyPlanPreview = (sourcePlan, sourceKind = 'catalog') => {
+    if (!sourcePlan) return;
+    const catalog =
+      Array.isArray(remoteExercises) && remoteExercises.length > 0 ? remoteExercises : machinesList;
+    const resolvedDays = [];
+
+    if (sourceKind === 'cloud_routine') {
+      const daysArr = Array.isArray(sourcePlan.days_config)
+        ? sourcePlan.days_config
+        : Array.isArray(sourcePlan.days)
+        ? sourcePlan.days
+        : [];
+      daysArr.forEach((d, idx) => {
+        const wKey = normalizeWeekDayKey(d?.dayKey || `dia-${idx + 1}`, d?.label || d?.day || '');
+        const meta = CUSTOM_WEEK_DAYS.find((w) => w.key === wKey) || CUSTOM_WEEK_DAYS[idx % 7];
+        const exList = Array.isArray(d?.exercises) ? d.exercises : [];
+        if (exList.length === 0) return;
+        const totalSets = exList.reduce((sum, ex) => sum + Math.max(1, Number(ex?.series) || 4), 0);
+        resolvedDays.push({
+          key: wKey,
+          label: d?.label || d?.day || meta.label,
+          shortPill: meta.pill,
+          name: d?.focus || d?.name || d?.label || `Día ${idx + 1}`,
+          exercises: exList,
+          estMins: Math.max(20, Math.round(totalSets * 2.4)),
+        });
+      });
+    } else if (sourceKind === 'shared_weekly') {
+      CUSTOM_WEEK_DAYS.forEach((wd) => {
+        const dayObj = sourcePlan.payload?.schedule?.[wd.key];
+        const exRaw = Array.isArray(dayObj?.exercises) ? dayObj.exercises : [];
+        if (!dayObj || exRaw.length === 0) return;
+        const exResolved = exRaw.map((sp, idx) => ({
+          ...sp,
+          uid: sp?.uid || `PRV-${sourcePlan.id}-${wd.key}-${idx}`,
+          name: sp?.name || sp?.ejercicio || 'Ejercicio',
+          ejercicio: sp?.ejercicio || sp?.name || 'Ejercicio',
+          series: Math.max(1, Number(sp?.series) || 4),
+          reps: String(sp?.reps || '10–12'),
+        }));
+        const totalSets = exResolved.reduce((sum, ex) => sum + Math.max(1, Number(ex?.series) || 4), 0);
+        resolvedDays.push({
+          key: wd.key,
+          label: wd.label,
+          shortPill: wd.pill,
+          name: dayObj.name || wd.label,
+          exercises: exResolved,
+          estMins: Math.max(20, Math.round(totalSets * 2.4)),
+        });
+      });
+    } else {
+      CUSTOM_WEEK_DAYS.forEach((wd) => {
+        const dayObj = sourcePlan.schedule?.[wd.key];
+        const exRaw = Array.isArray(dayObj?.exercises) ? dayObj.exercises : [];
+        if (!dayObj || exRaw.length === 0) return;
+        const exResolved = exRaw.map((sp, idx) => {
+          const r = resolveExerciseWithAliases(sp, catalog, null, `${sourcePlan.id}-${wd.key}`, idx);
+          return {
+            ...r,
+            name: r.name || sp?.name || 'Ejercicio',
+            ejercicio: r.name || sp?.name || 'Ejercicio',
+            series: Math.max(1, Number(r.series ?? sp?.series) || 4),
+            reps: String(r.reps || sp?.reps || '10–12'),
+          };
+        });
+        const totalSets = exResolved.reduce((sum, ex) => sum + Math.max(1, Number(ex?.series) || 4), 0);
+        resolvedDays.push({
+          key: wd.key,
+          label: wd.label,
+          shortPill: wd.pill,
+          name: dayObj.name || wd.label,
+          exercises: exResolved,
+          estMins: Math.max(20, Math.round(totalSets * 2.4)),
+        });
+      });
+    }
+
+    if (resolvedDays.length === 0) return;
+    const firstKey = resolvedDays[0].key;
+    setPlanPreviewExpandedDayKey(firstKey);
+    setPlanPreviewReplaceMode(false);
+    setPlanPreviewSourceDayKey(firstKey);
+    setPlanPreviewTargetWeekKey(realTodayKey || firstKey);
+    setPlanPreviewModalState({
+      id: sourcePlan.id || `plan-${Date.now()}`,
+      sourceKind,
+      rawPlan: sourcePlan,
+      title: String(sourcePlan.title || 'Plan semanal').trim(),
+      subtitle: String(
+        sourcePlan.subtitle ||
+          sourcePlan.description ||
+          sourcePlan.goal ||
+          `${resolvedDays.length} días entrenando`
+      ).trim(),
+      focusLabel: String(sourcePlan.focusLabel || sourcePlan.focus || sourcePlan.methodology || '').trim(),
+      days: resolvedDays,
+    });
+  };
+
   const handleApplyWeeklyPlan = async (plan) => {
     if (!plan || isSavingTemplate) return;
     setIsSavingTemplate(true);
@@ -7788,6 +8084,23 @@ export default function MemberPortalPage({
         nextSchedule,
         nextUseCustomWeek: true,
       });
+      const previewDaysList = CUSTOM_WEEK_DAYS.map((wd) => {
+        const dObj = plan.schedule?.[wd.key];
+        if (!dObj || !Array.isArray(dObj.exercises) || dObj.exercises.length === 0) return null;
+        return {
+          key: wd.key,
+          label: wd.label,
+          name: dObj.name || wd.label,
+          exercises: dObj.exercises.map((sp, idx) =>
+            resolveExerciseWithAliases(sp, catalog, null, `${plan.id}-${wd.key}`, idx)
+          ),
+        };
+      }).filter(Boolean);
+      syncMemberRoutineAuditToCloud({
+        replaceFullSchedule: previewDaysList,
+        summaryText: `Socio aplicó rutina completa "${plan.title}"`,
+        planTitle: plan.title,
+      }).catch(() => {});
       if (saveRes?.ok) {
         setPlantillasToastMsg(
           `✓ Plan "${plan.title}" (${plan.daysPerWeek}d) aplicado a Mi Semana y guardado en la nube`
@@ -7796,6 +8109,109 @@ export default function MemberPortalPage({
       }
     } finally {
       setIsSavingTemplate(false);
+    }
+  };
+
+  const handleConfirmPreviewFullRoutine = async () => {
+    if (!planPreviewModalState || isApplyingPlanPreview) return;
+    const { sourceKind, rawPlan, title, days } = planPreviewModalState;
+    setIsApplyingPlanPreview(true);
+    try {
+      if (sourceKind === 'catalog') {
+        await handleApplyWeeklyPlan(rawPlan);
+      } else if (sourceKind === 'shared_weekly') {
+        await handleUseSharedRoutine(rawPlan);
+      } else {
+        const nextTemplates = [...customTemplates];
+        const nextSchedule = { ...(customWeekSchedule || {}) };
+        days.forEach((d, idx) => {
+          const tplId = `cl-${planPreviewModalState.id}-${d.key || idx}`;
+          const tplObj = {
+            id: tplId,
+            sourceCloudId: planPreviewModalState.id,
+            name: d.name || d.label,
+            includeWarmupStretch: true,
+            updatedAt: new Date().toISOString(),
+            exercises: d.exercises,
+          };
+          const exIdx = nextTemplates.findIndex((t) => String(t.id) === tplId);
+          if (exIdx >= 0) nextTemplates[exIdx] = tplObj;
+          else nextTemplates.unshift(tplObj);
+          if (CUSTOM_WEEK_DAYS.some((w) => w.key === d.key)) {
+            nextSchedule[d.key] = tplId;
+          }
+        });
+        setActiveCustomTemplateId('');
+        applyTodayOverrideWorkout(null);
+        setEditingWeekDayKey(realTodayKey || days[0]?.key || 'lun');
+        await persistRoutinePreferences({
+          nextTemplates,
+          nextSchedule,
+          nextUseCustomWeek: true,
+        });
+        await syncMemberRoutineAuditToCloud({
+          replaceFullSchedule: days,
+          summaryText: `Socio aplicó rutina completa "${title}"`,
+          planTitle: title,
+        });
+        setPlantillasToastMsg(`✓ Rutina "${title}" aplicada completa`);
+        setTimeout(() => setPlantillasToastMsg(''), 4000);
+      }
+      setPlanPreviewModalState(null);
+    } finally {
+      setIsApplyingPlanPreview(false);
+    }
+  };
+
+  const handleConfirmPreviewSingleDay = async () => {
+    if (!planPreviewModalState || isApplyingPlanPreview) return;
+    const srcDay =
+      planPreviewModalState.days.find((d) => d.key === planPreviewSourceDayKey) ||
+      planPreviewModalState.days[0];
+    if (!srcDay) return;
+    const targetMeta =
+      CUSTOM_WEEK_DAYS.find((w) => w.key === planPreviewTargetWeekKey) || CUSTOM_WEEK_DAYS[0];
+    setIsApplyingPlanPreview(true);
+    try {
+      const tplId = `day-${Date.now()}-${targetMeta.key}`;
+      const clonedTpl = {
+        id: tplId,
+        name: srcDay.name || `${srcDay.label} (${planPreviewModalState.title})`,
+        includeWarmupStretch: true,
+        updatedAt: new Date().toISOString(),
+        exercises: srcDay.exercises.map((ex, idx) => ({
+          ...ex,
+          uid: ex?.uid || `EX-1D-${Date.now()}-${idx}`,
+        })),
+      };
+      const nextTemplates = [clonedTpl, ...customTemplates];
+      const nextSchedule = {
+        ...(customWeekSchedule || {}),
+        [targetMeta.key]: tplId,
+      };
+      setActiveCustomTemplateId('');
+      applyTodayOverrideWorkout(null);
+      setEditingWeekDayKey(targetMeta.key);
+      if (normalizeWeekDayKey(selectedDayKey) === targetMeta.key || useCustomWeek) {
+        setSelectedDayKey(targetMeta.key);
+      }
+      const prefRes = await persistRoutinePreferences({
+        nextTemplates,
+        nextSchedule,
+        nextUseCustomWeek: useCustomWeek,
+      });
+      const summaryText = `Cambió ${targetMeta.label} por "${srcDay.name || srcDay.label}"`;
+      await syncMemberRoutineAuditToCloud({
+        updatedDaysMap: { [targetMeta.key]: clonedTpl },
+        summaryText,
+      });
+      if (prefRes?.ok !== false) {
+        setPlantillasToastMsg(`✓ ${targetMeta.label} actualizado y sincronizado en vivo`);
+        setTimeout(() => setPlantillasToastMsg(''), 4200);
+      }
+      setPlanPreviewModalState(null);
+    } finally {
+      setIsApplyingPlanPreview(false);
     }
   };
 
@@ -8281,18 +8697,16 @@ export default function MemberPortalPage({
       await createGymFeedbackInCloud({
         gym_id: gymId,
         sender_role: 'socio',
-        sender_name: feedbackAnonymous ? 'Anónimo' : member?.nombre || 'Socio',
-        member_id: feedbackAnonymous ? null : member.id,
-        is_anonymous: feedbackAnonymous,
+        sender_name: member?.nombre || 'Socio',
+        member_id: member.id,
+        is_anonymous: false,
         category: safeType,
         feedback_type: safeType,
         message: cleanMessage,
       });
       setFeedbackMessage('');
       setFeedbackStatusMsg(
-        `Tu ${safeType.toLowerCase()} se envió correctamente${
-          feedbackAnonymous ? ' de forma anónima' : ''
-        } a Administración.`
+        `Tu ${safeType.toLowerCase()} se envió correctamente a Administración.`
       );
     } catch (err) {
       setFeedbackErrorMsg(err?.message || 'No se pudo enviar tu mensaje en este momento.');
@@ -9496,12 +9910,8 @@ export default function MemberPortalPage({
   );
 
   const openBugReportModal = (origin = 'login') => {
-    const prefillPhone =
-      origin === 'inicio'
-        ? String(member?.telefono || member?.phone || whatsappInput || '').trim()
-        : String(whatsappInput || '').trim();
     setBugReportOrigin(origin);
-    setBugReportPhone(prefillPhone);
+    setBugReportCategory(origin === 'login' ? 'Acceso' : 'Rutina');
     setBugReportDesc('');
     setBugReportError('');
     setBugReportSuccess('');
@@ -9513,18 +9923,16 @@ export default function MemberPortalPage({
     if (bugReportSending) return;
     const cleanDesc = String(bugReportDesc || '').trim();
     if (cleanDesc.length < 8) {
-      setBugReportError('Describe qué ocurrió con al menos 8 caracteres.');
+      setBugReportError('Describe brevemente qué ocurrió (mínimo 8 caracteres).');
       return;
     }
-    const cleanPhone = String(bugReportPhone || '').trim();
-    const cleanName = String(member?.nombre || member?.name || '').trim();
-    const routeTag = bugReportOrigin === 'inicio' ? '/mi-gym (Inicio)' : '/mi-gym (Login)';
-    const contactLine = [
-      cleanName ? `Socio: ${cleanName}` : '',
-      cleanPhone ? `Tel: ${cleanPhone}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const autoPhone = String(member?.telefono || member?.phone || whatsappInput || '').trim();
+    const autoName = String(member?.nombre || member?.name || '').trim();
+    const autoMemberId = String(member?.id || sessionMemberId || '').trim();
+    const routeTag =
+      bugReportOrigin === 'inicio'
+        ? `/mi-gym (${activeTab || 'inicio'})`
+        : '/mi-gym (login)';
 
     setBugReportSending(true);
     setBugReportError('');
@@ -9538,10 +9946,14 @@ export default function MemberPortalPage({
         gymName: effectiveGymName || 'BLACK HORSE',
         route: routeTag,
         category: 'falla',
-        title: cleanPhone
-          ? `Falla en /mi-gym (${cleanPhone})`
-          : 'Falla reportada en /mi-gym',
-        message: contactLine ? `${contactLine}\n${cleanDesc}` : cleanDesc,
+        subCategory: bugReportCategory || 'Otro',
+        memberId: autoMemberId,
+        memberName: autoName,
+        memberPhone: autoPhone,
+        title: autoName
+          ? `[${bugReportCategory || 'Falla'}] ${autoName}`
+          : `[${bugReportCategory || 'Falla'}] Reporte /mi-gym`,
+        message: cleanDesc,
       });
       if (!res?.ok) {
         setBugReportError(
@@ -9558,6 +9970,7 @@ export default function MemberPortalPage({
 
   const renderBugReportModal = () => {
     if (!bugReportModalOpen) return null;
+    const bugCats = ['Rutina', 'Acceso', 'App', 'Otro'];
     const modalNode = (
       <div
         role="dialog"
@@ -9568,12 +9981,12 @@ export default function MemberPortalPage({
           paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
           paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
         }}
-        className="fixed inset-0 z-[135] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-[bhFadeUp_0.24s_cubic-bezier(0.16,1,0.3,1)]"
+        className="fixed inset-0 z-[135] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-[bhFadeUp_0.22s_cubic-bezier(0.16,1,0.3,1)]"
       >
         <form
           onSubmit={handleSubmitBugReport}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#0D0E12] text-white p-5 sm:p-6 space-y-4 shadow-2xl"
+          className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0D0E12] text-white p-5 sm:p-6 space-y-4 shadow-2xl"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="space-y-0.5">
@@ -9581,7 +9994,7 @@ export default function MemberPortalPage({
                 Reportar una falla
               </h3>
               <p className="text-[11px] text-zinc-400">
-                Se enviará directo al equipo de soporte técnico.
+                Tu perfil y sucursal se adjuntan automáticamente.
               </p>
             </div>
             <button
@@ -9596,23 +10009,34 @@ export default function MemberPortalPage({
           </div>
 
           <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                Teléfono {bugReportOrigin === 'login' ? '(opcional)' : ''}
-              </label>
-              <input
-                type="tel"
-                value={bugReportPhone}
-                onChange={(e) => setBugReportPhone(e.target.value)}
-                placeholder="Ej. 971 123 4567"
-                style={{ colorScheme: 'dark' }}
-                className="w-full rounded-xl border border-white/12 bg-[#09090b] px-3.5 py-2.5 text-sm font-mono text-white placeholder-zinc-500 focus:border-[var(--bh-accent)] focus:outline-none"
-              />
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-zinc-300">
+                ¿En qué área ocurrió?
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {bugCats.map((cat) => {
+                  const activeCat = bugReportCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setBugReportCategory(cat)}
+                      className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
+                        activeCat
+                          ? 'border-[var(--bh-accent)] bg-[rgba(var(--bh-accent-rgb),0.2)] text-white'
+                          : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                Descripción de la falla
+                ¿Qué ocurrió?
               </label>
               <textarea
                 rows={4}
@@ -9622,7 +10046,7 @@ export default function MemberPortalPage({
                   setBugReportDesc(e.target.value);
                   if (bugReportError) setBugReportError('');
                 }}
-                placeholder="Cuéntanos qué pasó o en qué pantalla tuviste problema..."
+                placeholder="Describe brevemente el problema..."
                 style={{ colorScheme: 'dark' }}
                 className="w-full rounded-xl border border-white/12 bg-[#09090b] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[var(--bh-accent)] focus:outline-none resize-none"
               />
@@ -11229,7 +11653,7 @@ export default function MemberPortalPage({
                 {isMiMuro ? 'Aún no has publicado en el Muro' : 'Sé el primero en publicar en el Muro'}
               </div>
               <p className="text-xs text-zinc-400">
-                Comparte una frase, reflexión anónima o tu foto en {effectiveGymName || 'tu gimnasio'}.
+                Comparte una frase, logro o tu foto en {effectiveGymName || 'tu gimnasio'}.
               </p>
             </div>
             <div className="relative flex items-center justify-center gap-2 flex-wrap">
@@ -11729,7 +12153,7 @@ export default function MemberPortalPage({
             ? 'calc(env(safe-area-inset-bottom, 0px) + 2rem)'
             : 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)',
         }}
-        className="relative z-10 max-w-md mx-auto px-4 pt-4 space-y-5"
+        className={`relative z-10 max-w-md mx-auto px-4 ${isFocusWorkoutMode ? 'pt-5' : 'pt-4'} space-y-5`}
       >
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
         {isCoachMember && !isFocusWorkoutMode && (
@@ -11967,9 +12391,26 @@ export default function MemberPortalPage({
                     ) : (
                       <div className="relative flex flex-col items-center text-center space-y-3.5">
                         <span className="bh-kicker text-[10px] text-zinc-400">
-                          {activeDayPlan?.dayLabel
-                            ? `TU RUTINA DE HOY · ${String(activeDayPlan.dayLabel).toUpperCase()}`
-                            : 'TU RUTINA DE HOY'}
+                          {(() => {
+                            const todayMxName = WEEKDAY_LABELS[realTodayKey] || 'Hoy';
+                            if (!activeDayPlan?.dayLabel) {
+                              return `TU RUTINA DE HOY · ${String(todayMxName).toUpperCase()}`;
+                            }
+                            const planWeekKey = normalizeWeekDayKey(
+                              activeDayPlan.shortKey || activeDayPlan.dayKey,
+                              activeDayPlan.dayLabel
+                            );
+                            const matchesToday =
+                              Boolean(activeDayPlan.isTodayOverride) ||
+                              Boolean(activeDayPlan.isCustomTemplate) ||
+                              planWeekKey === realTodayKey;
+                            if (matchesToday) {
+                              return `TU RUTINA DE HOY · ${String(todayMxName).toUpperCase()}`;
+                            }
+                            return `HOY ${String(todayMxName).toUpperCase()} · TOCA ${String(
+                              activeDayPlan.dayLabel
+                            ).toUpperCase()}`;
+                          })()}
                         </span>
 
                         {todayClosedAnnouncement ? (
@@ -12054,16 +12495,16 @@ export default function MemberPortalPage({
                     )}
                   </section>
 
-                  {/* B) Gráfica Semanal — "Tu semana · Esfuerzo y registro" */}
-                  <section className="rounded-[24px] border border-white/10 bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-3">
+                  {/* B) Gráfica Semanal compacta */}
+                  <section className="rounded-[24px] border border-white/10 bg-[#0D0E12]/95 px-4 py-3 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-black tracking-tight text-white">
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <span className="text-xs font-black tracking-tight text-white">
                           Tu semana
-                        </div>
-                        <div className="text-[10px] font-medium text-zinc-400">
+                        </span>
+                        <span className="text-[10px] font-medium text-zinc-400 truncate">
                           Esfuerzo y registro
-                        </div>
+                        </span>
                       </div>
                       <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 bh-tabular shrink-0">
                         {weeklySmartBars.activeDaysCount}/7
@@ -12083,15 +12524,15 @@ export default function MemberPortalPage({
                             ? 'bg-emerald-500/85'
                             : '';
                         return (
-                          <div key={bar.iso} className="flex flex-col items-center gap-1.5">
-                            <div className="relative w-full max-w-[26px] h-[68px] rounded-full bg-white/[0.04] border border-white/[0.05] overflow-hidden flex items-end justify-center p-[2px]">
+                          <div key={bar.iso} className="flex flex-col items-center gap-1">
+                            <div className="relative w-full max-w-[24px] h-[44px] rounded-full bg-white/[0.04] border border-white/[0.05] overflow-hidden flex items-end justify-center p-[2px]">
                               {bar.pct > 0 && (
                                 <div
                                   style={{ height: `${bar.pct}%` }}
                                   className={`w-full rounded-full transition-all duration-500 ease-out flex items-start justify-center ${barColorClass}`}
                                 >
                                   {bar.kind === 'protected' && (
-                                    <span className="text-[9px] font-black text-black leading-none mt-0.5">
+                                    <span className="text-[8px] font-black text-black leading-none mt-0.5">
                                       ✓
                                     </span>
                                   )}
@@ -12113,12 +12554,16 @@ export default function MemberPortalPage({
                     </div>
                   </section>
 
-                  {/* C) Tablero Unificado de 4 Columnas */}
-                  <section className="rounded-[22px] border border-white/10 bg-[#0D0E12]/95 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] grid grid-cols-4 divide-x divide-white/[0.06] overflow-hidden">
-                    {/* Col 1: Membresía */}
-                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
+                  {/* C) Tablero 2x2 Limpio de Alto Contraste */}
+                  <section className="grid grid-cols-2 gap-2.5">
+                    {/* Cuadro 1: Membresía */}
+                    <div className="rounded-2xl border border-white/10 bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_10px_24px_rgba(0,0,0,0.4)] flex flex-col justify-between gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                        <span className={`h-2 w-2 rounded-full shrink-0 ${membershipDotClass}`} />
+                        <span>Membresía</span>
+                      </span>
                       <span
-                        className={`text-sm font-black bh-tabular leading-tight truncate max-w-full ${
+                        className={`text-lg sm:text-xl font-black bh-tabular leading-none truncate ${
                           isExpired
                             ? 'text-red-300'
                             : isLowDaysWarning
@@ -12128,60 +12573,56 @@ export default function MemberPortalPage({
                       >
                         {membershipCompactVal}
                       </span>
-                      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${membershipDotClass}`} />
-                        <span>Membresía</span>
-                      </span>
                     </div>
 
-                    {/* Col 2: En el gym */}
-                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
-                      <span className="text-sm font-black text-white bh-tabular leading-tight whitespace-nowrap">
-                        {currentOccupancyCount}
-                        <span className="text-[11px] font-semibold text-zinc-500">
-                          /{maxGymCapacity}
-                        </span>
-                      </span>
-                      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
+                    {/* Cuadro 2: En el gym */}
+                    <div className="rounded-2xl border border-white/10 bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_10px_24px_rgba(0,0,0,0.4)] flex flex-col justify-between gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
                         <span
-                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${occupancyStatusMeta.dotClass}`}
+                          className={`h-2 w-2 rounded-full shrink-0 ${occupancyStatusMeta.dotClass}`}
                         />
                         <span>En el gym</span>
                       </span>
+                      <span className="text-lg sm:text-xl font-black text-white bh-tabular leading-none">
+                        {currentOccupancyCount}
+                        <span className="text-xs font-bold text-zinc-500 ml-0.5">
+                          /{maxGymCapacity}
+                        </span>
+                      </span>
                     </div>
 
-                    {/* Col 3: Entrenos */}
-                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
-                      <span className="text-sm font-black text-white bh-tabular leading-tight">
+                    {/* Cuadro 3: Entrenos */}
+                    <div className="rounded-2xl border border-white/10 bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_10px_24px_rgba(0,0,0,0.4)] flex flex-col justify-between gap-1.5 min-w-0">
+                      <span className="text-[11px] font-semibold text-zinc-400">
+                        Entrenos este mes
+                      </span>
+                      <span className="text-lg sm:text-xl font-black text-white bh-tabular leading-none">
                         {diasEntrenadosMes}
                       </span>
-                      <span className="mt-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
-                        Entrenos
-                      </span>
                     </div>
 
-                    {/* Col 4: Rango */}
+                    {/* Cuadro 4: Rango */}
                     <button
                       type="button"
                       onClick={() => {
                         setActiveTab('rutinas');
                         setRoutineSubTab('rangos');
                       }}
-                      className="px-1.5 py-2.5 flex flex-col items-center justify-center text-center min-w-0 hover:bg-white/[0.04] transition bh-press cursor-pointer"
+                      className="rounded-2xl border border-white/10 bg-[#0D0E12]/95 hover:border-white/25 px-4 py-3.5 shadow-[0_10px_24px_rgba(0,0,0,0.4)] flex flex-col justify-between gap-1.5 text-left min-w-0 transition bh-press cursor-pointer"
                     >
-                      <div className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                      <span className="text-[11px] font-semibold text-zinc-400">
+                        Tu rango
+                      </span>
+                      <div className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
                         <RankEmblemSVG
                           tierId={globalStrengthTier?.id || 'unranked'}
                           size="sm"
-                          className="!w-4 !h-4 shrink-0"
+                          className="!w-5 !h-5 shrink-0"
                         />
-                        <span className="text-[11px] font-black text-white truncate leading-tight">
+                        <span className="text-base sm:text-lg font-black text-white truncate leading-none">
                           {globalStrengthTier?.name || 'Sin rango'}
                         </span>
                       </div>
-                      <span className="mt-0.5 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
-                        Rango
-                      </span>
                     </button>
                   </section>
 
@@ -13027,6 +13468,14 @@ export default function MemberPortalPage({
                 )}
 
                 <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
+                  {routineUpdatedToast && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-emerald-500/35 bg-emerald-950/70 px-3 py-1.5 text-center text-xs font-bold text-emerald-200 shadow-sm animate-bh-pop"
+                    >
+                      ✓ {routineUpdatedToast}
+                    </div>
+                  )}
                   {personalMemberRoutines.length > 1 && !activeCustomTemplate && (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 pb-1">
                       <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 mr-1">
@@ -14536,12 +14985,27 @@ export default function MemberPortalPage({
                                       {supersetNoticeMsg}
                                     </div>
                                   )}
-                                  <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2 truncate max-w-full">
+                                  <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2 break-words">
                                     {currentSwitcherLetter
                                       ? `${currentSwitcherLetter} · ${activeTargetName}`
                                       : activeTargetName}
                                   </h3>
                                   <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                    <span className="rounded-full border border-white/14 bg-white/[0.06] px-3.5 py-1 text-xs font-bold text-zinc-100 bh-tabular">
+                                      {(() => {
+                                        const cleanedReps = String(activeTargetRepsText || '10')
+                                          .replace(/\b(?:repeticiones|reps?)\b/gi, '')
+                                          .trim();
+                                        const metaSeg = `${totalSetsCount} × ${cleanedReps || '10'}`;
+                                        const equipSeg =
+                                          shortEquipment && !/^gimnasio$/i.test(shortEquipment)
+                                            ? shortEquipment
+                                            : '';
+                                        return [metaSeg, canonicalMuscle, equipSeg]
+                                          .filter(Boolean)
+                                          .join(' · ');
+                                      })()}
+                                    </span>
                                     {rankInfo?.tierId && rankInfo.tierId !== 'unranked' && (
                                       <button
                                         type="button"
@@ -14558,28 +15022,6 @@ export default function MemberPortalPage({
                                         <span>◆ {rankInfo.currentRank}</span>
                                       </button>
                                     )}
-                                    <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-bold text-zinc-100 bh-tabular">
-                                      {(() => {
-                                        const cleanedReps = String(activeTargetRepsText || '10')
-                                          .replace(/\b(?:repeticiones|reps?)\b/gi, '')
-                                          .trim();
-                                        const seriesWord = totalSetsCount === 1 ? 'serie' : 'series';
-                                        const isSpecialMode = /fallo|min|seg/i.test(cleanedReps);
-                                        return isSpecialMode
-                                          ? `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps}`
-                                          : `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps || '10'} repeticiones`;
-                                      })()}
-                                    </span>
-                                    {canonicalMuscle && (
-                                      <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-xs font-bold text-zinc-200">
-                                        {canonicalMuscle}
-                                      </span>
-                                    )}
-                                    {shortEquipment && !/^gimnasio$/i.test(shortEquipment) && (
-                                      <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
-                                        {shortEquipment}
-                                      </span>
-                                    )}
                                     {(ex?.dropset || ex?.drop_set) && (
                                       <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-200">
                                         ⚡ DROPSET
@@ -14587,7 +15029,7 @@ export default function MemberPortalPage({
                                     )}
                                     {String(ex?.tempo || '').trim() && (
                                       <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-3 py-1 font-mono text-xs font-bold text-indigo-200">
-                                        ⏱ Tempo {String(ex.tempo).trim()}
+                                        ⏱ {String(ex.tempo).trim()}
                                       </span>
                                     )}
                                     {isDone && (
@@ -14648,10 +15090,10 @@ export default function MemberPortalPage({
                                   <button
                                     type="button"
                                     onClick={() => handleSwapExercise(ex, safeIdx)}
-                                    className="bh-glass bh-press rounded-xl py-2.5 px-2 text-xs font-semibold text-zinc-100 hover:text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    className="rounded-xl border border-white/20 bg-white/[0.09] hover:bg-white/[0.15] py-2.5 px-2 text-xs font-bold text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow-xs"
                                   >
-                                    <ArrowLeftRight className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
-                                    <span>Reemplazar</span>
+                                    <ArrowLeftRight className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                                    <span>Cambiar</span>
                                   </button>
                                   <button
                                     type="button"
@@ -15166,34 +15608,35 @@ export default function MemberPortalPage({
                                 })()}
 
                                 {isViewingToday && !isTodayRoutineCompleted && (
-                                  <div className="flex items-center justify-center gap-4 pt-1">
+                                  <div className="space-y-2.5 pt-2 border-t border-white/[0.08]">
                                     <button
                                       type="button"
                                       onClick={() =>
                                         handleLogExerciseStatus(ex, activeDayPlan, 'hecho', safeIdx)
                                       }
-                                      className={`text-[11px] font-bold transition cursor-pointer ${
+                                      className={`bh-press w-full rounded-2xl border py-3 px-4 text-xs sm:text-sm font-black transition cursor-pointer inline-flex items-center justify-center gap-2 ${
                                         isDone
-                                          ? 'text-emerald-300'
-                                          : 'text-zinc-300 hover:text-white'
+                                          ? 'border-emerald-500/55 bg-emerald-500/20 text-emerald-200 shadow-sm'
+                                          : 'border-white/20 bg-white/[0.08] text-white hover:bg-white/[0.14]'
                                       }`}
                                     >
-                                      {isDone ? '✓ Ejercicio completado' : 'Marcar ejercicio hecho'}
+                                      {isDone ? '✓ Ejercicio finalizado' : 'Finalizar ejercicio'}
                                     </button>
-                                    <span className="text-zinc-700">·</span>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleLogExerciseStatus(ex, activeDayPlan, 'saltado', safeIdx)
-                                      }
-                                      className={`text-[11px] font-medium transition cursor-pointer ${
-                                        isSkipped
-                                          ? 'text-amber-300 underline'
-                                          : 'text-zinc-500 hover:text-zinc-300'
-                                      }`}
-                                    >
-                                      {isSkipped ? '✕ Saltado (toca para deshacer)' : 'Saltar ejercicio'}
-                                    </button>
+                                    <div className="flex justify-center">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleLogExerciseStatus(ex, activeDayPlan, 'saltado', safeIdx)
+                                        }
+                                        className={`px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
+                                          isSkipped
+                                            ? 'text-amber-300 underline'
+                                            : 'text-zinc-500 hover:text-zinc-300'
+                                        }`}
+                                      >
+                                        {isSkipped ? '✕ Omitido (toca para deshacer)' : 'Omitir ejercicio'}
+                                      </button>
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -15362,7 +15805,7 @@ export default function MemberPortalPage({
                                     >
                                       <Check className="h-4 w-4 shrink-0" />
                                       <span>
-                                        {isCompletingRoutine ? 'Guardando rutina...' : '✓ Finalizar rutina'}
+                                        {isCompletingRoutine ? 'Guardando rutina...' : 'Finalizar rutina'}
                                       </span>
                                     </button>
                                   )}
@@ -15617,7 +16060,9 @@ export default function MemberPortalPage({
 
               const renderWeekOptionRow = (tpl, badgeText) => {
                 const isSel = String(summaryAssignedId) === String(tpl.id);
-                const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                const exArr = Array.isArray(tpl.exercises) ? tpl.exercises : [];
+                const exCount = exArr.length;
+                const estMins = Math.max(20, Math.round(exArr.reduce((s, x) => s + (Number(x?.series) || 4), 0) * 2.4));
                 return (
                   <button
                     key={`wpick-${tpl.id}`}
@@ -15628,27 +16073,27 @@ export default function MemberPortalPage({
                     }}
                     className={`w-full rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 ${
                       isSel
-                        ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
-                        : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
+                        ? 'border-[var(--bh-accent)] bg-[rgba(var(--bh-accent-rgb),0.14)] text-white ring-1 ring-[rgba(var(--bh-accent-rgb),0.45)]'
+                        : 'border-white/10 bg-[#12131A] text-white hover:border-white/25 hover:bg-white/[0.06]'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-sm font-black leading-snug whitespace-normal break-words">
                         {tpl.name}
                       </div>
-                      <div
-                        className={`text-[11px] font-semibold bh-tabular ${
-                          isSel ? 'text-zinc-700' : 'text-zinc-400'
-                        }`}
-                      >
-                        {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
-                        {badgeText ? ` · ${badgeText}` : ''}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-zinc-400 bh-tabular">
+                        <span>{exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'} · ~{estMins} min</span>
+                        {badgeText && (
+                          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.2 text-[10px] text-zinc-300">
+                            {badgeText}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div
                       className={`h-6 w-6 rounded-full flex items-center justify-center shrink-0 border ${
                         isSel
-                          ? 'border-zinc-950 bg-zinc-950 text-white'
+                          ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-white'
                           : 'border-white/15 bg-white/[0.04] text-transparent'
                       }`}
                     >
@@ -15664,11 +16109,11 @@ export default function MemberPortalPage({
                   aria-modal="true"
                   aria-label={`Elegir rutina para ${summaryDayMeta.label}`}
                   onClick={() => setShowWeekTemplatePicker(false)}
-                  className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
+                  className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-sm"
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-md max-h-[82vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl animate-bh-pop"
+                    className="w-full max-w-md max-h-[85dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#09090D] text-white shadow-2xl animate-bh-pop"
                   >
                     <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                       <div>
@@ -15687,7 +16132,7 @@ export default function MemberPortalPage({
                       </button>
                     </div>
 
-                    <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-8 space-y-4">
                       {deduplicatedCustomWeekOptions.length > 0 && (
                         <div className="space-y-2">
                           <div className="px-1 text-[10px] font-black uppercase tracking-[0.14em] text-zinc-400">
@@ -15695,7 +16140,7 @@ export default function MemberPortalPage({
                           </div>
                           <div className="flex flex-col gap-2">
                             {deduplicatedCustomWeekOptions.map((tpl) =>
-                              renderWeekOptionRow(tpl, 'Mi rutina')
+                              renderWeekOptionRow(tpl, 'Propia')
                             )}
                           </div>
                         </div>
@@ -15715,7 +16160,7 @@ export default function MemberPortalPage({
                       )}
                     </div>
 
-                    <div className="shrink-0 border-t border-white/10 bg-[#07070A] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]">
+                    <div className="shrink-0 border-t border-white/10 bg-[#09090D] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]">
                       <button
                         type="button"
                         onClick={() => {
@@ -16472,14 +16917,11 @@ export default function MemberPortalPage({
                                     <div className="grid grid-cols-[1fr_auto] gap-2 pt-0.5">
                                       <button
                                         type="button"
-                                        disabled={isSavingTemplate}
-                                        onClick={() => handleApplyWeeklyPlan(plan)}
-                                        className="bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                        onClick={() => openWeeklyPlanPreview(plan, 'catalog')}
+                                        className="bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                       >
-                                        <Check className="h-3.5 w-3.5 shrink-0" />
-                                        <span>
-                                          {isSavingTemplate ? 'Aplicando...' : 'Aplicar Plan Semanal'}
-                                        </span>
+                                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                                        <span>Ver plan y elegir días</span>
                                       </button>
                                       <button
                                         type="button"
@@ -16490,7 +16932,7 @@ export default function MemberPortalPage({
                                         }
                                         className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
                                       >
-                                        {isExpanded ? 'Ocultar' : 'Ver días'}
+                                        {isExpanded ? 'Ocultar' : 'Resumen'}
                                       </button>
                                     </div>
                                   </div>
@@ -16793,11 +17235,21 @@ export default function MemberPortalPage({
                                     <button
                                       type="button"
                                       disabled={Boolean(usingSharedRoutineId)}
-                                      onClick={() => handleUseSharedRoutine(sr)}
+                                      onClick={() =>
+                                        isWeekly
+                                          ? openWeeklyPlanPreview(sr, 'shared_weekly')
+                                          : handleUseSharedRoutine(sr)
+                                      }
                                       className="w-full bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                                     >
                                       <Check className="h-3.5 w-3.5 shrink-0" />
-                                      <span>{isUsingThis ? 'Aplicando...' : 'Usar rutina'}</span>
+                                      <span>
+                                        {isUsingThis
+                                          ? 'Aplicando...'
+                                          : isWeekly
+                                          ? 'Ver plan y usar'
+                                          : 'Usar rutina'}
+                                      </span>
                                     </button>
                                   </div>
                                 );
@@ -19535,18 +19987,6 @@ export default function MemberPortalPage({
                     })}
                   </div>
 
-                  <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 cursor-pointer">
-                    <span className="text-xs font-medium text-zinc-200">
-                      Enviar de forma anónima
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={feedbackAnonymous}
-                      onChange={(e) => setFeedbackAnonymous(e.target.checked)}
-                      className="h-4 w-4 accent-[#E10600] cursor-pointer"
-                    />
-                  </label>
-
                   <textarea
                     rows={3}
                     value={feedbackMessage}
@@ -20406,7 +20846,10 @@ export default function MemberPortalPage({
               </button>
               <div className="flex items-center gap-1.5 shrink-0">
                 {isT && (
-                  <button type="button" onClick={() => handleProTimerAdjustSecs(15)} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-black text-white bh-tabular cursor-pointer">+15s</button>
+                  <>
+                    <button type="button" disabled={secs <= 15 && !proTimerDoneAlert} onClick={() => handleProTimerAdjustSecs(-15)} className="rounded-full border border-white/15 bg-white/[0.08] disabled:opacity-35 px-2.5 py-1 text-[11px] font-black text-white bh-tabular cursor-pointer">-15s</button>
+                    <button type="button" onClick={() => handleProTimerAdjustSecs(15)} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-black text-white bh-tabular cursor-pointer">+15s</button>
+                  </>
                 )}
                 <button type="button" onClick={handleProTimerStartPause} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer">{isRun ? 'Pausa' : 'Seguir'}</button>
                 <button type="button" onClick={handleProTimerReset} aria-label="Cerrar temporizador" className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 cursor-pointer"><X className="h-3.5 w-3.5" /></button>
@@ -21042,25 +21485,6 @@ export default function MemberPortalPage({
                 )}
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label={commentIsAnon ? 'Desactivar modo anónimo' : 'Activar modo anónimo'}
-                    title={commentIsAnon ? 'Modo Anónimo activado' : 'Comentar como Anónimo'}
-                    onClick={() =>
-                      setCommentAnonByPostId((prev) => ({
-                        ...prev,
-                        [meta.pid]: !prev[meta.pid],
-                      }))
-                    }
-                    className={`h-9 w-9 rounded-full border flex items-center justify-center text-base shrink-0 cursor-pointer transition ${
-                      commentIsAnon
-                        ? 'border-white/40 bg-white/15'
-                        : 'border-white/12 bg-white/[0.04] opacity-75 hover:opacity-100'
-                    }`}
-                  >
-                    <span>🥷</span>
-                  </button>
-
                   <input
                     ref={detailCommentInputRef}
                     type="text"
@@ -21079,11 +21503,7 @@ export default function MemberPortalPage({
                         handleSubmitCommunityComment(detailPost);
                       }
                     }}
-                    placeholder={
-                      commentIsAnon
-                        ? 'Comentar como Anónimo'
-                        : `Comentar como ${viewerFirstName}`
-                    }
+                    placeholder={`Comentar como ${viewerFirstName}`}
                     className="flex-1 min-w-0 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
                   />
 
@@ -22249,7 +22669,7 @@ export default function MemberPortalPage({
               {/* Lista con scroll interno exclusivo */}
               <div
                 data-swap-scroll-y="true"
-                className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2"
+                className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 pb-8 space-y-2.5"
               >
                 {visibleVariants.length === 0 ? (
                   <div className="rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-4 text-center space-y-2.5">
@@ -23481,7 +23901,7 @@ export default function MemberPortalPage({
                 </div>
               </div>
 
-              <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] space-y-4 overflow-y-auto flex-1 min-h-0">
+              <div className="p-4 pb-8 space-y-4 overflow-y-auto flex-1 min-h-0">
                 {todaySwapTab === 'week' ? (
                   <div className="space-y-2">
                     {weekDayOptions.length === 0 ? (
@@ -23595,6 +24015,214 @@ export default function MemberPortalPage({
         onSaveMultipleTemplates={handleSaveMultipleImportedTemplates}
       />
 
+      {/* Modal Mapa Semanal + Elegir "Usar rutina completa" o "Cambiar solo 1 día" */}
+      {planPreviewModalState &&
+        (() => {
+          const expKey = planPreviewExpandedDayKey || planPreviewModalState.days?.[0]?.key || '';
+          const srcDay =
+            planPreviewModalState.days?.find((d) => d.key === planPreviewSourceDayKey) ||
+            planPreviewModalState.days?.[0];
+          const previewPortalNode = (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={planPreviewModalState.title}
+              onClick={() => !isApplyingPlanPreview && setPlanPreviewModalState(null)}
+              className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md max-h-[88dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#09090D] text-white shadow-2xl"
+              >
+                <div className="px-5 py-4 border-b border-white/10 flex items-start justify-between gap-3 shrink-0">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
+                      Mapa semanal · {planPreviewModalState.days.length}{' '}
+                      {planPreviewModalState.days.length === 1 ? 'día' : 'días'}
+                    </div>
+                    <h3 className="text-base font-black text-white leading-snug break-words">
+                      {planPreviewModalState.title}
+                    </h3>
+                    {planPreviewModalState.subtitle && (
+                      <p className="text-xs text-zinc-400 leading-snug">
+                        {planPreviewModalState.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isApplyingPlanPreview}
+                    onClick={() => setPlanPreviewModalState(null)}
+                    aria-label="Cerrar vista previa"
+                    className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-6 space-y-2.5">
+                  {planPreviewModalState.days.map((d, dIdx) => {
+                    const isOpen = expKey === d.key;
+                    return (
+                      <div
+                        key={`prev-day-${d.key}-${dIdx}`}
+                        className={`rounded-2xl border transition overflow-hidden ${
+                          isOpen
+                            ? 'border-white/25 bg-[#12131A]'
+                            : 'border-white/10 bg-[#0F1016]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setPlanPreviewExpandedDayKey(isOpen ? '' : d.key)}
+                          className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0 flex items-center gap-2.5">
+                            <span className="h-7 px-2 rounded-lg bg-white/[0.08] font-mono text-[11px] font-black text-white inline-flex items-center justify-center shrink-0">
+                              Día {dIdx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-black text-white truncate">
+                                {d.name || d.label}
+                              </div>
+                              <div className="text-[11px] font-semibold text-zinc-400 bh-tabular">
+                                {d.label} · {d.exercises.length} ejercicios · ~{d.estMins} min
+                              </div>
+                            </div>
+                          </div>
+                          <ChevronDown
+                            className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
+                              isOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        {isOpen && (
+                          <div className="border-t border-white/[0.07] bg-black/40 divide-y divide-white/[0.05]">
+                            {d.exercises.map((ex, eIdx) => (
+                              <div
+                                key={`prev-ex-${d.key}-${eIdx}`}
+                                className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="font-semibold text-zinc-200 truncate">
+                                  {eIdx + 1}. {ex.name || ex.ejercicio}
+                                </span>
+                                <span className="font-mono text-[11px] text-zinc-400 shrink-0 bh-tabular">
+                                  {ex.series || 4}×{ex.reps || '10-12'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {planPreviewReplaceMode && (
+                    <div className="rounded-2xl border border-[var(--bh-accent)]/40 bg-[rgba(var(--bh-accent-rgb),0.08)] p-3.5 space-y-3 mt-2 animate-bh-pop">
+                      <div className="text-xs font-black text-white">
+                        Cambiar solo 1 día de tu rutina
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-bold text-zinc-300">
+                          1. ¿Qué día de este plan quieres tomar?
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {planPreviewModalState.days.map((d, dIdx) => {
+                            const sel = d.key === (srcDay?.key || '');
+                            return (
+                              <button
+                                key={`src-day-${d.key}`}
+                                type="button"
+                                onClick={() => setPlanPreviewSourceDayKey(d.key)}
+                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                                  sel
+                                    ? 'border-white bg-white text-black'
+                                    : 'border-white/15 bg-black/40 text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                Día {dIdx + 1}: {d.name || d.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-bold text-zinc-300">
+                          2. ¿En qué día de tu semana lo quieres poner?
+                        </label>
+                        <div className="grid grid-cols-7 gap-1">
+                          {CUSTOM_WEEK_DAYS.map((wd) => {
+                            const sel = wd.key === planPreviewTargetWeekKey;
+                            return (
+                              <button
+                                key={`tgt-wd-${wd.key}`}
+                                type="button"
+                                onClick={() => setPlanPreviewTargetWeekKey(wd.key)}
+                                className={`rounded-xl border py-2 text-[11px] font-black cursor-pointer ${
+                                  sel
+                                    ? 'border-[var(--bh-accent)] bg-[var(--bh-accent)] text-white'
+                                    : 'border-white/12 bg-black/40 text-zinc-300 hover:text-white'
+                                }`}
+                              >
+                                {wd.pill}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={isApplyingPlanPreview}
+                          onClick={() => setPlanPreviewReplaceMode(false)}
+                          className="rounded-xl border border-white/15 bg-white/[0.06] py-2.5 text-xs font-bold text-zinc-300 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isApplyingPlanPreview}
+                          onClick={handleConfirmPreviewSingleDay}
+                          className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 text-xs font-black cursor-pointer disabled:opacity-50"
+                        >
+                          {isApplyingPlanPreview ? 'Guardando...' : 'Aplicar ese día'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {!planPreviewReplaceMode && (
+                  <div
+                    style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 1rem)' }}
+                    className="shrink-0 border-t border-white/10 bg-[#09090D] px-4 pt-3 grid grid-cols-2 gap-2"
+                  >
+                    <button
+                      type="button"
+                      disabled={isApplyingPlanPreview}
+                      onClick={() => setPlanPreviewReplaceMode(true)}
+                      className="rounded-2xl border border-white/18 bg-white/[0.07] hover:bg-white/[0.13] py-3 px-3 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Cambiar solo 1 día
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isApplyingPlanPreview}
+                      onClick={handleConfirmPreviewFullRoutine}
+                      className="bh-cta-skin rounded-2xl py-3 px-3 text-xs font-black text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {isApplyingPlanPreview ? 'Aplicando...' : 'Usar rutina completa'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+          return typeof document !== 'undefined' ? createPortal(previewPortalNode, document.body) : previewPortalNode;
+        })()}
+
       {/* Vista a Pantalla Completa: Compositor Compacto iOS "Nueva publicación" */}
       {postComposerOpen &&
         (() => {
@@ -23602,12 +24230,8 @@ export default function MemberPortalPage({
           const canPublishPost = Boolean(
             (postComposerText.trim().length > 0 || postComposerPhotoFile) && !isSubmittingCommunityPost
           );
-          const authorDisplay = postComposerIsAnonymous
-            ? 'Socio Anónimo 🥷'
-            : String(member?.nombre || member?.name || 'Socio').trim();
-          const authorAvatar = postComposerIsAnonymous
-            ? ''
-            : String(member?.fotoUrl || member?.photo_url || '').trim();
+          const authorDisplay = String(member?.nombre || member?.name || 'Socio').trim();
+          const authorAvatar = String(member?.fotoUrl || member?.photo_url || '').trim();
           const composerTagOptions = [
             { value: 'Entreno', icon: '💪' },
             { value: 'PR / Logro', icon: '🏆' },
@@ -23687,11 +24311,7 @@ export default function MemberPortalPage({
                   {/* Autor + único pill de privacidad + tags visibles en flex-wrap */}
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-3">
-                      {postComposerIsAnonymous ? (
-                        <div className="h-10 w-10 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-lg shrink-0">
-                          🥷
-                        </div>
-                      ) : authorAvatar ? (
+                      {authorAvatar ? (
                         <SafeImage
                           src={authorAvatar}
                           fallbackLabel={authorDisplay}
@@ -23702,23 +24322,13 @@ export default function MemberPortalPage({
                           {authorDisplay.slice(0, 2).toUpperCase()}
                         </div>
                       )}
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0">
                         <div className="text-sm font-black text-white truncate">
                           {authorDisplay}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setPostComposerIsAnonymous((v) => !v)}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
-                            postComposerIsAnonymous
-                              ? 'border-white/35 bg-white/15 text-white'
-                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                          }`}
-                        >
-                          <span>
-                            {postComposerIsAnonymous ? '🥷 Anónimo · Cambiar' : '🌐 Público · Cambiar'}
-                          </span>
-                        </button>
+                        <div className="text-[11px] font-medium text-zinc-400">
+                          Muro de {effectiveGymName || 'tu gimnasio'}
+                        </div>
                       </div>
                     </div>
 

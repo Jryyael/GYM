@@ -112,6 +112,9 @@ export function getSupabaseClient(): SupabaseClient | null {
 const COACH_PUBLIC_COLUMNS =
   'id, gym_id, name, phone, specialty, role_type, can_sell_pos, can_manage_stock, active, photo_url, first_login_at, created_at';
 
+const COACH_SUPERADMIN_COLUMNS =
+  'id, gym_id, name, phone, specialty, role_type, can_sell_pos, can_manage_stock, active, photo_url, first_login_at, created_at, pin, auth_user_id';
+
 async function applyPortalSupabaseSession(
   session?: { access_token?: string; refresh_token?: string } | null
 ): Promise<boolean> {
@@ -581,7 +584,8 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     ? resolveMemberPortalPin({ telefono: cleanPhone })
     : '1234';
   const cleanName = String(row.name || row.nombre || 'Socio').trim();
-  const cleanPlan = row.plan || 'Mensualidad';
+  const cleanPlan = row.plan || 'Mensualidad General';
+  const dbPlanAmount = Number(row.monto_habitual ?? row.montoHabitualMXN ?? row.plan_price);
   const expiryDate =
     typeof row.expiry_date === 'string' && row.expiry_date
       ? row.expiry_date.slice(0, 10)
@@ -610,7 +614,7 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     raw_pin: rawPin,
     plan: cleanPlan,
     tarifaHabitual: cleanPlan,
-    montoHabitualMXN: 750,
+    montoHabitualMXN: Number.isFinite(dbPlanAmount) && dbPlanAmount > 0 ? dbPlanAmount : null,
     status: row.status || 'active',
     estado: row.status === 'inactive' ? 'Inactivo' : 'Activo',
     email: row.email || '',
@@ -7240,6 +7244,10 @@ export async function createSupportTicketInCloud({
   gymName,
   route,
   category = 'falla',
+  subCategory = '',
+  memberId = '',
+  memberName = '',
+  memberPhone = '',
   title,
   message,
 }: {
@@ -7247,6 +7255,10 @@ export async function createSupportTicketInCloud({
   gymName: string;
   route: string;
   category?: 'falla' | 'sugerencia';
+  subCategory?: string;
+  memberId?: string;
+  memberName?: string;
+  memberPhone?: string;
   title: string;
   message: string;
 }): Promise<{ ok: boolean; ticket?: Record<string, any>; errorCode?: string; message: string }> {
@@ -7262,13 +7274,41 @@ export async function createSupportTicketInCloud({
 
   const nowIso = new Date().toISOString();
   const cleanType = category === 'sugerencia' ? 'sugerencia' : 'falla';
+  const cleanSub = String(subCategory || '').trim();
+  const cleanMemberName = String(memberName || '').trim();
+  const cleanMemberPhone = String(memberPhone || '').trim();
+  const cleanMemberId = String(memberId || '').trim();
+  const mxDate = getMexicoDateString(nowIso);
+  const mxTime = new Intl.DateTimeFormat('es-MX', {
+    timeZone: 'America/Mexico_City',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date(nowIso));
+
+  const metaTokens = [
+    cleanSub ? `Cat: ${cleanSub}` : '',
+    route ? `Pantalla: ${route}` : '',
+    cleanMemberName ? `Socio: ${cleanMemberName}` : '',
+    cleanMemberPhone ? `Tel: ${cleanMemberPhone}` : '',
+    cleanMemberId ? `ID: ${cleanMemberId}` : '',
+    `MX: ${mxDate} ${mxTime}`,
+  ].filter(Boolean);
+
+  const formattedDescription =
+    metaTokens.length > 0 && !/\[.*\]/.test(cleanMsg)
+      ? `[${metaTokens.join(' | ')}]\n${cleanMsg}`
+      : route && !cleanMsg.includes(`[${route}]`)
+      ? `[${route}] ${cleanMsg}`
+      : cleanMsg;
+
   const row = {
     id: `TCK-${Date.now().toString(36).toUpperCase()}`,
     gym_id: resolveCloudGymFilterId(gymId),
     gym_name: String(gymName || 'BLACK HORSE').trim(),
     type: cleanType,
     title: cleanTitle,
-    description: route ? `[${route}] ${cleanMsg}` : cleanMsg,
+    description: formattedDescription,
     status: 'Abierto',
     admin_reply: '',
     created_at: nowIso,
@@ -7344,6 +7384,56 @@ export async function updateSupportTicketReplyInCloud({
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error actualizando ticket.',
     };
+  }
+}
+
+/**
+ * Obtiene la lista fresca de tickets de `public.support_tickets` para Super Admin.
+ */
+export async function fetchSupportTicketsFromCloud(): Promise<{
+  ok: boolean;
+  tickets: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, tickets: [] };
+  try {
+    const { data, error } = await client
+      .from('support_tickets')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error || !Array.isArray(data)) {
+      return { ok: false, tickets: [] };
+    }
+    return { ok: true, tickets: data };
+  } catch {
+    return { ok: false, tickets: [] };
+  }
+}
+
+/**
+ * Obtiene el leaderboard canónico de rachas (`rpc_get_gym_streak_leaderboard`) para un gimnasio.
+ */
+export async function fetchGymStreakLeaderboardFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  rows: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, rows: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { data, error } = await client.rpc('rpc_get_gym_streak_leaderboard', {
+      p_gym_id: effectiveGymId,
+    });
+    if (error || !Array.isArray(data)) {
+      return { ok: false, rows: [] };
+    }
+    return {
+      ok: true,
+      rows: data.map((row: Record<string, any>) => hydrateMemberFromSupabaseRow(row)),
+    };
+  } catch {
+    return { ok: false, rows: [] };
   }
 }
 
@@ -7811,6 +7901,7 @@ export async function createCoachRequestInCloud({
   requestType = 'Asesoría',
   notes = '',
   direction = 'member_to_coach',
+  bypassCooldown = false,
 }: {
   id?: string;
   gymId?: string;
@@ -7822,6 +7913,7 @@ export async function createCoachRequestInCloud({
   requestType?: string;
   notes?: string;
   direction?: 'member_to_coach' | 'coach_to_member';
+  bypassCooldown?: boolean;
 }): Promise<{
   ok: boolean;
   request: Record<string, any>;
@@ -7862,7 +7954,7 @@ export async function createCoachRequestInCloud({
   }
 
   try {
-    if (resolvedDirection === 'member_to_coach') {
+    if (resolvedDirection === 'member_to_coach' && !bypassCooldown) {
       const latestRes = await fetchLatestMemberCoachRequestFromCloud({
         memberId,
         memberName,
@@ -9080,8 +9172,11 @@ function saveCachedMemberRoutine(gymId = 'default', routine: Record<string, any>
   try {
     if (typeof window === 'undefined' || !window.localStorage || !routine) return;
     const prev = loadCachedMemberRoutines(gymId);
+    const nextId = String(routine.id || '').trim();
     const filtered = prev.filter((r) => {
-      if (routine.is_general) return !r?.is_general;
+      if (!r) return false;
+      if (nextId && r.id) return String(r.id) !== nextId;
+      if (routine.is_general) return true;
       return r?.is_general || String(r?.member_id || '') !== String(routine.member_id || '');
     });
     window.localStorage.setItem(
@@ -9131,7 +9226,12 @@ function sanitizeRoutineMediaUrl(value: unknown): string {
   return '';
 }
 
-function normalizeRoutineExerciseItem(ex: any, dIdx: number, eIdx: number) {
+function normalizeRoutineExerciseItem(
+  ex: any,
+  dIdx: number,
+  eIdx: number,
+  usedDayUids?: Set<string>
+) {
   const notesStr = sanitizeRoutineText(ex?.notes || ex?.notas || ex?.techNote || '', 500);
   const techNote = sanitizeRoutineText(ex?.techNote || '', 500);
   const noteRestMatch = notesStr.match(/descanso\s*(\d+)/i);
@@ -9175,8 +9275,22 @@ function normalizeRoutineExerciseItem(ex: any, dIdx: number, eIdx: number) {
   const tempo = sanitizeRoutineText(ex?.tempo || '', 32);
   const dropset = Boolean(ex?.dropset || ex?.drop_set);
   const animationUrl = sanitizeRoutineMediaUrl(ex?.animation_url);
+  const candidateUid = sanitizeRoutineText(ex?.uid || '', 80);
+  let resolvedUid = candidateUid || `EX-${dIdx + 1}-${eIdx + 1}`;
+  if (usedDayUids) {
+    if (usedDayUids.has(resolvedUid)) {
+      const base = resolvedUid;
+      let suffixIdx = eIdx + 1;
+      resolvedUid = `${base}-${suffixIdx}`;
+      while (usedDayUids.has(resolvedUid)) {
+        suffixIdx += 1;
+        resolvedUid = `${base}-${suffixIdx}`;
+      }
+    }
+    usedDayUids.add(resolvedUid);
+  }
   return {
-    uid: sanitizeRoutineText(ex?.uid || `EX-${dIdx + 1}-${eIdx + 1}`, 80) || `EX-${dIdx + 1}-${eIdx + 1}`,
+    uid: resolvedUid,
     sourceType: ex?.sourceType === 'calistenia' || !resolvedMachineId ? 'calistenia' : 'machine',
     machineId: resolvedMachineId,
     machine_id: resolvedMachineId || '',
@@ -9213,20 +9327,33 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
       const splitFocus = fullDayLabel.includes('·')
         ? fullDayLabel.split('·').slice(1).join('·').trim()
         : '';
+      const usedDayUids = new Set<string>();
+      const modByMember = Boolean(d?.modified_by_member);
+      const modAt = d?.modified_at ? String(d.modified_at).trim() : '';
+      const modNote = d?.modified_note ? sanitizeRoutineText(d.modified_note, 220) : '';
       return {
         dayIndex: Number(d?.dayIndex ?? dIdx + 1) || dIdx + 1,
         dayKey: String(d?.dayKey || '').trim(),
         day: String(d?.day || d?.label || fullDayLabel).trim(),
         label: fullDayLabel,
         focus: String(d?.focus || splitFocus).trim(),
+        ...(modByMember ? { modified_by_member: true } : {}),
+        ...(modAt ? { modified_at: modAt } : {}),
+        ...(modNote ? { modified_note: modNote } : {}),
+        ...(d?.last_modified_by ? { last_modified_by: sanitizeRoutineText(d.last_modified_by, 40) } : {}),
+        ...(d?.last_modified_at ? { last_modified_at: String(d.last_modified_at).trim() } : {}),
+        ...(d?.last_change_summary ? { last_change_summary: sanitizeRoutineText(d.last_change_summary, 240) } : {}),
         exercises: Array.isArray(d?.exercises)
-          ? d.exercises.map((ex: any, eIdx: number) => normalizeRoutineExerciseItem(ex, dIdx, eIdx))
+          ? d.exercises.map((ex: any, eIdx: number) =>
+              normalizeRoutineExerciseItem(ex, dIdx, eIdx, usedDayUids)
+            )
           : [],
       };
     });
   } else if (rawFlatExercises.length > 0) {
     // Reconstruir días desde exercises planos agrupando por dayIndex
     const dayMap = new Map<number, { label: string; focus: string; dayKey: string; exercises: any[] }>();
+    const uidSetsByDay = new Map<number, Set<string>>();
     rawFlatExercises.forEach((ex: any, idx: number) => {
       const dIdx = Math.max(1, Number(ex?.dayIndex || 1));
       if (!dayMap.has(dIdx)) {
@@ -9236,9 +9363,11 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
           dayKey: String(ex?.dayKey || ''),
           exercises: [],
         });
+        uidSetsByDay.set(dIdx, new Set<string>());
       }
       const bucket = dayMap.get(dIdx)!;
-      bucket.exercises.push(normalizeRoutineExerciseItem(ex, dIdx - 1, idx));
+      const dayUidSet = uidSetsByDay.get(dIdx)!;
+      bucket.exercises.push(normalizeRoutineExerciseItem(ex, dIdx - 1, idx, dayUidSet));
     });
     days = Array.from(dayMap.entries())
       .sort((a, b) => a[0] - b[0])
@@ -9279,6 +9408,21 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
           }))
         );
 
+  const metaAuditDay = days.find(
+    (d: any) => d?.modified_by_member || d?.last_modified_by === 'member' || d?.last_change_summary
+  );
+  const derivedLastModifiedBy = String(
+    row.last_modified_by ||
+      metaAuditDay?.last_modified_by ||
+      (metaAuditDay?.modified_by_member ? 'member' : '')
+  ).trim();
+  const derivedLastModifiedAt = String(
+    row.last_modified_at || metaAuditDay?.last_modified_at || metaAuditDay?.modified_at || ''
+  ).trim();
+  const derivedLastChangeSummary = String(
+    row.last_change_summary || metaAuditDay?.last_change_summary || metaAuditDay?.modified_note || ''
+  ).trim();
+
   return {
     id: String(row.id || ''),
     gym_id: row.gym_id || 'default',
@@ -9298,6 +9442,9 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
     days,
     exercises: flatExercises,
     notes: String(row.notes || '').trim(),
+    ...(derivedLastModifiedBy ? { last_modified_by: derivedLastModifiedBy } : {}),
+    ...(derivedLastModifiedAt ? { last_modified_at: derivedLastModifiedAt } : {}),
+    ...(derivedLastChangeSummary ? { last_change_summary: derivedLastChangeSummary } : {}),
     created_at: row.created_at || new Date().toISOString(),
     updated_at: row.updated_at || new Date().toISOString(),
   };
@@ -9411,6 +9558,58 @@ export async function fetchMemberEffectiveRoutineFromCloud(
 }
 
 /**
+ * Valida estructuralmente una rutina antes de escribir en `public.member_routines`.
+ */
+export function validateRoutinePayload(
+  payload: Record<string, any> | null | undefined,
+  effectiveGymId = ''
+): { ok: true } | { ok: false; error: string } {
+  const cleanGymId = String(effectiveGymId || '').trim();
+  if (!cleanGymId) {
+    return { ok: false, error: 'Falta el identificador del gimnasio (gym_id).' };
+  }
+  const isGeneral = Boolean(payload?.is_general);
+  const cleanMemberId = isGeneral ? null : String(payload?.member_id || '').trim() || null;
+  if (!isGeneral && !cleanMemberId) {
+    return { ok: false, error: 'Selecciona un socio antes de guardar la rutina.' };
+  }
+  const daysConfig = Array.isArray(payload?.days_config)
+    ? payload.days_config
+    : Array.isArray(payload?.days)
+    ? payload.days
+    : null;
+  if (!Array.isArray(daysConfig) || daysConfig.length < 1 || daysConfig.length > 7) {
+    return { ok: false, error: 'La rutina debe tener entre 1 y 7 días antes de guardar.' };
+  }
+  for (let dIdx = 0; dIdx < daysConfig.length; dIdx += 1) {
+    const day = daysConfig[dIdx];
+    const dayLabel =
+      String(day?.label || day?.dayLabel || day?.day || `Día ${dIdx + 1}`).trim() ||
+      `Día ${dIdx + 1}`;
+    const exercises = Array.isArray(day?.exercises) ? day.exercises : [];
+    if (exercises.length === 0) {
+      return {
+        ok: false,
+        error: `El ${dayLabel} no tiene ejercicios. Agrega al menos uno antes de guardar.`,
+      };
+    }
+    for (let eIdx = 0; eIdx < exercises.length; eIdx += 1) {
+      const ex = exercises[eIdx];
+      const rawName = String(
+        ex?.name ?? ex?.nombre ?? ex?.ejercicio ?? ex?.exercise_name ?? ''
+      ).trim();
+      if (!rawName) {
+        return {
+          ok: false,
+          error: `En ${dayLabel}, el ejercicio #${eIdx + 1} no tiene nombre.`,
+        };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+/**
  * Crea o actualiza una rutina en `public.member_routines` usando las columnas reales:
  * `id, gym_id, member_id, member_name, is_general, title, assigned_by_role, assigned_by_name,
  *  coach_name, goal, methodology, days_per_week, days_config, exercises, notes, updated_at`.
@@ -9423,6 +9622,7 @@ export async function upsertMemberRoutineInCloud(
 ): Promise<{
   ok: boolean;
   routine: Record<string, any>;
+  error?: string;
   errorCode?: string;
   message: string;
 }> {
@@ -9432,6 +9632,25 @@ export async function upsertMemberRoutineInCloud(
   const cleanMemberId = isGeneral ? null : String(routinePayload.member_id || '').trim() || null;
 
   let resolvedId = String(routinePayload.id || '').trim();
+  const validation = validateRoutinePayload(routinePayload, effectiveGymId);
+  if (!validation.ok) {
+    const emptyHydrated = hydrateMemberRoutineRow({
+      ...routinePayload,
+      id: resolvedId || 'UNSAVED',
+      gym_id: effectiveGymId,
+      member_id: cleanMemberId,
+      is_general: isGeneral,
+      updated_at: nowIso,
+    });
+    return {
+      ok: false,
+      routine: emptyHydrated,
+      error: validation.error,
+      errorCode: 'ROUTINE_VALIDATION_ERROR',
+      message: validation.error,
+    };
+  }
+
   const client = getSupabaseClient();
 
   if (!client) {
@@ -9468,37 +9687,41 @@ export async function upsertMemberRoutineInCloud(
   }
 
   if (!resolvedId) {
-    try {
-      const existingQuery = isGeneral
-        ? client
-            .from('member_routines')
-            .select('id, updated_at')
-            .eq('is_general', true)
-            .eq('gym_id', effectiveGymId)
-            .order('updated_at', { ascending: false })
-            .limit(1)
-        : client
-            .from('member_routines')
-            .select('id, updated_at')
-            .eq('gym_id', effectiveGymId)
-            .eq('is_general', false)
-            .eq('member_id', cleanMemberId || '')
-            .order('updated_at', { ascending: false })
-            .limit(10);
-      const existingRes = await existingQuery;
-      const existingRows = !existingRes.error && Array.isArray(existingRes.data) ? existingRes.data : [];
-      if (isGeneral) {
-        if (existingRows[0]?.id) resolvedId = String(existingRows[0].id);
-      } else if (
-        (Boolean(routinePayload.createNewSlot) && existingRows.length < memberMaxRoutines) ||
-        existingRows.length === 0
-      ) {
-        resolvedId = ensureValidUuid();
-      } else if (existingRows[0]?.id) {
-        resolvedId = String(existingRows[0].id);
+    if (isGeneral && Boolean(routinePayload.forceNewTemplate)) {
+      resolvedId = ensureValidUuid();
+    } else {
+      try {
+        const existingQuery = isGeneral
+          ? client
+              .from('member_routines')
+              .select('id, updated_at')
+              .eq('is_general', true)
+              .eq('gym_id', effectiveGymId)
+              .order('updated_at', { ascending: false })
+              .limit(1)
+          : client
+              .from('member_routines')
+              .select('id, updated_at')
+              .eq('gym_id', effectiveGymId)
+              .eq('is_general', false)
+              .eq('member_id', cleanMemberId || '')
+              .order('updated_at', { ascending: false })
+              .limit(10);
+        const existingRes = await existingQuery;
+        const existingRows = !existingRes.error && Array.isArray(existingRes.data) ? existingRes.data : [];
+        if (isGeneral) {
+          if (existingRows[0]?.id) resolvedId = String(existingRows[0].id);
+        } else if (
+          (Boolean(routinePayload.createNewSlot) && existingRows.length < memberMaxRoutines) ||
+          existingRows.length === 0
+        ) {
+          resolvedId = ensureValidUuid();
+        } else if (existingRows[0]?.id) {
+          resolvedId = String(existingRows[0].id);
+        }
+      } catch {
+        // fall back to new UUID below
       }
-    } catch {
-      // fall back to new UUID below
     }
   }
 
@@ -11549,7 +11772,7 @@ export async function fetchSuperAdminDashboardDataFromCloud(): Promise<{
       client.from('gym_machines').select('*').is('deleted_at', null).order('name', { ascending: true }).limit(2000),
       client.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(500),
       client.from('gym_exercises').select('*').order('name', { ascending: true }).limit(1000),
-      client.from('gym_coaches').select(COACH_PUBLIC_COLUMNS).order('created_at', { ascending: true }).limit(500),
+      client.from('gym_coaches').select(COACH_SUPERADMIN_COLUMNS).order('created_at', { ascending: true }).limit(500),
     ]);
 
     const todayFilteredCheckins =
@@ -12424,13 +12647,33 @@ export function subscribeRealtimePreregistrations(
 export async function deleteGymCoachInCloud(
   coachId: string,
   gymId?: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; error?: string; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(coachId || '').trim();
   if (!client || !cleanId) {
-    return { ok: false, message: 'ID de coach requerido.' };
+    return { ok: false, error: 'ID de coach requerido.', message: 'ID de coach requerido.' };
   }
   try {
+    let checkQuery = client.from('gym_coaches').select('id, role_type').eq('id', cleanId);
+    if (gymId) {
+      checkQuery = checkQuery.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { data: existingRow, error: checkErr } = await checkQuery.maybeSingle();
+    if (checkErr) {
+      return {
+        ok: false,
+        error: `Error verificando cuenta en gym_coaches: ${checkErr.message}`,
+        message: `Error verificando cuenta en gym_coaches: ${checkErr.message}`,
+      };
+    }
+    if (String(existingRow?.role_type || '').trim().toLowerCase() === 'admin') {
+      return {
+        ok: false,
+        error: 'No se puede eliminar la cuenta principal de administrador.',
+        message: 'No se puede eliminar la cuenta principal de administrador.',
+      };
+    }
+
     let query = client.from('gym_coaches').delete().eq('id', cleanId);
     if (gymId) {
       query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
@@ -12457,18 +12700,27 @@ export async function deleteGymCoachInCloud(
 export async function deleteMemberRoutineInCloud(
   routineId: string,
   gymId?: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; error?: string; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(routineId || '').trim();
+  const cleanGymId = String(gymId || '').trim();
+  if (!cleanGymId) {
+    return {
+      ok: false,
+      error: 'gym_id requerido para eliminar rutina.',
+      message: 'gym_id requerido para eliminar rutina.',
+    };
+  }
   if (!client || !cleanId) {
     return { ok: false, message: 'ID de rutina requerido.' };
   }
   try {
-    let query = client.from('member_routines').delete().eq('id', cleanId);
-    if (gymId) {
-      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
-    }
-    const { data, error } = await query.select('id');
+    const { data, error } = await client
+      .from('member_routines')
+      .delete()
+      .eq('id', cleanId)
+      .eq('gym_id', resolveCloudGymFilterId(cleanGymId))
+      .select('id');
     if (error) {
       return { ok: false, message: `Error eliminando rutina en member_routines: ${error.message}` };
     }
@@ -12585,7 +12837,7 @@ export async function createCommunityPostInCloud({
   const client = getSupabaseClient();
   if (!client) return { ok: false, message: 'Supabase no configurado.' };
   const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
-  const anon = Boolean(isAnonymous);
+  const anon = false;
   const cleanPhotoUrl = String(photoUrl || '').trim() || null;
   const cleanContent = String(content || '').trim();
   const row = {
@@ -13046,7 +13298,7 @@ export async function createCommunityCommentInCloud({
     return { ok: false, message: 'Datos incompletos para comentar.' };
   }
   const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
-  const anon = Boolean(isAnonymous);
+  const anon = false;
   const cleanParentId = parentId ? String(parentId).trim() : null;
   const baseRow = {
     id: ensureValidUuid(),

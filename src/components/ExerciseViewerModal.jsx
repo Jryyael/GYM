@@ -104,6 +104,7 @@ export default function ExerciseViewerModal({
   const [activePartIdx, setActivePartIdx] = useState(initialPartIndex);
   const [visualMode, setVisualMode] = useState('motion');
   const [paused, setPaused] = useState(false);
+  const [techniqueOpen, setTechniqueOpen] = useState(false);
   const tabRefs = useRef([]);
 
   useEffect(() => {
@@ -113,6 +114,7 @@ export default function ExerciseViewerModal({
     setActivePartIdx(Math.max(0, Number(initialPartIndex) || 0));
     setVisualMode('motion');
     setPaused(false);
+    setTechniqueOpen(false);
   }, [isOpen, initialIndex, initialPartIndex, safeExercises.length]);
 
   const clampedIdx = Math.max(0, Math.min(activeIdx, Math.max(0, safeExercises.length - 1)));
@@ -232,30 +234,49 @@ export default function ExerciseViewerModal({
     onIndexChange?.(clamped);
   };
 
+  const resolvedTitleForHeader = hasParts && selectedEntry
+    ? `${selectedEntry.letter} · ${cleanTargetName}`
+    : cleanTargetName || headerTitle;
+
+  const cleanedRepsShort = String(repsLabel || '10–12')
+    .replace(/\b(?:repeticiones|reps?)\b/gi, '')
+    .trim();
+
+  const metaSummaryParts = [
+    `${setsCount} × ${cleanedRepsShort || '10–12'}`,
+    canonicalMuscle,
+    shortEquip && !/^gimnasio$/i.test(shortEquip) ? shortEquip : '',
+  ].filter(Boolean);
+
   const modalNode = (
     <div
       className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       role="dialog"
       aria-modal="true"
-      aria-label={headerTitle || cleanTargetName}
+      aria-label={resolvedTitleForHeader}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md h-[88dvh] max-h-[780px] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#0A0A0E] text-white shadow-2xl"
       >
-        {/* Header fijo */}
+        {/* Header limpio sin repetición ni truncamiento */}
         <div className="shrink-0 px-5 pt-4 pb-3 border-b border-white/[0.08] bg-[#0A0A0E] space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400 truncate">
-                {hasParts
-                  ? `${groupInfo.kindLabel} · Parte ${selectedEntry?.letter || 'A'}`
-                  : headerEyebrow}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2 text-[11px] font-bold text-zinc-400">
+                <span className="font-mono bh-tabular text-zinc-300">
+                  {clampedIdx + 1} / {Math.max(1, safeExercises.length)}
+                </span>
+                {hasParts && (
+                  <span className="rounded-full border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.15)] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                    {groupInfo.kindLabel}
+                  </span>
+                )}
               </div>
-              <h3 className="text-base font-black text-white truncate">
-                {mode === 'single' ? cleanTargetName : headerTitle}
+              <h3 className="text-lg font-black text-white leading-snug break-words">
+                {resolvedTitleForHeader}
               </h3>
             </div>
             <button
@@ -268,7 +289,7 @@ export default function ExerciseViewerModal({
             </button>
           </div>
 
-          {/* Tira de pestañas de ejercicios con auto-scroll centrado */}
+          {/* Tira compacta de ejercicios solo en modo día */}
           {mode === 'day' && safeExercises.length > 1 && (
             <div
               style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
@@ -276,13 +297,6 @@ export default function ExerciseViewerModal({
             >
               {safeExercises.map((item, idx) => {
                 const isActive = idx === clampedIdx;
-                const rawItemName = resolveDisplayName
-                  ? resolveDisplayName(item)
-                  : item?.name || item?.ejercicio || `Ej ${idx + 1}`;
-                const shortPillName = String(rawItemName)
-                  .replace(/^(?:triserie|biserie|superserie|superset)\s*:\s*/i, '')
-                  .trim()
-                  .slice(0, 15);
                 return (
                   <button
                     key={`viewer-tab-${item?.uid || idx}`}
@@ -291,20 +305,20 @@ export default function ExerciseViewerModal({
                     }}
                     type="button"
                     onClick={() => selectExerciseIndex(idx)}
-                    className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold bh-tabular bh-press cursor-pointer transition ${
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-black bh-tabular bh-press cursor-pointer transition ${
                       isActive
                         ? 'bg-white text-black shadow-sm'
                         : 'border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
                     }`}
                   >
-                    {idx + 1}. {shortPillName || `Ej ${idx + 1}`}
+                    #{idx + 1}
                   </button>
                 );
               })}
             </div>
           )}
 
-          {/* Barra compacta A | B | C para Biseries / Triseries */}
+          {/* Tabs compactos A · B (solo biseries/triseries) */}
           {hasParts && (
             <div
               className={`grid gap-1.5 ${
@@ -315,8 +329,6 @@ export default function ExerciseViewerModal({
                 const isPartActive = groupInfo.isSupersetList
                   ? part.exerciseIdx === clampedIdx
                   : pIdx === (selectedEntry?.partIdx ?? 0);
-                const shortPart =
-                  part.rawName.length > 18 ? `${part.rawName.slice(0, 17).trim()}…` : part.rawName;
                 return (
                   <button
                     key={part.key}
@@ -328,19 +340,13 @@ export default function ExerciseViewerModal({
                         setActivePartIdx(pIdx);
                       }
                     }}
-                    className={`rounded-xl border px-2.5 py-1.5 text-left bh-press cursor-pointer transition ${
+                    className={`rounded-xl border px-2.5 py-1.5 text-center text-xs font-black bh-press cursor-pointer transition ${
                       isPartActive
                         ? 'border-white bg-white text-black'
                         : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1 text-[10px] font-mono font-black">
-                      <span>{part.letter}</span>
-                      <span className={isPartActive ? 'text-zinc-700' : 'text-zinc-400'}>
-                        {part.reps}
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-bold truncate">{shortPart}</div>
+                    Parte {part.letter}
                   </button>
                 );
               })}
@@ -348,18 +354,17 @@ export default function ExerciseViewerModal({
           )}
         </div>
 
-        {/* Cuerpo con scroll interno */}
+        {/* Cuerpo limpio sin títulos repetidos */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
           {targetExerciseObj ? (
             <>
-              {/* Escenario visual con altura fija uniforme */}
-              <div className="rounded-2xl border border-white/10 bg-black/55 p-2 space-y-2">
+              <div className="rounded-2xl border border-white/10 bg-black/55 p-2.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 px-1">
-                  <div className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.04] p-0.5 text-[11px]">
+                  <div className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.04] p-0.5 text-xs">
                     <button
                       type="button"
                       onClick={() => setVisualMode('motion')}
-                      className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
+                      className={`rounded-full px-3 py-1 font-bold cursor-pointer ${
                         visualMode === 'motion'
                           ? 'bg-white text-black'
                           : 'text-zinc-400 hover:text-white'
@@ -370,7 +375,7 @@ export default function ExerciseViewerModal({
                     <button
                       type="button"
                       onClick={() => setVisualMode('muscles')}
-                      className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
+                      className={`rounded-full px-3 py-1 font-bold cursor-pointer ${
                         visualMode === 'muscles'
                           ? 'bg-white text-black'
                           : 'text-zinc-400 hover:text-white'
@@ -384,19 +389,19 @@ export default function ExerciseViewerModal({
                     <button
                       type="button"
                       onClick={() => setPaused((p) => !p)}
-                      className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] text-white flex items-center justify-center cursor-pointer"
+                      className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] text-white flex items-center justify-center cursor-pointer"
                       aria-label={paused ? 'Reanudar animación' : 'Pausar animación'}
                     >
                       {paused ? (
-                        <Play className="h-3 w-3 fill-current" />
+                        <Play className="h-3.5 w-3.5 fill-current" />
                       ) : (
-                        <Pause className="h-3 w-3 fill-current" />
+                        <Pause className="h-3.5 w-3.5 fill-current" />
                       )}
                     </button>
                   )}
                 </div>
 
-                <div className="h-[244px] w-full rounded-xl overflow-hidden bg-[#07070A] flex items-center justify-center">
+                <div className="h-[280px] w-full rounded-xl overflow-hidden bg-[#07070A] flex items-center justify-center">
                   {visualMode === 'muscles' ? (
                     <ExerciseAnimationStage
                       exercise={stageExerciseProp}
@@ -416,44 +421,42 @@ export default function ExerciseViewerModal({
                 </div>
               </div>
 
-              {/* Título limpio de la parte activa + pills */}
-              <div className="space-y-2 text-center">
-                <h4 className="text-lg font-black text-white leading-snug line-clamp-2">
-                  {hasParts && selectedEntry
-                    ? `${selectedEntry.letter} · ${cleanTargetName}`
-                    : cleanTargetName}
-                </h4>
-                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-zinc-200 bh-tabular">
-                  <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1">
-                    {setsCount} series · {repsLabel}
-                  </span>
-                  {canonicalMuscle && (
-                    <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-zinc-300">
-                      {canonicalMuscle}
-                    </span>
-                  )}
-                </div>
+              {/* Una sola línea unificada de metadatos */}
+              <div className="text-center">
+                <span className="inline-flex items-center justify-center rounded-full border border-white/12 bg-white/[0.05] px-4 py-1.5 text-sm font-bold text-zinc-100 bh-tabular">
+                  {metaSummaryParts.join(' · ')}
+                </span>
               </div>
 
-              {/* Guía biomecánica */}
-              {guide && (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2 text-xs">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
-                    Guía biomecánica rápida
-                  </div>
-                  <ul className="space-y-1.5 text-zinc-200 list-disc pl-4 leading-relaxed">
-                    {guide.cues.slice(0, 3).map((cue, cIdx) => (
-                      <li key={cIdx}>{cue}</li>
-                    ))}
-                  </ul>
-                  {guide.avoid && (
-                    <div className="pt-1.5 border-t border-white/[0.06] text-amber-200/90 text-[11px]">
-                      Evita: {guide.avoid}
-                    </div>
-                  )}
-                  {noteText && (
-                    <div className="pt-1.5 border-t border-white/[0.06] text-amber-200 font-semibold">
-                      Nota: {noteText}
+              {/* Técnica compacta colapsable (1–2 puntos claros) */}
+              {(guide || noteText) && (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setTechniqueOpen((prev) => !prev)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-white/[0.03]"
+                  >
+                    <span className="text-xs font-black uppercase tracking-wider text-zinc-200">
+                      Técnica
+                    </span>
+                    <span className="text-xs font-bold text-zinc-400">
+                      {techniqueOpen ? 'Ocultar' : 'Ver puntos clave'}
+                    </span>
+                  </button>
+                  {techniqueOpen && (
+                    <div className="px-4 pb-3.5 pt-1 border-t border-white/[0.06] space-y-2 text-sm text-zinc-200">
+                      {guide?.cues?.length > 0 && (
+                        <ul className="space-y-1.5 list-disc pl-4 leading-relaxed text-xs sm:text-sm">
+                          {guide.cues.slice(0, 2).map((cue, cIdx) => (
+                            <li key={cIdx}>{cue}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {noteText && (
+                        <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 font-semibold">
+                          Nota: {noteText}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

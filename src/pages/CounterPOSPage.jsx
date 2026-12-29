@@ -23,7 +23,14 @@ import {
   saveHardwareConfig,
 } from '../services/hardwareConfigStore';
 import { printThermalTicket } from '../services/thermalPrinterService';
-import { addDaysISO, computeMembershipExpiryISO, toISODate } from '../utils/memberEnrich';
+import {
+  addDaysISO,
+  computeMembershipExpiryISO,
+  getMexicoDateString,
+  normalizeMembershipPlans,
+  resolveMembershipPlan,
+  toISODate,
+} from '../utils/memberEnrich';
 import { formatMXN, roundMoney } from '../utils/storage';
 import ProductCategoryBadge, {
   PRODUCT_CATEGORY_OPTIONS,
@@ -41,6 +48,8 @@ export default function CounterPOSPage({
   onExternalCartChange,
   theme,
   gymName = 'BLACK HORSE',
+  gymConfig = null,
+  membershipPlans = null,
   embedded = false,
   hideSubTabs = false,
   currentShift = 'Matutino',
@@ -267,8 +276,18 @@ export default function CounterPOSPage({
     }
   }, [cart]);
 
+  const activeMembershipPlans = useMemo(
+    () =>
+      normalizeMembershipPlans(
+        membershipPlans || gymConfig?.membershipPlans,
+        gymConfig?.preciosPlanes
+      ),
+    [membershipPlans, gymConfig?.membershipPlans, gymConfig?.preciosPlanes]
+  );
+
   const cartDetails = useMemo(() => {
     const productMap = new Map(products.map((p) => [p.id, p]));
+    const todayMex = getMexicoDateString();
     return cart
       .map((item) => {
         const prod = productMap.get(item.productId);
@@ -276,19 +295,80 @@ export default function CounterPOSPage({
         if (!prod && !(isMembershipItem || (item.nombre && (item.amount !== undefined || item.precioMXN !== undefined)))) {
           return null;
         }
+        if (!prod && isMembershipItem) {
+          const rawPlan = item.planName || item.planId || 'Mensualidad General';
+          const matchedPlan = resolveMembershipPlan(rawPlan, activeMembershipPlans);
+          const resolvedPlanName = matchedPlan?.name || rawPlan;
+          const catalogPlanPrice = Number(matchedPlan?.price ?? item.amount ?? item.precioMXN) || 0;
+          const rawUnitPrice = item.amount ?? item.precioMXN;
+          const unitPrice = isAdmin
+            ? rawUnitPrice !== undefined && rawUnitPrice !== ''
+              ? Number(rawUnitPrice) || 0
+              : catalogPlanPrice
+            : catalogPlanPrice;
+          const durationDays =
+            Number(matchedPlan?.duration_days) || Number(item.durationDays) || 30;
+          const rawCurrentExpiry = String(
+            item.memberData?.expiry_date || item.memberData?.fechaVencimiento || ''
+          )
+            .trim()
+            .slice(0, 10);
+          const baseISO =
+            rawCurrentExpiry && rawCurrentExpiry >= todayMex ? rawCurrentExpiry : todayMex;
+          const estimatedExpiry = computeMembershipExpiryISO(
+            baseISO,
+            resolvedPlanName,
+            durationDays,
+            activeMembershipPlans
+          );
+          const memberLabel =
+            item.memberName || item.memberData?.nombre || item.memberData?.name || 'Socio';
+          return {
+            id: item.productId,
+            type: 'membership',
+            isMembership: true,
+            pendingMembership: Boolean(item.pendingMembership ?? true),
+            memberId: item.memberId || item.memberData?.id || null,
+            memberName: memberLabel,
+            memberData: item.memberData || null,
+            planId: matchedPlan?.id || resolvedPlanName,
+            planName: resolvedPlanName,
+            planLabel: resolvedPlanName,
+            matchedPlan,
+            catalogPlanPrice,
+            manualPriceEdited:
+              Boolean(item.manualPriceEdited) ||
+              (isAdmin && Math.abs(unitPrice - catalogPlanPrice) >= 0.01),
+            durationDays,
+            estimatedExpiry,
+            nombre: item.nombre || `Membresía ${resolvedPlanName} - ${memberLabel}`,
+            precioMXN: unitPrice,
+            amount: unitPrice,
+            rawAmountInput:
+              item.rawAmountInput !== undefined
+                ? item.rawAmountInput
+                : String(unitPrice || ''),
+            stock: 1,
+            paymentMethod: item.paymentMethod || item.metodo,
+            metodo: item.metodo || item.paymentMethod,
+            qty: 1,
+            subtotal: roundMoney(unitPrice),
+          };
+        }
+
         const unitPrice = prod ? Number(prod.precioMXN) || 0 : Number(item.amount ?? item.precioMXN) || 0;
         const base = prod
           ? { ...prod, type: 'product', isMembership: false }
           : {
               id: item.productId,
-              type: item.type || 'membership',
-              isMembership: isMembershipItem,
-              pendingMembership: Boolean(item.pendingMembership ?? true),
+              type: item.type || 'product',
+              isMembership: false,
+              pendingMembership: Boolean(item.pendingMembership ?? false),
               memberId: item.memberId || item.memberData?.id || null,
               memberName: item.memberName || item.memberData?.nombre || item.memberData?.name || undefined,
               memberData: item.memberData || null,
-              planId: item.planId || item.planName || 'Mensualidad',
-              planName: item.planName || item.planId || 'Mensualidad',
+              planId: item.planId || item.planName || '',
+              planName: item.planName || item.planId || '',
               durationDays: item.durationDays ?? null,
               nombre: item.nombre,
               precioMXN: unitPrice,
@@ -305,7 +385,50 @@ export default function CounterPOSPage({
         };
       })
       .filter(Boolean);
-  }, [cart, products]);
+  }, [cart, products, activeMembershipPlans, isAdmin]);
+
+  const updateCartMembershipPlan = (cartProductId, nextPlan) => {
+    if (!nextPlan) return;
+    const nextPrice = Number(nextPlan.price) || 1;
+    setCart((prev) =>
+      prev.map((it) => {
+        if (it.productId !== cartProductId) return it;
+        const mName = it.memberName || it.memberData?.nombre || it.memberData?.name || 'Socio';
+        return {
+          ...it,
+          planId: nextPlan.id || nextPlan.name,
+          planName: nextPlan.name,
+          planLabel: nextPlan.name,
+          durationDays: nextPlan.duration_days || 30,
+          amount: nextPrice,
+          precioMXN: nextPrice,
+          rawAmountInput: String(nextPrice),
+          manualPriceEdited: false,
+          qty: 1,
+          nombre: `Membresía ${nextPlan.name} - ${mName}`,
+        };
+      })
+    );
+  };
+
+  const updateCartMembershipPrice = (cartProductId, rawInput) => {
+    if (!isAdmin) return;
+    setCart((prev) =>
+      prev.map((it) => {
+        if (it.productId !== cartProductId) return it;
+        const cleanStr = String(rawInput ?? '').replace(/[^\d.]/g, '');
+        const parsed = cleanStr === '' ? 0 : Math.round((Number(cleanStr) || 0) * 100) / 100;
+        return {
+          ...it,
+          rawAmountInput: cleanStr,
+          amount: parsed,
+          precioMXN: parsed,
+          manualPriceEdited: true,
+          qty: 1,
+        };
+      })
+    );
+  };
 
   const cartTotal = useMemo(
     () => roundMoney(cartDetails.reduce((sum, item) => sum + item.subtotal, 0)),
@@ -336,6 +459,9 @@ export default function CounterPOSPage({
       prev
         .map((i) => {
           if (i.productId !== productId) return i;
+          if (i.type === 'membership' || i.isMembership) {
+            return { ...i, qty: 1 };
+          }
           const next = Math.min(maxStock, i.qty + delta);
           return next > 0 ? { ...i, qty: next } : null;
         })
@@ -354,13 +480,16 @@ export default function CounterPOSPage({
     if (!firstMembership) {
       return { firstMembership: null, socioNombre: undefined, fechaVencimiento: undefined };
     }
-    const todayISO = toISODate();
-    const rawCurrentExpiry = String(firstMembership.memberData?.fechaVencimiento || '').slice(0, 10);
+    const todayISO = getMexicoDateString();
+    const rawCurrentExpiry = String(
+      firstMembership.memberData?.expiry_date || firstMembership.memberData?.fechaVencimiento || ''
+    ).slice(0, 10);
     const baseISO = rawCurrentExpiry && rawCurrentExpiry >= todayISO ? rawCurrentExpiry : todayISO;
     const fechaVencimiento = computeMembershipExpiryISO(
       baseISO,
-      firstMembership.planName || firstMembership.planId || 'Mensualidad',
-      firstMembership.durationDays || null
+      firstMembership.planName || firstMembership.planId || 'Mensualidad General',
+      firstMembership.durationDays || null,
+      activeMembershipPlans
     );
     const socioNombre =
       firstMembership.memberName ||
@@ -434,6 +563,13 @@ export default function CounterPOSPage({
 
   const handleCheckout = () => {
     if (checkoutLockRef.current || isSubmitting || cartDetails.length === 0 || !isCashOpen) return;
+    const invalidMembership = cartDetails.find(
+      (d) => d.isMembership && (!Number.isFinite(Number(d.precioMXN)) || Number(d.precioMXN) < 1)
+    );
+    if (invalidMembership) {
+      setPosFeedback('Ingresa un monto válido (mínimo $1 MXN) para la membresía antes de cobrar.');
+      return;
+    }
     checkoutLockRef.current = true;
     setIsSubmitting(true);
     setPosFeedback('');
@@ -483,10 +619,12 @@ export default function CounterPOSPage({
             memberData: it.memberData,
             planId: it.planId,
             planName: it.planName,
+            planLabel: it.planLabel || it.planName,
+            durationDays: it.durationDays ?? null,
             amount: it.amount,
             paymentMethod: it.paymentMethod,
             nombre: it.nombre,
-            qty: it.qty,
+            qty: it.isMembership ? 1 : it.qty,
           })),
           method: paymentMethod,
         });
@@ -1504,8 +1642,110 @@ export default function CounterPOSPage({
               Toca un producto para agregarlo al ticket.
             </div>
           ) : (
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {cartDetails.map((item) => (
+            <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+              {cartDetails.map((item) => {
+                if (item.isMembership) {
+                  const hasManualOverride =
+                    isAdmin &&
+                    Number.isFinite(Number(item.catalogPlanPrice)) &&
+                    Math.abs((Number(item.precioMXN) || 0) - Number(item.catalogPlanPrice)) >= 0.01;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2.5 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-black text-zinc-950 truncate">
+                            {item.memberName || item.nombre}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-zinc-600">
+                            <span className="rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                              Membresía · 1x fijo
+                            </span>
+                            {item.estimatedExpiry && (
+                              <span className="font-mono font-semibold text-zinc-700">
+                                Vence est.: <strong className="text-zinc-950">{item.estimatedExpiry}</strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeFromCart(item.id)}
+                          aria-label={`Eliminar ${item.nombre} del ticket`}
+                          title="Quitar membresía del ticket"
+                          className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg border border-red-300 bg-red-50 p-1 text-red-700 hover:bg-[#E10600] hover:text-white transition cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                          Plan a cobrar
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeMembershipPlans.map((plan) => {
+                            const isSelected =
+                              (item.matchedPlan?.id && plan.id && item.matchedPlan.id === plan.id) ||
+                              String(item.planName || '').toLowerCase() === String(plan.name || '').toLowerCase();
+                            return (
+                              <button
+                                key={plan.id || plan.name}
+                                type="button"
+                                onClick={() => updateCartMembershipPlan(item.id, plan)}
+                                className={`rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                  isSelected
+                                    ? 'border-[#E10600] bg-[#E10600] text-white shadow-2xs'
+                                    : 'border-zinc-300 bg-slate-50 text-zinc-800 hover:border-zinc-950 hover:bg-white'
+                                }`}
+                              >
+                                {plan.name} {formatMXN(plan.price)} · {plan.duration_days}d
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-100">
+                        <span className="text-[11px] font-semibold text-zinc-600">
+                          {isAdmin ? 'Monto a cobrar ($MXN):' : 'Precio del plan:'}
+                        </span>
+                        {isAdmin ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-zinc-500">$</span>
+                            <input
+                              type="number"
+                              min={1}
+                              step="any"
+                              aria-label={`Monto para ${item.memberName || item.nombre}`}
+                              value={item.rawAmountInput}
+                              onChange={(e) => updateCartMembershipPrice(item.id, e.target.value)}
+                              className="w-24 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-right font-mono text-xs font-black text-zinc-950 focus:border-[#E10600] focus:outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-slate-100 px-2.5 py-1 font-mono text-xs font-black text-zinc-900">
+                            <Lock className="h-3 w-3 text-zinc-500" />
+                            {formatMXN(item.precioMXN)}
+                          </span>
+                        )}
+                      </div>
+
+                      {hasManualOverride && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                          <AlertCircle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                          <span>
+                            Monto editado manualmente (Plan: {formatMXN(item.catalogPlanPrice)})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
                 <div
                   key={item.id}
                   className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2"
@@ -1518,11 +1758,6 @@ export default function CounterPOSPage({
                       <span>
                         {formatMXN(item.precioMXN)} × {item.qty} = {formatMXN(item.subtotal)}
                       </span>
-                      {item.isMembership && (
-                        <span className="rounded border border-red-300 bg-red-50 px-1.5 py-0.2 font-sans text-[10px] font-bold text-red-700">
-                          Pendiente · Membresía
-                        </span>
-                      )}
                     </div>
                   </div>
 
@@ -1555,7 +1790,8 @@ export default function CounterPOSPage({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
