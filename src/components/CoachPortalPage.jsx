@@ -36,6 +36,7 @@ import {
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
+  clearMemberCustomWeekFlagInCloud,
   computeCoachTutorialVisibility,
   createCoachRequestInCloud,
   ensureValidUuid,
@@ -92,6 +93,7 @@ import { resolveTenantBrandName } from '../utils/brandUtils';
 import {
   DISCIPLINE_OPTIONS,
   EXPERIENCE_LEVEL_OPTIONS,
+  resolveMemberFallbackRoutine,
   resolveSafeAthleticProfile,
 } from '../utils/workoutEngine';
 
@@ -663,11 +665,14 @@ export default function CoachPortalPage({
 
   const selectedMemberCloudRoutine = useMemo(() => {
     if (!selectedMember?.id) return null;
-    return (
-      combinedMemberRoutines.find((r) => !r.is_general && r.member_id === selectedMember.id) ||
-      combinedMemberRoutines.find((r) => r.is_general) ||
-      null
+    const personal = combinedMemberRoutines.find(
+      (r) => !r.is_general && String(r.member_id || '') === String(selectedMember.id)
     );
+    if (personal) return personal;
+    return resolveMemberFallbackRoutine({
+      member: selectedMember,
+      routines: combinedMemberRoutines,
+    });
   }, [combinedMemberRoutines, selectedMember]);
 
   const selectedMemberExportBundle = useMemo(() => {
@@ -984,6 +989,11 @@ export default function CoachPortalPage({
       );
     }
 
+    const isCoachPersonalSave =
+      !payload?.is_general &&
+      Boolean(payload?.member_id) &&
+      String(payload?.last_modified_by || '').trim().toLowerCase() !== 'member';
+
     if (onSaveMemberRoutine) {
       const res = await onSaveMemberRoutine(payload, options);
       if (res?.routine) {
@@ -997,6 +1007,22 @@ export default function CoachPortalPage({
           });
           return [res.routine, ...filtered];
         });
+        if (isCoachPersonalSave) {
+          setRemoteMembers((prev) =>
+            (prev || []).map((m) =>
+              String(m?.id || '') === String(payload.member_id)
+                ? {
+                    ...m,
+                    routine: {
+                      ...(m?.routine && typeof m.routine === 'object' ? m.routine : {}),
+                      useCustomWeek: false,
+                      manualCoachRoutine: false,
+                    },
+                  }
+                : m
+            )
+          );
+        }
       }
       if (res?.ok !== false) {
         setActionFeedback(res?.message || 'Rutina guardada correctamente.');
@@ -1026,6 +1052,27 @@ export default function CoachPortalPage({
           });
           return [cloudRes.routine, ...filtered];
         });
+        if (isCoachPersonalSave) {
+          try {
+            const currentTarget = membersList.find(
+              (m) => String(m?.id || '') === String(payload.member_id)
+            );
+            const clearedRes = await clearMemberCustomWeekFlagInCloud({
+              memberId: String(payload.member_id),
+              gymId,
+              existingRoutine: currentTarget?.routine || null,
+            });
+            setRemoteMembers((prev) =>
+              (prev || []).map((m) =>
+                String(m?.id || '') === String(payload.member_id)
+                  ? { ...m, routine: clearedRes.routine }
+                  : m
+              )
+            );
+          } catch {
+            // non-blocking: Realtime en /mi-gym también apaga useCustomWeek si RLS impide update directo
+          }
+        }
       }
       if (resolveIds.length > 0 && cloudRes.ok) {
         await Promise.all(

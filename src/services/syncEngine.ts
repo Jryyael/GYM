@@ -1542,6 +1542,91 @@ export async function saveMemberCustomTemplatesInCloud({
 }
 
 /**
+ * Desactiva de forma segura `useCustomWeek` y `manualCoachRoutine` en `public.members.routine`
+ * cuando un Coach/Admin guarda una rutina personal para un socio, conservando intactos
+ * `completedDays`, `progress`, `activeSessionDate` y `customTemplates`.
+ */
+export async function clearMemberCustomWeekFlagInCloud({
+  memberId,
+  gymId = 'default',
+  existingRoutine = null,
+}: {
+  memberId: string;
+  gymId?: string;
+  existingRoutine?: Record<string, any> | null;
+}): Promise<{ ok: boolean; routine: Record<string, any>; message?: string }> {
+  const cleanMemberId = String(memberId || '').trim();
+  const fallbackBase =
+    existingRoutine && typeof existingRoutine === 'object' && !Array.isArray(existingRoutine)
+      ? { ...existingRoutine }
+      : {};
+  const fallbackNext = {
+    ...fallbackBase,
+    useCustomWeek: false,
+    manualCoachRoutine: false,
+  };
+
+  const client = getSupabaseClient();
+  if (!client || !cleanMemberId) {
+    return { ok: false, routine: fallbackNext, message: 'Sin conexión a Supabase.' };
+  }
+
+  try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const { data: currentRow, error: readErr } = await client
+      .from('members')
+      .select('routine')
+      .eq('id', cleanMemberId)
+      .eq('gym_id', effectiveGymId)
+      .maybeSingle();
+
+    if (readErr) {
+      return { ok: false, routine: fallbackNext, message: readErr.message };
+    }
+
+    const liveBase =
+      currentRow?.routine &&
+      typeof currentRow.routine === 'object' &&
+      !Array.isArray(currentRow.routine)
+        ? { ...currentRow.routine }
+        : fallbackBase;
+
+    const nextRoutine = {
+      ...liveBase,
+      useCustomWeek: false,
+      manualCoachRoutine: false,
+    };
+
+    const { data: updatedRow, error } = await client
+      .from('members')
+      .update({
+        routine: nextRoutine,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', cleanMemberId)
+      .eq('gym_id', effectiveGymId)
+      .select('id')
+      .maybeSingle();
+
+    if (error || !updatedRow?.id) {
+      return {
+        ok: false,
+        routine: nextRoutine,
+        message: error?.message || 'Sin permisos o 0 filas actualizadas en members.',
+      };
+    }
+
+    return { ok: true, routine: nextRoutine };
+  } catch (err: any) {
+    return {
+      ok: false,
+      routine: fallbackNext,
+      message: err instanceof Error ? err.message : 'Error actualizando bandera de rutina.',
+    };
+  }
+}
+
+/**
  * Marca la rutina diaria de hoy como completada en `public.members` (`routine` + `updated_at`).
  */
 export async function completeMemberDailyRoutineInCloud({

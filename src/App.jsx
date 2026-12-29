@@ -220,6 +220,7 @@ import { resolveTenantRoute } from './utils/tenantRouting';
 import { resolveTenantBrandName } from './utils/brandUtils';
 import {
   bulkUpsertMembersToCloud,
+  clearMemberCustomWeekFlagInCloud,
   closeSeasonAndCrownChampionInCloud,
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
@@ -4636,9 +4637,40 @@ export default function App() {
       }
 
       const savedRoutine = cloudRes.routine;
+      let clearedMemberRoutineObj = null;
+      const isCoachOrAdminSave =
+        !payload.is_general &&
+        Boolean(payload.member_id) &&
+        String(payload.last_modified_by || '').trim().toLowerCase() !== 'member';
+
+      if (isCoachOrAdminSave) {
+        try {
+          const currentMemberRow = (gymStateRef.current?.members || []).find(
+            (m) => String(m?.id || '') === String(payload.member_id)
+          );
+          const flagRes = await clearMemberCustomWeekFlagInCloud({
+            memberId: String(payload.member_id),
+            gymId: activeGymId,
+            existingRoutine: currentMemberRow?.routine || null,
+          });
+          clearedMemberRoutineObj = flagRes?.routine || null;
+        } catch {
+          // non-blocking: Realtime en /mi-gym también apaga useCustomWeek si RLS impide update directo
+        }
+      }
+
       commitGymState((prev) => ({
         ...prev,
         memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], savedRoutine),
+        ...(clearedMemberRoutineObj && payload.member_id
+          ? {
+              members: (prev.members || []).map((m) =>
+                String(m?.id || '') === String(payload.member_id)
+                  ? { ...m, routine: clearedMemberRoutineObj }
+                  : m
+              ),
+            }
+          : {}),
         ...(resolveIds.length > 0
           ? {
               frequencyRequests: (prev.frequencyRequests || []).map((req) =>

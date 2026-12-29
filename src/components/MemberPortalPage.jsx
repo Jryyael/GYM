@@ -3353,6 +3353,7 @@ export default function MemberPortalPage({
   const [routineUpdatedToast, setRoutineUpdatedToast] = useState('');
   const routineUpdateToastTimerRef = useRef(null);
   const lastSyncedCloudRoutineSigRef = useRef('');
+  const lastSelfRoutineWriteAtRef = useRef(0);
   const [plantillasErrorMsg, setPlantillasErrorMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
@@ -3484,6 +3485,47 @@ export default function MemberPortalPage({
               prevId !== nextRoutineId ? nextRoutineId : prevId
             );
             if (fromRealtime && prevSig && prevSig !== nextSig) {
+              const withinSelfWriteWindow =
+                Date.now() - (lastSelfRoutineWriteAtRef.current || 0) <= 12000;
+              const isCoachAssignedUpdate =
+                Boolean(nextRoutine) &&
+                !nextRoutine.is_general &&
+                !withinSelfWriteWindow &&
+                String(nextRoutine.last_modified_by || '').trim().toLowerCase() !== 'member';
+
+              if (isCoachAssignedUpdate) {
+                const todayMx = getMexicoDateString();
+                setTodayOverrideWorkout(null);
+                setActiveCustomTemplateId('');
+                setUseCustomWeek(false);
+                try {
+                  if (typeof window !== 'undefined' && window.localStorage) {
+                    window.localStorage.removeItem(
+                      `bh_today_workout_override_${activeSession.memberId}_${todayMx}`
+                    );
+                    window.localStorage.setItem(
+                      `bh_use_custom_week_${activeSession.memberId}`,
+                      'false'
+                    );
+                  }
+                } catch {
+                  // ignore storage errors
+                }
+                setRemoteMember((prev) => {
+                  if (!prev) return prev;
+                  const baseRoutine =
+                    prev.routine && typeof prev.routine === 'object' ? prev.routine : {};
+                  return sanitizeMemberForClientPortal({
+                    ...prev,
+                    routine: {
+                      ...baseRoutine,
+                      useCustomWeek: false,
+                      manualCoachRoutine: false,
+                    },
+                  });
+                });
+              }
+
               setRoutineUpdatedToast('Rutina actualizada');
               if (routineUpdateToastTimerRef.current) {
                 clearTimeout(routineUpdateToastTimerRef.current);
@@ -7864,6 +7906,12 @@ export default function MemberPortalPage({
           ? customTemplates.map((t, idx) => (idx === existsIdx ? nextItem : t))
           : [nextItem, ...customTemplates];
       const assignDayKey = templateModalState.assignToWeekDayKey || '';
+      const assignedWeekKeys = assignDayKey
+        ? [assignDayKey]
+        : CUSTOM_WEEK_DAYS.filter(
+            (wd) => String(customWeekSchedule?.[wd.key] || '') === String(nextItem.id)
+          ).map((wd) => wd.key);
+
       let saveRes;
       if (assignDayKey) {
         const nextSched = {
@@ -7880,7 +7928,28 @@ export default function MemberPortalPage({
       } else {
         saveRes = await persistCustomTemplates(nextList);
       }
-      if (saveRes?.ok) {
+
+      let cloudAuditRes = { ok: false };
+      if (assignedWeekKeys.length > 0) {
+        const updatedDaysMap = {};
+        assignedWeekKeys.forEach((wk) => {
+          updatedDaysMap[wk] = {
+            name: nextItem.name,
+            focus: nextItem.name,
+            exercises: nextItem.exercises,
+          };
+        });
+        cloudAuditRes = await syncMemberRoutineAuditToCloud({
+          updatedDaysMap,
+          summaryText: assignDayKey
+            ? `Socio editó "${nextItem.name}" en ${
+                CUSTOM_WEEK_DAYS.find((d) => d.key === assignDayKey)?.label || assignDayKey
+              } desde /mi-gym`
+            : `Socio actualizó "${nextItem.name}" en Mi Semana desde /mi-gym`,
+        });
+      }
+
+      if (saveRes?.ok || cloudAuditRes?.ok) {
         setPlantillasToastMsg(`✓ "${cleanName}" guardada en la nube`);
         setTimeout(() => setPlantillasToastMsg(''), 3500);
       }
@@ -8094,6 +8163,7 @@ export default function MemberPortalPage({
           last_change_summary: summaryText,
         };
 
+    lastSelfRoutineWriteAtRef.current = Date.now();
     const upRes = await upsertMemberRoutineInCloud(payload, gymId);
     if (upRes?.ok && upRes.routine) {
       setRemoteMemberRoutine(upRes.routine);
@@ -8513,6 +8583,26 @@ export default function MemberPortalPage({
           nextSchedule,
           nextUseCustomWeek: true,
         });
+        const weeklyCloudDays = CUSTOM_WEEK_DAYS.map((wd) => {
+          const assigned = nextSchedule[wd.key];
+          if (!assigned || assigned === 'rest') return null;
+          const tpl = nextTemplates.find((t) => String(t.id) === String(assigned));
+          const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+          if (!tpl || exList.length === 0) return null;
+          return {
+            key: wd.key,
+            label: wd.label,
+            name: tpl.name || wd.label,
+            exercises: exList,
+          };
+        }).filter(Boolean);
+        if (weeklyCloudDays.length > 0) {
+          await syncMemberRoutineAuditToCloud({
+            replaceFullSchedule: weeklyCloudDays,
+            summaryText: `Socio aplicó rutina compartida "${sharedItem.title}"`,
+            planTitle: sharedItem.title,
+          });
+        }
         setSharedRoutines((prev) =>
           prev.map((r) =>
             String(r.id) === String(sharedItem.id)
@@ -8608,7 +8698,47 @@ export default function MemberPortalPage({
       setActiveWorkoutContext(null);
       setWorkoutViewState('preview');
     }
-    await persistCustomTemplates(nextList);
+    const affectedWeekKeys = CUSTOM_WEEK_DAYS.filter(
+      (wd) => String(customWeekSchedule?.[wd.key] || '') === cleanId
+    ).map((wd) => wd.key);
+
+    if (affectedWeekKeys.length === 0) {
+      await persistCustomTemplates(nextList);
+      return;
+    }
+
+    const nextSchedule = { ...(customWeekSchedule || {}) };
+    affectedWeekKeys.forEach((wk) => {
+      nextSchedule[wk] = 'rest';
+    });
+    await persistRoutinePreferences({
+      nextTemplates: nextList,
+      nextSchedule,
+    });
+
+    const remainingActiveDays = CUSTOM_WEEK_DAYS.map((wd) => {
+      const assigned = nextSchedule[wd.key];
+      if (!assigned || assigned === 'rest') return null;
+      const tpl =
+        nextList.find((t) => String(t.id) === String(assigned)) ||
+        readyGymTemplates.find((t) => String(t.id) === String(assigned)) ||
+        null;
+      const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+      if (!tpl || exList.length === 0) return null;
+      return {
+        key: wd.key,
+        label: wd.label,
+        name: tpl.name || wd.label,
+        exercises: exList,
+      };
+    }).filter(Boolean);
+
+    if (remainingActiveDays.length > 0) {
+      await syncMemberRoutineAuditToCloud({
+        replaceFullSchedule: remainingActiveDays,
+        summaryText: 'Socio eliminó una rutina asignada a Mi Semana',
+      });
+    }
   };
 
   const startWorkoutSessionDirect = (target, initialExIdx = 0) => {
@@ -10494,12 +10624,19 @@ export default function MemberPortalPage({
         });
 
       if (effectiveMemberRoutine?.id && !effectiveMemberRoutine.is_general) {
+        const nowSwapIso = new Date().toISOString();
         const nextDaysConfig = (effectiveMemberRoutine.days_config || effectiveMemberRoutine.days || []).map(
           (d, dIdx) => {
             const dk = d?.dayKey || `dia-${dIdx + 1}`;
             if (dk !== dayKey) return d;
             return {
               ...d,
+              modified_by_member: true,
+              modified_at: nowSwapIso,
+              modified_note: 'Socio cambió un ejercicio desde /mi-gym',
+              last_modified_by: 'member',
+              last_modified_at: nowSwapIso,
+              last_change_summary: 'Socio cambió un ejercicio desde /mi-gym',
               exercises: serializeDayExercises(nextDayExercises, dIdx),
             };
           }
@@ -10512,6 +10649,7 @@ export default function MemberPortalPage({
             dayFocus: d.focus || '',
           }))
         );
+        lastSelfRoutineWriteAtRef.current = Date.now();
         const upRes = await upsertMemberRoutineInCloud(
           {
             ...effectiveMemberRoutine,
@@ -10520,6 +10658,7 @@ export default function MemberPortalPage({
             days_per_week: nextDaysConfig.length,
             days_config: nextDaysConfig,
             exercises: flatExercises,
+            last_modified_by: 'member',
           },
           gymId
         );
@@ -10531,6 +10670,7 @@ export default function MemberPortalPage({
         }
       } else if (monthlyDays.length > 0) {
         // Si es plantilla general (is_general = true), clonar primero como rutina propia (is_general = false)
+        const nowSwapIso = new Date().toISOString();
         const nextDaysConfig = monthlyDays.map((d, dIdx) => {
           const dk = d?.dayKey || `dia-${dIdx + 1}`;
           const dayList = dk === dayKey ? nextDayExercises : d?.exercises || [];
@@ -10540,6 +10680,16 @@ export default function MemberPortalPage({
             day: d?.dayLabel || `Día ${dIdx + 1}`,
             label: d?.dayLabel || `Día ${dIdx + 1}`,
             focus: d?.focusLabel || '',
+            ...(dk === dayKey
+              ? {
+                  modified_by_member: true,
+                  modified_at: nowSwapIso,
+                  modified_note: 'Socio cambió un ejercicio desde /mi-gym',
+                  last_modified_by: 'member',
+                  last_modified_at: nowSwapIso,
+                  last_change_summary: 'Socio cambió un ejercicio desde /mi-gym',
+                }
+              : {}),
             exercises: serializeDayExercises(dayList, dIdx),
           };
         });
@@ -10551,6 +10701,7 @@ export default function MemberPortalPage({
             dayFocus: d.focus || '',
           }))
         );
+        lastSelfRoutineWriteAtRef.current = Date.now();
         const clonedRes = await upsertMemberRoutineInCloud(
           {
             gym_id: member?.gym_id || gymId || 'black-horse',
@@ -10569,6 +10720,7 @@ export default function MemberPortalPage({
             days_config: nextDaysConfig,
             exercises: flatExercises,
             notes: effectiveMemberRoutine?.notes || '',
+            last_modified_by: 'member',
           },
           gymId
         );

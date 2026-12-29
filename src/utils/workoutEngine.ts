@@ -1891,3 +1891,137 @@ export function resolveSequentialRotationDayKey({
 
   return monthlyDays[0]?.dayKey || '';
 }
+
+const CANONICAL_CUSTOM_WEEK_DAYS = [
+  { key: 'lun', label: 'Lunes' },
+  { key: 'mar', label: 'Martes' },
+  { key: 'mie', label: 'Miércoles' },
+  { key: 'jue', label: 'Jueves' },
+  { key: 'vie', label: 'Viernes' },
+  { key: 'sab', label: 'Sábado' },
+  { key: 'dom', label: 'Domingo' },
+] as const;
+
+export function resolveMemberCustomWeekRoutine(
+  member: Record<string, any> | null | undefined,
+  extraTemplates: Record<string, any>[] = []
+): Record<string, any> | null {
+  if (!member || typeof member !== 'object') return null;
+  const routineObj =
+    member.routine && typeof member.routine === 'object' ? member.routine : null;
+  if (!routineObj || routineObj.useCustomWeek !== true) return null;
+
+  const schedule =
+    routineObj.customWeekSchedule &&
+    typeof routineObj.customWeekSchedule === 'object' &&
+    !Array.isArray(routineObj.customWeekSchedule)
+      ? routineObj.customWeekSchedule
+      : null;
+  if (!schedule) return null;
+
+  const customTemplates = Array.isArray(routineObj.customTemplates)
+    ? routineObj.customTemplates
+    : [];
+  const allTemplates = [
+    ...customTemplates,
+    ...(Array.isArray(extraTemplates) ? extraTemplates : []),
+  ];
+  if (allTemplates.length === 0) return null;
+
+  const days: Record<string, any>[] = [];
+  CANONICAL_CUSTOM_WEEK_DAYS.forEach((wd) => {
+    const assignedId = schedule[wd.key];
+    if (!assignedId || assignedId === 'rest') return;
+    const matchedTpl =
+      allTemplates.find((t) => t && String(t.id || '') === String(assignedId)) || null;
+    const exList = Array.isArray(matchedTpl?.exercises) ? matchedTpl.exercises : [];
+    if (!matchedTpl || exList.length === 0) return;
+    days.push({
+      dayIndex: days.length + 1,
+      dayKey: wd.key,
+      day: wd.label,
+      label: wd.label,
+      focus: String(matchedTpl.name || wd.label).trim(),
+      modified_by_member: true,
+      exercises: exList,
+    });
+  });
+
+  if (days.length === 0) return null;
+
+  const flatExercises = days.flatMap((d) =>
+    (Array.isArray(d.exercises) ? d.exercises : []).map((ex: Record<string, any>) => ({
+      ...ex,
+      dayIndex: d.dayIndex,
+      dayLabel: d.label,
+      dayFocus: d.focus,
+    }))
+  );
+  const memberName = String(member.nombre || member.name || 'Socio').trim() || 'Socio';
+
+  return {
+    id: '',
+    virtualKey: `CUSTOM-WEEK-${String(member.id || 'MEM')}`,
+    gym_id: member.gym_id || 'default',
+    member_id: member.id || null,
+    member_name: memberName,
+    is_general: false,
+    is_custom_week_virtual: true,
+    last_modified_by: 'member',
+    last_change_summary: 'Mi Semana configurada por el socio en /mi-gym',
+    assigned_by_role: 'Socio',
+    assigned_by_name: memberName,
+    coach_name: memberName,
+    goal: String(member.objetivo || 'Hipertrofia').trim() || 'Hipertrofia',
+    methodology: 'Mi Semana (/mi-gym)',
+    title: `Mi Semana de ${memberName} (${days.length} días)`,
+    days_per_week: days.length,
+    days_config: days,
+    days,
+    exercises: flatExercises,
+    updated_at: member.updated_at || new Date().toISOString(),
+  };
+}
+
+export function resolveMemberFallbackRoutine({
+  member,
+  routines = [],
+  extraTemplates = [],
+}: {
+  member?: Record<string, any> | null;
+  routines?: Record<string, any>[];
+  extraTemplates?: Record<string, any>[];
+} = {}): Record<string, any> | null {
+  const generals = (Array.isArray(routines) ? routines : []).filter(
+    (r) =>
+      r &&
+      Boolean(r.is_general) &&
+      Array.isArray(r.days_config || r.days) &&
+      (r.days_config || r.days).length > 0
+  );
+
+  if (member && typeof member === 'object') {
+    const customWeekRoutine = resolveMemberCustomWeekRoutine(member, extraTemplates);
+    if (customWeekRoutine) return customWeekRoutine;
+
+    const prof = resolveSafeAthleticProfile(member);
+    const resolvedGender = /mujer|fem|^\s*f\s*$/i.test(
+      String(member.gender || member.sexo || '')
+    )
+      ? 'mujer'
+      : 'hombre';
+    const matchedMaster = selectOsvaldoMasterTemplate({
+      routines: generals,
+      gender: resolvedGender,
+      experienceLevel: prof.experienceLevel,
+      subGoal: prof.subGoal,
+      daysPerWeek: Number(member.diasPorSemana) || undefined,
+    });
+    if (matchedMaster) return matchedMaster;
+  }
+
+  if (generals.length === 0) return null;
+  return [...generals].sort(
+    (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+  )[0];
+}

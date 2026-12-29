@@ -13,10 +13,12 @@ import {
   FileDown,
   Flame,
   LayoutTemplate,
+  Link2,
   MessageSquare,
   Pencil,
   Plus,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -53,6 +55,7 @@ import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
 import { deleteMemberRoutineInCloud } from '../services/syncEngine';
 import { parseRoutineText } from '../utils/routineTextParser';
+import { resolveMemberFallbackRoutine } from '../utils/workoutEngine';
 
 const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Resistencia', 'Acondicionamiento'];
 const TEMPLATE_DAY_FILTERS = ['all', 3, 4, 5, 6];
@@ -156,6 +159,10 @@ export default function RoutinesPage({
 
   // Colapsables y Drawers limpios
   const [showWarmupBanner, setShowWarmupBanner] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const shareMenuRef = useRef(null);
+  const [templatesStripOverride, setTemplatesStripOverride] = useState(null);
+  const [stripAudienceFilter, setStripAudienceFilter] = useState('all'); // 'all' | 'hombre' | 'mujer' | 'general'
   const [templatesDrawerOpen, setTemplatesDrawerOpen] = useState(false);
   const [templatesDrawerTab, setTemplatesDrawerTab] = useState('saved'); // 'base' | 'saved'
   const [templatesDayFilter, setTemplatesDayFilter] = useState('all');
@@ -246,6 +253,12 @@ export default function RoutinesPage({
       }
       return memberPersonalRoutines[0];
     }
+    if (selectedMember) {
+      return resolveMemberFallbackRoutine({
+        member: selectedMember,
+        routines: generalCloudTemplates,
+      });
+    }
     if (generalCloudTemplates.length > 0) {
       return [...generalCloudTemplates].sort(
         (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
@@ -280,8 +293,66 @@ export default function RoutinesPage({
     setSaveNotice('');
     setSaveNoticeIsError(false);
     setViewMode('auto');
+    setTemplatesStripOverride(null);
+    setShareMenuOpen(false);
     onInitialMemberConsumed?.();
   }, [initialMemberId, onInitialMemberConsumed]);
+
+  useEffect(() => {
+    if (!shareMenuOpen) return undefined;
+    const onDocClick = (e) => {
+      if (shareMenuRef.current && !shareMenuRef.current.contains(e.target)) {
+        setShareMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setShareMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [shareMenuOpen]);
+
+  const hasAssignedPersonalRoutine = Boolean(
+    selectedMember && memberPersonalRoutines.length > 0 && selectedRoutineId !== '__new__'
+  );
+  const isTemplatesStripOpen =
+    templatesStripOverride !== null
+      ? templatesStripOverride
+      : Boolean(selectedMember && !hasAssignedPersonalRoutine);
+
+  const stripTemplatesList = useMemo(() => {
+    if (stripAudienceFilter === 'all') return generalCloudTemplates;
+    return generalCloudTemplates.filter((tpl) => {
+      const genderField = normalizeText(
+        tpl?.target_gender || tpl?.gender || tpl?.sexo || ''
+      );
+      const meta = normalizeText(
+        `${tpl?.title || ''} ${tpl?.methodology || ''} ${tpl?.goal || ''}`
+      );
+      const hasMujer =
+        /^(mujer|mujeres|female|femenino|femenina|dama|damas|f)$/.test(genderField) ||
+        /\b(mujer|mujeres|female|femenino|femenina|dama|damas)\b/.test(meta);
+      const hasHombre =
+        /^(hombre|hombres|male|masculino|masculina|caballero|caballeros|m)$/.test(genderField) ||
+        /\b(hombre|hombres|male|masculino|masculina|caballero|caballeros)\b/.test(meta);
+      const hasGeneral =
+        /^(general|todos|todas|unisex|ambos|mixto|mixta)$/.test(genderField) ||
+        /\b(general|todos|todas|unisex|ambos|mixto|mixta)\b/.test(meta);
+
+      if (stripAudienceFilter === 'mujer') return hasMujer && !hasHombre;
+      if (stripAudienceFilter === 'hombre') return hasHombre && !hasMujer;
+      if (stripAudienceFilter === 'general') {
+        return hasGeneral || (hasMujer && hasHombre) || (!hasHombre && !hasMujer);
+      }
+      return true;
+    });
+  }, [generalCloudTemplates, stripAudienceFilter]);
 
   const activeMethodology = useMemo(
     () =>
@@ -436,6 +507,7 @@ export default function RoutinesPage({
     selectedMemberId,
     selectedRoutineId,
     savedCloudRoutineForMember?.id,
+    savedCloudRoutineForMember?.virtualKey,
     savedCloudRoutineForMember?.updated_at,
   ]);
 
@@ -575,6 +647,8 @@ export default function RoutinesPage({
       setSelectedDayIdx(0);
       setSaveNotice('');
       setSaveNoticeIsError(false);
+      setTemplatesStripOverride(null);
+      setShareMenuOpen(false);
       setSelectedMemberId(targetStr);
     }
     setMemberSearch('');
@@ -599,6 +673,8 @@ export default function RoutinesPage({
     setSelectedRoutineId(cleanNext);
     setOverrideDays(null);
     setSelectedGeneralTemplateId('');
+    setTemplatesStripOverride(null);
+    setShareMenuOpen(false);
     setCloudUpdateNotice(false);
     setHighlightedEmptyDayIdx(null);
     setSelectedDayIdx(0);
@@ -883,6 +959,25 @@ export default function RoutinesPage({
     );
   };
 
+  const handleUnlinkSupersetGroup = (groupKey) => {
+    if (!groupKey) return;
+    const targetGroup = String(groupKey).trim();
+    updateDraftDays((days) =>
+      days.map((d, dIdx) => {
+        if (dIdx !== selectedDayIdx) return d;
+        const cleaned = (d.exercises || []).map((ex) => {
+          if (String(ex?.supersetGroup || '').trim() !== targetGroup) return ex;
+          const next = { ...ex };
+          delete next.supersetGroup;
+          delete next.supersetLabel;
+          delete next.supersetId;
+          return next;
+        });
+        return { ...d, exercises: normalizeSupersetGroups(cleaned) };
+      })
+    );
+  };
+
   const handleSaveExerciseNote = (uid) => {
     const cleanNote = String(editingNoteValue || '').trim();
     updateDraftDays((days) =>
@@ -1111,6 +1206,8 @@ export default function RoutinesPage({
         dayIndex: idx + 1,
         label: d?.label || `Día ${idx + 1}`,
         focus: d?.focus || '',
+        modified_by_member: false,
+        last_modified_by: activeUser?.rol === 'Coach' ? 'coach' : 'admin',
         exercises: normalizeSupersetGroups(d?.exercises || []).map((ex, eIdx) => {
           const restSeconds = parseRestSeconds(ex);
           let finalUid = String(ex?.uid || '').trim() || `EX-${idx + 1}-${eIdx + 1}`;
@@ -1160,7 +1257,11 @@ export default function RoutinesPage({
         : [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
             if (!r) return false;
             if (isGen) return Boolean(r.is_general);
-            return !r.is_general && String(r.member_id || '') === String(selectedMember.id || '');
+            return (
+              !r.is_general &&
+              !r.is_custom_week_virtual &&
+              String(r.member_id || '') === String(selectedMember.id || '')
+            );
           });
       const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
       const methToSave = resolvedMethodologyName;
@@ -1173,6 +1274,7 @@ export default function RoutinesPage({
         assigned_by_name: assigneeName,
         coach_name: assigneeName,
         assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
+        last_modified_by: activeUser?.rol === 'Coach' ? 'coach' : 'admin',
         goal: goalDraft,
         methodology: methToSave,
         days_per_week: daysConfig.length,
@@ -1355,10 +1457,10 @@ export default function RoutinesPage({
       : '';
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4 pb-8">
+    <div className="w-full max-w-full overflow-x-clip space-y-4 pb-8">
       {/* Header compacto (1 fila) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-zinc-900">Rutinas</h1>
           {!canEditCoach && (
             <span className="inline-flex items-center gap-1 rounded-full border border-zinc-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-700">
@@ -1375,10 +1477,15 @@ export default function RoutinesPage({
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
               Cambios sin guardar
             </span>
+          ) : selectedMember && !hasAssignedPersonalRoutine ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50/70 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Vista previa · sin asignar al celular
+            </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              Sincronizado
+              {selectedMember ? 'Activa en celular del socio' : 'Sincronizado'}
             </span>
           )}
 
@@ -1485,7 +1592,7 @@ export default function RoutinesPage({
 
       {/* Barra del Socio Activo (tarjeta blanca limpia) */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-3.5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3.5 min-w-0">
             {(() => {
               const memberPhoto =
@@ -1503,7 +1610,7 @@ export default function RoutinesPage({
               );
             })()}
 
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black text-zinc-950 truncate">
                   {memberName}
@@ -1516,6 +1623,25 @@ export default function RoutinesPage({
                   <Search className="h-3 w-3" />
                   <span>Cambiar</span>
                 </button>
+
+                {selectedMember && (
+                  hasUnsavedChanges ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                      Cambios sin guardar
+                    </span>
+                  ) : hasAssignedPersonalRoutine ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      Activa en celular del socio
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50/70 px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      Vista previa · sin asignar al celular
+                    </span>
+                  )
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1567,87 +1693,128 @@ export default function RoutinesPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('auto')}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                viewMode === 'auto'
-                  ? 'bg-zinc-950 text-white shadow-xs'
-                  : 'border border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400'
-              }`}
-            >
-              <Dumbbell className="h-3.5 w-3.5" />
-              <span>Rutina</span>
-            </button>
+            {canEditCoach &&
+              viewMode === 'auto' &&
+              (hasUnsavedChanges || (selectedMember && !hasAssignedPersonalRoutine)) && (
+                <button
+                  type="button"
+                  disabled={isSavingRoutine}
+                  onClick={handleSaveMethodologyToMemberRoutines}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-extrabold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-sm"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{isSavingRoutine ? 'Enviando...' : 'Guardar y enviar al socio'}</span>
+                </button>
+              )}
+
+            {viewMode !== 'auto' && (
+              <button
+                type="button"
+                onClick={() => setViewMode('auto')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 transition cursor-pointer shadow-xs"
+              >
+                <Dumbbell className="h-3.5 w-3.5" />
+                <span>Volver a rutina</span>
+              </button>
+            )}
+
+            <div className="relative" ref={shareMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShareMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-800 hover:border-zinc-400 transition cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5 text-zinc-600" />
+                <span>Compartir / PDF</span>
+                <ChevronDown className={`h-3.5 w-3.5 text-zinc-500 transition ${shareMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {shareMenuOpen && (
+                <div className="absolute left-0 xl:left-auto xl:right-0 mt-1.5 w-56 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl z-40 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPdfScopeMode('weekly');
+                      setWaPreviewMode('weekly');
+                      downloadWeeklyRoutinePdf(routinePlanData);
+                      setPdfNotice('PDF semanal descargado.');
+                      setShareMenuOpen(false);
+                    }}
+                    className="w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-zinc-800 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-zinc-600" />
+                    <span>PDF Semanal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPdfScopeMode('monthly');
+                      setWaPreviewMode('monthly');
+                      downloadMonthlyRoutinePdf(routinePlanData);
+                      setPdfNotice('PDF mensual descargado.');
+                      setShareMenuOpen(false);
+                    }}
+                    className="w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-zinc-800 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-zinc-600" />
+                    <span>PDF Mensual</span>
+                  </button>
+                  <div className="my-1 border-t border-zinc-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSendPdfWhatsApp();
+                      setShareMenuOpen(false);
+                    }}
+                    className="w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Enviar por WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCopyWhatsAppMessage();
+                      setShareMenuOpen(false);
+                    }}
+                    className="w-full rounded-xl px-3 py-2 text-left text-xs font-bold text-zinc-700 hover:bg-slate-100 flex items-center gap-2 cursor-pointer"
+                  >
+                    {copiedWa ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                    )}
+                    <span>{copiedWa ? 'Texto copiado' : 'Copiar texto WhatsApp'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {canEditCoach && (
               <button
                 type="button"
-                onClick={() => setViewMode('coach_manual')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                onClick={() => setViewMode(viewMode === 'coach_manual' ? 'auto' : 'coach_manual')}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
                   viewMode === 'coach_manual'
-                    ? 'bg-indigo-700 text-white shadow-xs ring-2 ring-indigo-300'
-                    : 'bg-indigo-600 text-white hover:bg-indigo-700 shadow-xs'
+                    ? 'border-zinc-950 bg-zinc-950 text-white'
+                    : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Constructor</span>
+                <span>Modo avanzado</span>
               </button>
             )}
-
-            <div className="inline-flex items-center rounded-xl border border-zinc-200 bg-white overflow-hidden">
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                title={`Descargar PDF ${pdfScopeMode === 'weekly' ? 'semanal' : 'mensual'}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold text-zinc-800 hover:bg-slate-50 transition cursor-pointer"
-              >
-                <FileDown className="h-3.5 w-3.5" />
-                <span>{pdfScopeMode === 'weekly' ? 'PDF Semana' : 'PDF Mes'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = pdfScopeMode === 'weekly' ? 'monthly' : 'weekly';
-                  setPdfScopeMode(next);
-                  setWaPreviewMode(next);
-                }}
-                title="Cambiar entre formato Semanal y Mensual (PDF y WhatsApp)"
-                className="border-l border-zinc-200 bg-slate-50 px-2.5 py-2 text-[10px] font-black uppercase text-zinc-700 hover:bg-slate-100 hover:text-zinc-950 cursor-pointer"
-              >
-                {pdfScopeMode === 'weekly' ? 'Semanal' : 'Mensual'}
-              </button>
-            </div>
-
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleSendPdfWhatsApp}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                <span>WhatsApp</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyWhatsAppMessage}
-                title="Copiar texto de rutina para WhatsApp"
-                className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-[11px] font-bold text-zinc-600 hover:border-zinc-400 hover:text-zinc-950 transition cursor-pointer"
-              >
-                {copiedWa ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">{copiedWa ? 'Copiado' : 'Copiar'}</span>
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Selector de múltiples rutinas del socio + cupo max_routines */}
+        {/* Selector de múltiples rutinas del socio cuando aplica (cupo > 1) */}
         {selectedMember &&
           (memberPersonalRoutines.length > 1 ||
-            (canEditCoach && memberPersonalRoutines.length < memberMaxRoutines)) && (
+            selectedRoutineId === '__new__' ||
+            (canEditCoach && memberPersonalRoutines.length >= 1 && memberPersonalRoutines.length < memberMaxRoutines)) && (
             <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-zinc-100">
               <span className="text-[11px] font-black uppercase tracking-wider text-zinc-500 mr-1">
-                Rutinas del socio ({memberPersonalRoutines.length}/{memberMaxRoutines}):
+                Planes asignados ({memberPersonalRoutines.length}/{memberMaxRoutines}):
               </span>
               {memberPersonalRoutines.map((rt, rIdx) => {
                 const rtId = String(rt.id || '');
@@ -1954,6 +2121,136 @@ export default function RoutinesPage({
                 );
               })()}
 
+          {/* Franja visible de Plantillas listas (colapsable) */}
+          {generalCloudTemplates.length > 0 && (
+            <section className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 shadow-2xs space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTemplatesStripOverride(!isTemplatesStripOpen)}
+                  className="inline-flex items-center gap-2 text-left cursor-pointer group"
+                >
+                  <LayoutTemplate className="h-4 w-4 text-[#E10600] shrink-0" />
+                  <span className="text-xs sm:text-sm font-black text-zinc-900">
+                    Plantillas listas ({generalCloudTemplates.length})
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-zinc-500 transition ${
+                      isTemplatesStripOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {isTemplatesStripOpen && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { id: 'all', label: 'Todas' },
+                        { id: 'hombre', label: 'Hombre' },
+                        { id: 'mujer', label: 'Mujer' },
+                        { id: 'general', label: 'General' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setStripAudienceFilter(f.id)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                            stripAudienceFilter === f.id
+                              ? 'border-zinc-950 bg-zinc-950 text-white'
+                              : 'border-zinc-200 bg-slate-50 text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplateDrawerNotice('');
+                      setConfirmDeleteTemplateId('');
+                      setTemplatesDrawerTab('saved');
+                      setTemplatesDrawerOpen(true);
+                    }}
+                    className="rounded-xl border border-zinc-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-zinc-700 hover:border-zinc-400 hover:text-zinc-950 transition cursor-pointer"
+                  >
+                    Gestionar / Crear
+                  </button>
+                </div>
+              </div>
+
+              {isTemplatesStripOpen && (
+                stripTemplatesList.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-1">
+                    No hay plantillas en este filtro.
+                  </p>
+                ) : (
+                  <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5">
+                    {stripTemplatesList.map((tpl, idx) => {
+                      const tplKey = String(tpl.id || `${tpl.title || 'tpl'}-${idx}`);
+                      const isTplLoaded =
+                        Boolean(selectedGeneralTemplateId) && selectedGeneralTemplateId === tplKey;
+                      const daysList = Array.isArray(tpl.days) ? tpl.days : [];
+                      const activeTplDaysCount =
+                        daysList.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+                          .length || Number(tpl.days_per_week || daysList.length) || 4;
+                      const metaRaw = normalizeText(
+                        `${tpl.title || ''} ${tpl.methodology || ''} ${tpl.goal || ''}`
+                      );
+                      const levelLabel = /\bprincipiante\b/.test(metaRaw)
+                        ? 'Principiante'
+                        : /\bavanzado\b|\bcompetidor\b/.test(metaRaw)
+                        ? 'Avanzado'
+                        : 'Intermedio';
+                      const shortTitle = String(tpl.title || tpl.methodology || `Plantilla ${idx + 1}`).trim();
+                      return (
+                        <div
+                          key={`strip-${tplKey}`}
+                          className={`w-[235px] shrink-0 rounded-2xl border p-3 flex flex-col justify-between gap-2.5 transition ${
+                            isTplLoaded
+                              ? 'border-[#E10600] bg-red-50/40 ring-1 ring-[#E10600]/30'
+                              : 'border-zinc-200 bg-slate-50/70 hover:border-zinc-300 hover:bg-white'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="text-xs font-black text-zinc-950 leading-snug line-clamp-2">
+                              {shortTitle}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold text-zinc-600">
+                              <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5">
+                                {activeTplDaysCount} días
+                              </span>
+                              <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5 text-[#E10600]">
+                                {tpl.goal || 'Hipertrofia'}
+                              </span>
+                              <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5">
+                                {levelLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSelectGeneralCloudTemplate(tpl)}
+                            className={`w-full rounded-xl px-3 py-1.5 text-[11px] font-extrabold transition cursor-pointer ${
+                              isTplLoaded
+                                ? 'bg-[#E10600] text-white'
+                                : 'bg-zinc-950 text-white hover:bg-[#E10600]'
+                            }`}
+                          >
+                            {isTplLoaded ? 'Cargada en borrador' : 'Usar plantilla'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              )}
+            </section>
+          )}
+
           {/* Pestañas de Días con contador y alerta visual si algún día está vacío */}
           <div className="flex flex-wrap items-center gap-2">
             {activeDays.map((d, idx) => {
@@ -2028,7 +2325,7 @@ export default function RoutinesPage({
                 className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-400 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-800 hover:border-[#E10600] hover:text-[#E10600] transition cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>+ Día</span>
+                <span>Día</span>
               </button>
             )}
           </div>
@@ -2109,17 +2406,27 @@ export default function RoutinesPage({
                       nextEx?.supersetGroup &&
                       String(ex.supersetGroup) === String(nextEx.supersetGroup)
                   );
+                  const canLinkWithNext = Boolean(
+                    canEditCoach &&
+                      idx < dayExList.length - 1 &&
+                      !isLinkedWithNext &&
+                      !/\s+VS\s+/i.test(exName) &&
+                      !/\s+VS\s+/i.test(
+                        String(nextEx?.name || nextEx?.ejercicio || nextEx?.exercise_name || '')
+                      ) &&
+                      (!ss || daySsMeta.filter((m) => m && m.group === ss.group).length < 3)
+                  );
                   const badgeText = ss
                     ? `${ss.label} ${ss.group}${ss.position}`
                     : ex.methodBadge || ex.supersetGroup || 'SUPERSERIE VS';
 
                   return (
-                    <div key={ex.uid || `${exName}-${idx}`} className="space-y-2">
+                    <div key={ex.uid || `${exName}-${idx}`}>
                       <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 shadow-2xs space-y-2.5">
-                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                          <div className="flex items-start gap-3 min-w-0">
+                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
                             <span
-                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border font-mono text-xs font-black ${
+                              className={`flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl border font-mono text-xs font-black ${
                                 ss
                                   ? 'bg-red-50 border-red-200 text-[#E10600]'
                                   : 'bg-slate-100 border-zinc-200 text-zinc-800'
@@ -2135,16 +2442,6 @@ export default function RoutinesPage({
                                 {(isVs || ss) && (
                                   <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-[#E10600]">
                                     ⚡ {badgeText}
-                                  </span>
-                                )}
-                                {isDropset && (
-                                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-black uppercase text-amber-800">
-                                    ⚡ DROPSET
-                                  </span>
-                                )}
-                                {tempoText && !isEditingTempo && (
-                                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-800">
-                                    Tempo {tempoText}
                                   </span>
                                 )}
                                 {inMaintenance && (
@@ -2168,8 +2465,8 @@ export default function RoutinesPage({
                             </div>
                           </div>
 
-                          {/* Pills editables en línea + tempo/dropset + reordenar/acciones */}
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {/* Series · Reps · Descanso + chips sutiles + controles de fila */}
+                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                             {isEditingSeries ? (
                               <input
                                 type="number"
@@ -2270,14 +2567,14 @@ export default function RoutinesPage({
                                 type="button"
                                 disabled={!canEditCoach}
                                 onClick={() => canEditCoach && handleStartEditCell(ex, 'tempo')}
-                                className={`rounded-xl border px-2.5 py-1.5 font-mono text-xs font-bold transition cursor-pointer disabled:cursor-default ${
+                                className={`rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold transition cursor-pointer disabled:cursor-default ${
                                   tempoText
-                                    ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:border-indigo-400'
-                                    : 'border-zinc-200 bg-slate-50 text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
+                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:border-indigo-400'
+                                    : 'border-zinc-200/80 bg-white text-zinc-400 hover:border-zinc-300 hover:text-zinc-700'
                                 }`}
                                 title="Clic para definir tempo (ej. 3-1-1-0)"
                               >
-                                {tempoText ? `Tempo ${tempoText}` : '+ Tempo'}
+                                {tempoText ? `Tempo ${tempoText}` : 'Tempo'}
                               </button>
                             )}
 
@@ -2285,19 +2582,53 @@ export default function RoutinesPage({
                               <button
                                 type="button"
                                 onClick={() => handleToggleExerciseDropset(ex.uid)}
-                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-black uppercase transition cursor-pointer ${
+                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${
                                   isDropset
-                                    ? 'border-amber-400 bg-amber-100 text-amber-900'
-                                    : 'border-zinc-200 bg-slate-50 text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
+                                    ? 'border-amber-300 bg-amber-50 text-amber-900 font-black'
+                                    : 'border-zinc-200/80 bg-white text-zinc-400 hover:border-zinc-300 hover:text-zinc-700'
                                 }`}
                                 title="Activar o desactivar Dropset"
                               >
-                                ⚡ Dropset
+                                {isDropset ? '⚡ Dropset' : 'Dropset'}
+                              </button>
+                            )}
+
+                            {canEditCoach && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditingNote) {
+                                    setEditingNoteUid(null);
+                                  } else {
+                                    setEditingNoteUid(ex.uid);
+                                    setEditingNoteValue(noteText);
+                                  }
+                                }}
+                                title="Editar nota del ejercicio"
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                                  noteText
+                                    ? 'border-sky-300 bg-sky-50 text-sky-900'
+                                    : 'border-zinc-200/80 bg-white text-zinc-400 hover:border-zinc-300 hover:text-zinc-700'
+                                }`}
+                              >
+                                <MessageSquare className="h-3 w-3 shrink-0" />
+                                <span>Nota</span>
                               </button>
                             )}
 
                             {canEditCoach && (
                               <div className="flex items-center gap-0.5 pl-1 border-l border-zinc-200">
+                                {canLinkWithNext && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleSupersetWithNext(idx)}
+                                    title="Enlazar en biserie o triserie con el siguiente ejercicio"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-zinc-600 hover:border-[#E10600] hover:bg-red-50 hover:text-[#E10600] transition cursor-pointer mr-0.5"
+                                  >
+                                    <Link2 className="h-3 w-3" />
+                                    <span>Enlazar</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={idx === 0}
@@ -2317,21 +2648,6 @@ export default function RoutinesPage({
                                   className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 cursor-pointer"
                                 >
                                   <ChevronDown className="h-4 w-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isEditingNote) {
-                                      setEditingNoteUid(null);
-                                    } else {
-                                      setEditingNoteUid(ex.uid);
-                                      setEditingNoteValue(noteText);
-                                    }
-                                  }}
-                                  title="Editar nota del ejercicio"
-                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-                                >
-                                  <MessageSquare className="h-4 w-4" />
                                 </button>
                                 <button
                                   type="button"
@@ -2382,32 +2698,6 @@ export default function RoutinesPage({
                           </div>
                         )}
                       </div>
-
-                      {canEditCoach &&
-                        idx < dayExList.length - 1 &&
-                        (isLinkedWithNext ||
-                          (!/\s+VS\s+/i.test(exName) &&
-                            !/\s+VS\s+/i.test(
-                              String(nextEx?.name || nextEx?.ejercicio || nextEx?.exercise_name || '')
-                            ) &&
-                            (!ss ||
-                              daySsMeta.filter((m) => m && m.group === ss.group).length < 3))) && (
-                          <div className="flex justify-center">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleSupersetWithNext(idx)}
-                              className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                                isLinkedWithNext
-                                  ? 'border-[#E10600] bg-red-50 text-[#E10600]'
-                                  : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
-                              }`}
-                            >
-                              {isLinkedWithNext
-                                ? `Separar ${ss?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${ss?.group}`
-                                : '🔗 Biserie / Triserie con el siguiente'}
-                            </button>
-                          </div>
-                        )}
                     </div>
                   );
                 };
@@ -2420,9 +2710,20 @@ export default function RoutinesPage({
                           key={`auto-ss-${u.supersetGroup}-${uIdx}`}
                           className="rounded-3xl border border-red-200 border-l-4 border-l-[#E10600] bg-red-50/35 p-3 space-y-2.5"
                         >
-                          <div className="text-[11px] font-black uppercase tracking-wider text-[#E10600] px-1">
-                            ⚡ {u.supersetLabel || 'BISERIE'} {u.supersetGroup} ·{' '}
-                            {u.items.map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C')).join(' + ')}
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <span className="text-[11px] font-black uppercase tracking-wider text-[#E10600]">
+                              ⚡ {u.supersetLabel || 'BISERIE'} {u.supersetGroup} ·{' '}
+                              {u.items.map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C')).join(' + ')}
+                            </span>
+                            {canEditCoach && (
+                              <button
+                                type="button"
+                                onClick={() => handleUnlinkSupersetGroup(u.supersetGroup)}
+                                className="rounded-full border border-red-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#E10600] hover:bg-red-50 transition cursor-pointer"
+                              >
+                                Separar
+                              </button>
+                            )}
                           </div>
                           {u.items.map(({ ex, idx, ss }) => renderAutoExerciseCard(ex, idx, ss))}
                         </div>
@@ -2447,7 +2748,7 @@ export default function RoutinesPage({
                   className="flex-1 min-w-[220px] rounded-2xl border-2 border-dashed border-zinc-300 bg-white py-3.5 px-4 text-xs sm:text-sm font-extrabold text-zinc-700 hover:border-[#E10600] hover:text-[#E10600] hover:bg-red-50/30 transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>+ Agregar ejercicio a {currentDayPlan.label}</span>
+                  <span>Agregar ejercicio a {currentDayPlan.label}</span>
                 </button>
                 {(currentDayPlan.exercises?.length || 0) > 0 && (
                   <button
@@ -2485,24 +2786,30 @@ export default function RoutinesPage({
             )}
           </div>
 
-          {/* Barra Sticky inferior: Cambios sin guardar vs Sincronizado */}
+          {/* Barra Sticky inferior: Cambios sin guardar / Vista previa vs Activa en celular */}
           {canEditCoach &&
-            (hasUnsavedChanges ? (
+            (hasUnsavedChanges || (selectedMember && !hasAssignedPersonalRoutine) ? (
               <div className="sticky bottom-4 z-30 rounded-2xl bg-zinc-950 text-white px-4 py-3 shadow-2xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
                   <span className="h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0" />
-                  <span>Cambios sin guardar</span>
+                  <span>
+                    {hasUnsavedChanges
+                      ? 'Cambios sin guardar'
+                      : 'Vista previa · sin asignar al celular'}
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isSavingRoutine}
-                    onClick={handleDiscardDraft}
-                    className="rounded-xl bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 transition cursor-pointer"
-                  >
-                    Descartar
-                  </button>
+                  {hasUnsavedChanges && (
+                    <button
+                      type="button"
+                      disabled={isSavingRoutine}
+                      onClick={handleDiscardDraft}
+                      className="rounded-xl bg-zinc-800 px-3.5 py-2 text-xs font-bold text-zinc-200 hover:bg-zinc-700 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      Descartar
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isSavingRoutine}
@@ -2518,7 +2825,7 @@ export default function RoutinesPage({
               <div className="sticky bottom-4 z-20 rounded-2xl border border-emerald-200 bg-emerald-50/95 backdrop-blur-xs text-emerald-900 px-4 py-2.5 shadow-sm flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-bold">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span>Sincronizado con la nube</span>
+                  <span>Activa en celular del socio</span>
                 </div>
                 <span className="text-[11px] font-semibold text-emerald-700">
                   {nonEmptyDaysCount} {nonEmptyDaysCount === 1 ? 'día' : 'días'} activos

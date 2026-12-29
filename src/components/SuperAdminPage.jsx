@@ -1433,7 +1433,11 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               const pinStr = String(c.pin || '').trim();
               const roleLow = String(c.role_type || 'coach').trim().toLowerCase();
               const normalizedRole =
-                roleLow === 'admin'
+                roleLow === 'admin' ||
+                roleLow === 'administrador' ||
+                roleLow === 'super_admin' ||
+                roleLow === 'owner' ||
+                roleLow.includes('admin')
                   ? 'admin'
                   : roleLow === 'receptionist' || roleLow === 'recepcionista'
                   ? 'receptionist'
@@ -1441,13 +1445,14 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               const hasPlainPin = /^\d{4}$/.test(pinStr);
               const hasAuthLink = Boolean(c.auth_user_id);
               const isInternalAdminPhone =
-                normalizedRole === 'admin' && digits.slice(-10) === '0000000000';
+                normalizedRole === 'admin' &&
+                (digits.length === 0 || digits.slice(-10) === '0000000000');
               return {
                 targetType: 'gym_coach',
                 roleType: normalizedRole,
                 roleBadge:
                   normalizedRole === 'admin'
-                    ? 'Admin'
+                    ? 'ADMIN'
                     : normalizedRole === 'receptionist'
                     ? 'Recepción'
                     : 'Coach',
@@ -1458,7 +1463,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 pin: hasPlainPin ? pinStr : '',
                 hasAuthLink,
                 missingPhone: !isInternalAdminPhone && digits.length < 10,
-                missingPin: !hasPlainPin && !hasAuthLink,
+                missingPin: normalizedRole === 'admin' ? false : !hasPlainPin && !hasAuthLink,
                 photoUrl: c.avatar_url || c.photo_url || '',
                 streak: 0,
                 status: c.active === false || c.is_active === false ? 'Inactivo' : 'Activo',
@@ -1648,7 +1653,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                           </span>
                           <span className="inline-flex items-center gap-1 font-mono text-zinc-200">
                             <KeyRound className="h-3 w-3 text-zinc-500" />
-                            NIP: {u.pin || (u.hasAuthLink ? '•••• (Seguro)' : '—')}
+                            NIP:{' '}
+                            {u.pin ||
+                              (u.roleType === 'admin'
+                                ? '•••• (Admin)'
+                                : u.hasAuthLink
+                                ? '•••• (Seguro)'
+                                : '—')}
                           </span>
                           {u.missingPhone && (
                             <span className="rounded bg-amber-950/70 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
@@ -3556,7 +3567,12 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
                 <div className="text-[10px] font-bold uppercase text-zinc-400">NIP Actual</div>
                 <div className="font-mono font-bold text-white mt-0.5 tracking-widest">
-                  {selectedUserDetail.pin || (selectedUserDetail.hasAuthLink ? '•••• (Seguro)' : 'Sin NIP')}
+                  {selectedUserDetail.pin ||
+                    (selectedUserDetail.roleType === 'admin'
+                      ? '•••• (Admin)'
+                      : selectedUserDetail.hasAuthLink
+                      ? '•••• (Seguro)'
+                      : 'Sin NIP')}
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
