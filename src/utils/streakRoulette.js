@@ -13,7 +13,7 @@ function escapeSvgText(txt = '') {
 
 export function buildDefaultProteinTubImage(gymName = 'BLACK HORSE') {
   const brandUpper = escapeSvgText(resolveTenantBrandName(gymName).toUpperCase().slice(0, 22));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141418"/><stop offset="100%" stop-color="#050507"/></linearGradient><linearGradient id="tub" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#09090B"/><stop offset="45%" stop-color="#27272A"/><stop offset="100%" stop-color="#09090B"/></linearGradient><linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#EF4444"/><stop offset="100%" stop-color="#991B1B"/></linearGradient></defs><rect width="180" height="180" rx="22" fill="url(#bg)"/><ellipse cx="90" cy="152" rx="46" ry="9" fill="#000" opacity="0.65"/><rect x="44" y="42" width="92" height="106" rx="14" fill="url(#tub)" stroke="#3F3F46" stroke-width="2"/><rect x="48" y="25" width="84" height="20" rx="6" fill="#E10600" stroke="#FCA5A5" stroke-width="1.2"/><rect x="52" y="29" width="76" height="5" rx="2" fill="#FFFFFF" opacity="0.22"/><rect x="44" y="66" width="92" height="52" fill="url(#red)"/><rect x="44" y="66" width="92" height="4" fill="#FBBF24"/><rect x="44" y="114" width="92" height="4" fill="#FBBF24"/><text x="90" y="88" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="900" font-size="14" letter-spacing="1.5">WHEY PRO</text><text x="90" y="104" text-anchor="middle" fill="#FDE68A" font-family="Arial,sans-serif" font-weight="800" font-size="9" letter-spacing="2">${brandUpper}</text><text x="90" y="135" text-anchor="middle" fill="#D4D4D8" font-family="Arial,sans-serif" font-weight="700" font-size="8" letter-spacing="1">100% ISOLATE · 5 LB</text></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#18181B"/><stop offset="100%" stop-color="#09090B"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FEF08A"/><stop offset="50%" stop-color="#F59E0B"/><stop offset="100%" stop-color="#B45309"/></linearGradient></defs><rect width="180" height="180" rx="26" fill="url(#bg)"/><circle cx="90" cy="80" r="46" fill="none" stroke="url(#gold)" stroke-width="2.5" opacity="0.45"/><path d="M62 54 h56 v26 c0 18-12 31-28 34 c-16-3-28-16-28-34 Z" fill="url(#gold)"/><path d="M62 62 h-12 c0 16 6 24 14 25 M118 62 h12 c0 16-6 24-14 25" fill="none" stroke="#FBBF24" stroke-width="4" stroke-linecap="round"/><rect x="84" y="112" width="12" height="16" fill="#D97706"/><rect x="66" y="126" width="48" height="10" rx="3" fill="url(#gold)"/><text x="90" y="156" text-anchor="middle" fill="#FDE68A" font-family="Arial,sans-serif" font-weight="800" font-size="10" letter-spacing="1.6">${brandUpper}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
@@ -68,7 +68,7 @@ export function resolveSeasonPrizeImage(url) {
 }
 
 /**
- * Calcula el ranking oficial de temporada y separa el Top 100 elegible (#1 al #100).
+ * Calcula el ranking oficial de temporada y separa el Top 10 elegible (#1 al #10).
  */
 export function computeSeasonTop100Ranking({
   members = [],
@@ -109,21 +109,25 @@ export function computeSeasonTop100Ranking({
         diasMes: Number(entry.diasMes) || 0,
         fotoUrl: entry.fotoUrl || rawMember?.fotoUrl || '',
         plan: rawMember?.tarifaHabitual || rawMember?.plan || 'Mensualidad',
-        inTop100: cleanRank >= 1 && cleanRank <= 100,
+        inTop10: cleanRank >= 1 && cleanRank <= 10,
+        inTop100: cleanRank >= 1 && cleanRank <= 10,
       };
     });
 
-  const top100Participants = ranking.slice(0, 100);
+  const top10Participants = ranking.slice(0, 10);
   const currentEntry = currentMemberId
     ? ranking.find((r) => r.id === String(currentMemberId)) || null
     : null;
+  const isInTop10 = Boolean(currentEntry && currentEntry.rank >= 1 && currentEntry.rank <= 10);
 
   return {
     fullRanking: ranking,
-    top100Participants,
+    top10Participants,
+    top100Participants: top10Participants,
     rank1Winner: ranking[0] || null,
     currentMemberRank: currentEntry?.rank || 0,
-    currentMemberInTop100: Boolean(currentEntry && currentEntry.rank >= 1 && currentEntry.rank <= 100),
+    currentMemberInTop10: isInTop10,
+    currentMemberInTop100: isInTop10,
     currentMemberStreakDays: currentEntry?.streak ?? 0,
   };
 }

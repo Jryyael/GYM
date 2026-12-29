@@ -221,7 +221,7 @@ export default function StreakRouletteAdminPage({
   // Temporada Actual ('activa')
   const [curSeasonLabel, setCurSeasonLabel] = useState('T01');
   const [curPrize, setCurPrize] = useState('Bote de Proteína');
-  const [curDesc, setCurDesc] = useState('Sorteo Top 100 · #1 del ranking gana Mes Gratis');
+  const [curDesc, setCurDesc] = useState('Sorteo Top 10 · #1 del ranking gana Mes Gratis');
   const [curPrizeImage, setCurPrizeImage] = useState('');
   const [curDuration, setCurDuration] = useState('quarterly');
   const [curDateTime, setCurDateTime] = useState(() => toDatetimeLocalValue('', 90));
@@ -427,7 +427,7 @@ export default function StreakRouletteAdminPage({
       return;
     }
     if (top100Participants.length === 0) {
-      showStatus(false, 'No hay socios en el ranking Top 100 todavía.');
+      showStatus(false, 'No hay socios en el ranking Top 10 todavía.');
       return;
     }
     const rank1Full = rank1Leader
@@ -442,7 +442,7 @@ export default function StreakRouletteAdminPage({
         showStatus(
           true,
           res.message ||
-            '👑 Temporada cerrada: #1 recibió Mes Gratis + Corona Dorada y se inició la ruleta Top 100.'
+            '👑 Temporada cerrada: #1 recibió Mes Gratis + Corona Dorada y se inició la ruleta Top 10.'
         );
       } else {
         showStatus(false, res?.message || 'No se pudo cerrar la temporada.');
@@ -462,10 +462,10 @@ export default function StreakRouletteAdminPage({
             SALÓN DE LA FAMA · CONTROL EXCLUSIVO ADMIN PC
           </div>
           <h2 className="text-xl sm:text-2xl font-black tracking-tight text-zinc-900">
-            Pase de Temporada y Regla Top 100
+            Pase de Temporada y Regla Top 10
           </h2>
           <p className="text-xs text-zinc-600">
-            El puesto <strong className="text-amber-700">#1</strong> gana <strong className="text-zinc-900">Mes Gratis + Corona Dorada permanente</strong>, y los puestos <strong className="text-emerald-700">#1 al #100</strong> participan en el sorteo del premio.
+            El puesto <strong className="text-amber-700">#1</strong> gana <strong className="text-zinc-900">Mes Gratis + Corona Dorada permanente</strong>, y los puestos <strong className="text-emerald-700">#1 al #10</strong> participan en el sorteo del premio.
           </p>
         </div>
 
@@ -579,22 +579,22 @@ export default function StreakRouletteAdminPage({
           )}
         </div>
 
-        {/* Lista en vivo Top 100 */}
+        {/* Lista en vivo Top 10 */}
         <div className="xl:col-span-6 rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-3">
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-[#E10600]" />
               <div>
                 <h3 className="text-sm font-black text-zinc-900">
-                  Ranking Top 100 elegible ({top100Participants.length} / 100)
+                  Ranking Top 10 elegible ({top100Participants.length} / 10)
                 </h3>
                 <p className="text-[11px] text-zinc-600">
-                  Puestos #1 al #100 participan en el sorteo del producto
+                  Puestos #1 al #10 participan en el sorteo del producto
                 </p>
               </div>
             </div>
             <span className="rounded-full bg-amber-50 border border-amber-200 text-amber-800 px-2.5 py-0.5 text-[11px] font-black">
-              Top 100 en vivo
+              Top 10 en vivo
             </span>
           </div>
 
@@ -697,7 +697,7 @@ export default function StreakRouletteAdminPage({
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">
-              <label className="text-xs font-bold text-zinc-700">Premio de temporada (Top 100)</label>
+              <label className="text-xs font-bold text-zinc-700">Premio de temporada (Top 10)</label>
               <input
                 type="text"
                 required
@@ -729,7 +729,7 @@ export default function StreakRouletteAdminPage({
               type="text"
               value={curDesc}
               onChange={(e) => setCurDesc(e.target.value)}
-              placeholder="Ej. Bote de Proteína 5 lb · #1 Mes Gratis + Sorteo Top 100"
+              placeholder="Ej. #1 Mes Gratis + Sorteo Top 10"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
           </div>
@@ -851,7 +851,7 @@ export default function StreakRouletteAdminPage({
               type="text"
               value={nextDesc}
               onChange={(e) => setNextDesc(e.target.value)}
-              placeholder="Ej. Mantente en el Top 100 para entrar al sorteo"
+              placeholder="Ej. Mantente en el Top 10 para entrar al sorteo"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-amber-500 focus:outline-none"
             />
           </div>
@@ -914,7 +914,7 @@ export default function StreakRouletteAdminPage({
 
         {finishedHistory.length === 0 ? (
           <p className="text-xs text-zinc-600 py-2">
-            Todavía no hay temporadas cerradas. Al cerrar una temporada aparecerá aquí el campeón #1 y el ganador del sorteo Top 100.
+            Todavía no hay temporadas cerradas. Al cerrar una temporada aparecerá aquí el campeón #1 y el ganador del sorteo Top 10.
           </p>
         ) : (
           <div className="divide-y divide-zinc-200">
@@ -942,7 +942,7 @@ export default function StreakRouletteAdminPage({
                       )}
                     </div>
                     <div className="text-zinc-600">
-                      Premio Top 100: <strong className="text-[#E10600]">{item.prize_name}</strong>
+                      Premio Top 10: <strong className="text-[#E10600]">{item.prize_name}</strong>
                       {item.rank1_winner_name ? (
                         <>
                           {' '}

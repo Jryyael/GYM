@@ -1480,6 +1480,85 @@ export async function saveMemberBiometricsToCloud({
   }
 }
 
+async function readLiveMemberRoutineFromCloud(
+  client: any,
+  memberId: string,
+  effectiveGymId: string
+): Promise<Record<string, any>> {
+  try {
+    const { data, error } = await client
+      .from('members')
+      .select('routine')
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
+      .maybeSingle();
+    if (!error && data?.routine && typeof data.routine === 'object' && !Array.isArray(data.routine)) {
+      return { ...data.routine };
+    }
+  } catch {
+    // ignore read error and fall back to baseRoutine
+  }
+  return {};
+}
+
+function mergeMemberRoutineObjects(
+  liveRoutine: Record<string, any> | null | undefined,
+  baseRoutine: Record<string, any> | null | undefined,
+  patch: Record<string, any> = {},
+  options: { preferPatchScheduleFlags?: boolean } = {}
+): Record<string, any> {
+  const safeLive =
+    liveRoutine && typeof liveRoutine === 'object' && !Array.isArray(liveRoutine) ? liveRoutine : {};
+  const safeBase =
+    baseRoutine && typeof baseRoutine === 'object' && !Array.isArray(baseRoutine) ? baseRoutine : {};
+
+  const mergedCompletedDays = {
+    ...(safeBase.completedDays && typeof safeBase.completedDays === 'object' ? safeBase.completedDays : {}),
+    ...(safeLive.completedDays && typeof safeLive.completedDays === 'object' ? safeLive.completedDays : {}),
+    ...(patch.completedDays && typeof patch.completedDays === 'object' ? patch.completedDays : {}),
+  };
+
+  const mergedProgress = {
+    ...(safeBase.progress && typeof safeBase.progress === 'object' ? safeBase.progress : {}),
+    ...(safeLive.progress && typeof safeLive.progress === 'object' ? safeLive.progress : {}),
+    ...(patch.progress && typeof patch.progress === 'object' ? patch.progress : {}),
+  };
+
+  const merged: Record<string, any> = {
+    ...safeBase,
+    ...safeLive,
+    ...patch,
+  };
+
+  if (Object.keys(mergedCompletedDays).length > 0) {
+    merged.completedDays = mergedCompletedDays;
+  }
+  if (Object.keys(mergedProgress).length > 0) {
+    merged.progress = mergedProgress;
+  }
+
+  // Preservar customTemplates / customWeekSchedule / useCustomWeek / activeSessionDate si no se modifican explícitamente
+  if (patch.customTemplates === undefined) {
+    if (safeLive.customTemplates !== undefined) merged.customTemplates = safeLive.customTemplates;
+    else if (safeBase.customTemplates !== undefined) merged.customTemplates = safeBase.customTemplates;
+  }
+  if (options.preferPatchScheduleFlags) {
+    if (safeBase.customWeekSchedule !== undefined) merged.customWeekSchedule = safeBase.customWeekSchedule;
+    if (safeBase.useCustomWeek !== undefined) merged.useCustomWeek = safeBase.useCustomWeek;
+  } else {
+    if (safeLive.customWeekSchedule !== undefined) merged.customWeekSchedule = safeLive.customWeekSchedule;
+    else if (safeBase.customWeekSchedule !== undefined) merged.customWeekSchedule = safeBase.customWeekSchedule;
+    if (safeLive.useCustomWeek !== undefined) merged.useCustomWeek = safeLive.useCustomWeek;
+    else if (safeBase.useCustomWeek !== undefined) merged.useCustomWeek = safeBase.useCustomWeek;
+  }
+  if (!Object.prototype.hasOwnProperty.call(patch, 'activeSessionDate')) {
+    if (safeLive.activeSessionDate !== undefined) merged.activeSessionDate = safeLive.activeSessionDate;
+    else if (safeBase.activeSessionDate !== undefined) merged.activeSessionDate = safeBase.activeSessionDate;
+  }
+
+  return merged;
+}
+
 export async function saveMemberCustomTemplatesInCloud({
   memberId,
   gymId = 'default',
@@ -1494,22 +1573,30 @@ export async function saveMemberCustomTemplatesInCloud({
   const nowIso = new Date().toISOString();
   const baseRoutine =
     existingRoutine && typeof existingRoutine === 'object' ? { ...existingRoutine } : {};
-  const nextRoutine = {
+  const nextTemplates = Array.isArray(customTemplates) ? customTemplates : [];
+  const nextRoutineFallback = {
     ...baseRoutine,
-    customTemplates: Array.isArray(customTemplates) ? customTemplates : [],
+    customTemplates: nextTemplates,
   };
 
   const client = getSupabaseClient();
   if (!client || !memberId) {
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: nextRoutineFallback,
       message: 'Guardado localmente (Supabase sin conexión).',
     };
   }
 
   try {
     const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const liveRoutine = await readLiveMemberRoutineFromCloud(client, memberId, effectiveGymId);
+    const nextRoutine = mergeMemberRoutineObjects(
+      liveRoutine,
+      baseRoutine,
+      { customTemplates: nextTemplates },
+      { preferPatchScheduleFlags: true }
+    );
     const { error } = await client
       .from('members')
       .update({
@@ -1535,7 +1622,7 @@ export async function saveMemberCustomTemplatesInCloud({
   } catch (err: any) {
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: nextRoutineFallback,
       message: err instanceof Error ? err.message : 'Error guardando plantillas.',
     };
   }
@@ -1654,7 +1741,16 @@ export async function completeMemberDailyRoutineInCloud({
 }> {
   const nowIso = new Date().toISOString();
   const baseRoutine = routine && typeof routine === 'object' ? routine : {};
-  const nextRoutine = {
+  const dayPatch = {
+    [dateISO]: {
+      dayKey,
+      status: 'completed',
+      ...(quickComplete ? { quickComplete: true } : {}),
+      completedAt: nowIso,
+      exercises: completedExercises,
+    },
+  };
+  const nextRoutineFallback = {
     ...baseRoutine,
     lastCompletedDate: dateISO,
     lastWorkoutCompletedAt: nowIso,
@@ -1663,13 +1759,7 @@ export async function completeMemberDailyRoutineInCloud({
       ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
         ? baseRoutine.completedDays
         : {}),
-      [dateISO]: {
-        dayKey,
-        status: 'completed',
-        ...(quickComplete ? { quickComplete: true } : {}),
-        completedAt: nowIso,
-        exercises: completedExercises,
-      },
+      ...dayPatch,
     },
   };
 
@@ -1677,7 +1767,7 @@ export async function completeMemberDailyRoutineInCloud({
   if (!client || !memberId) {
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: nextRoutineFallback,
       errorCode: 'NO_SUPABASE_CLIENT',
       message: 'Supabase no configurado.',
     };
@@ -1685,6 +1775,13 @@ export async function completeMemberDailyRoutineInCloud({
 
   try {
     const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const liveRoutine = await readLiveMemberRoutineFromCloud(client, memberId, effectiveGymId);
+    const nextRoutine = mergeMemberRoutineObjects(liveRoutine, baseRoutine, {
+      lastCompletedDate: dateISO,
+      lastWorkoutCompletedAt: nowIso,
+      activeSessionDate: null,
+      completedDays: dayPatch,
+    });
     let { error } = await client
       .from('members')
       .update({
@@ -1731,7 +1828,7 @@ export async function completeMemberDailyRoutineInCloud({
     const msg = err instanceof Error ? err.message : 'Error al guardar rutina completada.';
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: nextRoutineFallback,
       errorCode: err?.code || 'NETWORK_ERROR',
       isNetworkError: isNetworkFailureError(err?.code, msg),
       message: msg,
@@ -1762,19 +1859,19 @@ export async function saveMemberExerciseProgressInCloud({
 }): Promise<{ ok: boolean; routine?: Record<string, any>; lastWorkoutCompletedAt?: string }> {
   const nowIso = new Date().toISOString();
   const baseRoutine = routine && typeof routine === 'object' ? routine : {};
-  const existingDay = baseRoutine.completedDays?.[dateISO];
-  const isAlreadyCompleted = existingDay?.status === 'completed';
+  const existingDayLocal = baseRoutine.completedDays?.[dateISO];
+  const isAlreadyCompletedLocal = existingDayLocal?.status === 'completed';
 
-  const nextRoutine = {
+  const fallbackNextRoutine = {
     ...baseRoutine,
     ...(markLastWorkoutCompleted ? { lastWorkoutCompletedAt: nowIso } : {}),
-    activeSessionDate: isAlreadyCompleted ? null : dateISO,
+    activeSessionDate: isAlreadyCompletedLocal ? null : dateISO,
     completedDays: {
       ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
         ? baseRoutine.completedDays
         : {}),
-      [dateISO]: isAlreadyCompleted
-        ? existingDay
+      [dateISO]: isAlreadyCompletedLocal
+        ? existingDayLocal
         : {
             dayKey,
             status: 'in_progress',
@@ -1788,13 +1885,30 @@ export async function saveMemberExerciseProgressInCloud({
   if (!client || !memberId) {
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: fallbackNextRoutine,
       lastWorkoutCompletedAt: markLastWorkoutCompleted ? nowIso : undefined,
     };
   }
 
   try {
     const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const liveRoutine = await readLiveMemberRoutineFromCloud(client, memberId, effectiveGymId);
+    const existingDay = liveRoutine.completedDays?.[dateISO] || existingDayLocal;
+    const isAlreadyCompleted = existingDay?.status === 'completed';
+    const nextRoutine = mergeMemberRoutineObjects(liveRoutine, baseRoutine, {
+      ...(markLastWorkoutCompleted ? { lastWorkoutCompletedAt: nowIso } : {}),
+      activeSessionDate: isAlreadyCompleted ? null : dateISO,
+      completedDays: {
+        [dateISO]: isAlreadyCompleted
+          ? existingDay
+          : {
+              dayKey,
+              status: 'in_progress',
+              updatedAt: nowIso,
+              exercises: completedExercises,
+            },
+      },
+    });
     const updatePayload: Record<string, any> = {
       routine: nextRoutine,
       updated_at: nowIso,
@@ -1832,7 +1946,7 @@ export async function saveMemberExerciseProgressInCloud({
   } catch {
     return {
       ok: false,
-      routine: nextRoutine,
+      routine: fallbackNextRoutine,
       lastWorkoutCompletedAt: markLastWorkoutCompleted ? nowIso : undefined,
     };
   }
@@ -3025,9 +3139,9 @@ export async function fetchAnnouncementsFromCloud(
   if (!client) return { ok: false, announcements: [], errorMessage: 'Supabase no configurado.' };
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const gymOrFilter = effectiveGymId
-    ? effectiveGymId === 'default'
-      ? `gym_id.eq.default,gym_id.eq.${DEFAULT_GYM_ID},gym_id.is.null`
-      : `gym_id.eq.${effectiveGymId},gym_id.is.null`
+    ? effectiveGymId === 'default' && DEFAULT_GYM_ID && DEFAULT_GYM_ID !== 'default'
+      ? `gym_id.eq.default,gym_id.eq.${DEFAULT_GYM_ID}`
+      : `gym_id.eq.${effectiveGymId}`
     : '';
   try {
     let query = client
@@ -4419,9 +4533,9 @@ export async function spinStreakRouletteInCloud({
   message: string;
 }> {
   const client = getSupabaseClient();
-  const safePool = (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 100);
+  const safePool = (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 10);
   if (safePool.length === 0) {
-    return { ok: false, message: 'No hay socios en el Top 100 para girar.' };
+    return { ok: false, message: 'No hay socios en el Top 10 para girar.' };
   }
   const winnerIdx = Math.floor(Math.random() * safePool.length);
   const picked = safePool[winnerIdx];
@@ -4704,9 +4818,9 @@ export async function closeSeasonAndCrownChampionInCloud({
   updatedRank1Member?: Record<string, any> | null;
   message: string;
 }> {
-  const safeTop100 = (Array.isArray(top100Participants) ? top100Participants : []).slice(0, 100);
+  const safeTop100 = (Array.isArray(top100Participants) ? top100Participants : []).slice(0, 10);
   if (safeTop100.length === 0) {
-    return { ok: false, message: 'No hay socios clasificados en el Top 100 para cerrar temporada.' };
+    return { ok: false, message: 'No hay socios clasificados en el Top 10 para cerrar temporada.' };
   }
 
   const seasonCode = String(roulette?.season_label || 'T01').trim().toUpperCase() || 'T01';
@@ -4798,7 +4912,7 @@ export async function closeSeasonAndCrownChampionInCloud({
     return {
       ok: false,
       updatedRank1Member,
-      message: spinRes.message || 'No se pudo ejecutar el sorteo del Top 100.',
+      message: spinRes.message || 'No se pudo ejecutar el sorteo del Top 10.',
     };
   }
 
@@ -4807,8 +4921,8 @@ export async function closeSeasonAndCrownChampionInCloud({
     roulette: spinRes.roulette,
     updatedRank1Member,
     message: updatedRank1Member
-      ? `Temporada ${seasonCode} cerrada: #1 ${updatedRank1Member.nombre || updatedRank1Member.name} recibió mes gratis + corona dorada y se sorteó el premio en Top 100.`
-      : `Temporada ${seasonCode} cerrada y sorteo ejecutado entre Top 100.`,
+      ? `Temporada ${seasonCode} cerrada: #1 ${updatedRank1Member.nombre || updatedRank1Member.name} recibió mes gratis + corona dorada y se sorteó el premio en Top 10.`
+      : `Temporada ${seasonCode} cerrada y sorteo ejecutado entre Top 10.`,
   };
 }
 
@@ -9546,21 +9660,33 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
  * Descarga las rutinas de `public.member_routines` incluyendo las 9 Plantillas Maestras de Osvaldo Sánchez
  * (`gym_id = 'black-horse'`, `is_general = true`) junto al gimnasio activo (`currentGymId` y respaldo `'default'`).
  */
-export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
+export async function fetchMemberRoutinesFromCloud(
+  gymId = 'default',
+  options: { memberId?: string } = {}
+): Promise<{
   ok: boolean;
   routines: Record<string, any>[];
 }> {
   const canonicalGymId = resolveCanonicalGymId(gymId);
-  const templateGymCandidates = Array.from(
-    new Set([canonicalGymId, 'default', 'black-horse'].filter(Boolean))
-  );
+  const isLegacyDefaultTenant =
+    canonicalGymId === 'default' || canonicalGymId === 'black-horse';
+  const templateGymCandidates = isLegacyDefaultTenant
+    ? Array.from(new Set([canonicalGymId, 'default', 'black-horse'].filter(Boolean)))
+    : [canonicalGymId].filter(Boolean);
+  const cleanMemberId = String(options?.memberId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
   const client = getSupabaseClient();
   if (!client) return { ok: false, routines: [] };
   try {
-    let { data, error } = await client
+    let query = client
       .from('member_routines')
       .select('*')
-      .in('gym_id', templateGymCandidates)
+      .in('gym_id', templateGymCandidates);
+    if (cleanMemberId) {
+      query = query.or(`is_general.eq.true,member_id.eq.${cleanMemberId}`);
+    }
+    let { data, error } = await query
       .order('updated_at', { ascending: false })
       .limit(500);
 
@@ -9570,11 +9696,14 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
         error.code === '42703' ||
         /updated_at|created_at/i.test(error.message || ''))
     ) {
-      const retry = await client
+      let retryQuery = client
         .from('member_routines')
         .select('*')
-        .in('gym_id', templateGymCandidates)
-        .limit(500);
+        .in('gym_id', templateGymCandidates);
+      if (cleanMemberId) {
+        retryQuery = retryQuery.or(`is_general.eq.true,member_id.eq.${cleanMemberId}`);
+      }
+      const retry = await retryQuery.limit(500);
       data = retry.data;
       error = retry.error;
     }
@@ -9586,8 +9715,12 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
       .map(hydrateMemberRoutineRow)
       .filter((r) =>
         r.is_general
-          ? templateGymCandidates.includes(resolveCanonicalGymId(r.gym_id)) || r.gym_id === 'black-horse'
-          : resolveCanonicalGymId(r.gym_id) === canonicalGymId
+          ? isLegacyDefaultTenant
+            ? templateGymCandidates.includes(resolveCanonicalGymId(r.gym_id)) ||
+              r.gym_id === 'black-horse'
+            : resolveCanonicalGymId(r.gym_id) === canonicalGymId
+          : resolveCanonicalGymId(r.gym_id) === canonicalGymId &&
+            (!cleanMemberId || String(r.member_id || '').trim() === cleanMemberId)
       )
       .sort((a, b) => {
         if (Boolean(a.is_general) !== Boolean(b.is_general)) {
@@ -9615,8 +9748,8 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
 
 /**
  * Busca primero la rutina personalizada del socio (`member_id = X` e `is_general = false`)
- * en `public.member_routines` y, si no tiene una asignada, prioriza plantillas de Osvaldo (`black-horse`)
- * sobre `gym_id = 'default'`.
+ * en `public.member_routines` y, si no tiene una asignada, selecciona plantillas generales
+ * estrictamente dentro del gimnasio activo (priorizando Osvaldo / `black-horse` solo en tenant legacy).
  */
 export async function fetchMemberEffectiveRoutineFromCloud(
   memberId: string,
@@ -9626,20 +9759,27 @@ export async function fetchMemberEffectiveRoutineFromCloud(
   routine: Record<string, any> | null;
   allRoutines: Record<string, any>[];
 }> {
-  const res = await fetchMemberRoutinesFromCloud(gymId);
-  if (!res.ok) return { ok: false, routine: null, allRoutines: [] };
   const cleanMemberId = String(memberId || '').trim();
+  const res = await fetchMemberRoutinesFromCloud(gymId, { memberId: cleanMemberId });
+  if (!res.ok) return { ok: false, routine: null, allRoutines: [] };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const isLegacyDefaultTenant =
+    canonicalGymId === 'default' || canonicalGymId === 'black-horse';
   const personal = cleanMemberId
     ? res.routines.find((r) => !r.is_general && String(r.member_id || '') === cleanMemberId) || null
     : null;
   const general =
+    (isLegacyDefaultTenant
+      ? res.routines.find(
+          (r) =>
+            r.is_general &&
+            /osvaldo/i.test(String(r.assigned_by_name || r.coach_name || '')) &&
+            r.gym_id === 'black-horse'
+        ) || res.routines.find((r) => r.is_general && r.gym_id === 'black-horse')
+      : null) ||
     res.routines.find(
-      (r) =>
-        r.is_general &&
-        /osvaldo/i.test(String(r.assigned_by_name || r.coach_name || '')) &&
-        r.gym_id === 'black-horse'
+      (r) => r.is_general && resolveCanonicalGymId(r.gym_id) === canonicalGymId
     ) ||
-    res.routines.find((r) => r.is_general && r.gym_id === 'black-horse') ||
     res.routines.find((r) => r.is_general) ||
     null;
   return {
@@ -10989,52 +11129,40 @@ export async function fetchLiveMemberPortalSnapshot({
     let hydratedMembers: Record<string, any>[] = [];
 
     if (!hasOwnMember && leaderboardRows.length === 0) {
-      const membersRes = await client
-        .from('members')
-        .select('*')
-        .eq('gym_id', effectiveGymId)
-        .is('deleted_at', null)
-        .order('updated_at', { ascending: false })
-        .limit(2000);
-
-      if (membersRes.error) {
-        return {
-          ok: false,
-          members: [],
-          accessLogs: [],
-          streakRoulettes: [],
-          coaches: [],
-          machines: [],
-          gymExercises: [],
-          announcements: [],
-          memberMeasurements: [],
-          schedules: [],
-          plans: [],
-          coachRequests: [],
-          memberRoutine: null,
-          latestCoachRequest: null,
-          gymRecord: null,
-          errorMessage: membersRes.error.message,
-        };
-      }
-
-      let rawMembers = Array.isArray(membersRes.data) ? membersRes.data : [];
-      if (rawMembers.length === 0 && effectiveGymId === 'default') {
-        const legacyMembersRes = await client
+      if (cleanMemberId) {
+        const ownRetryRes = await client
           .from('members')
           .select('*')
-          .eq('gym_id', DEFAULT_GYM_ID)
+          .eq('id', cleanMemberId)
+          .eq('gym_id', effectiveGymId)
           .is('deleted_at', null)
-          .order('updated_at', { ascending: false })
-          .limit(2000);
-        if (!legacyMembersRes.error && Array.isArray(legacyMembersRes.data)) {
-          rawMembers = legacyMembersRes.data;
+          .maybeSingle();
+        if (ownRetryRes.error) {
+          return {
+            ok: false,
+            members: [],
+            accessLogs: [],
+            streakRoulettes: [],
+            coaches: [],
+            machines: [],
+            gymExercises: [],
+            announcements: [],
+            memberMeasurements: [],
+            schedules: [],
+            plans: [],
+            coachRequests: [],
+            memberRoutine: null,
+            latestCoachRequest: null,
+            gymRecord: null,
+            errorMessage: ownRetryRes.error.message,
+          };
         }
+        hydratedMembers = ownRetryRes.data?.id
+          ? [hydrateMemberFromSupabaseRow(ownRetryRes.data as Record<string, any>)]
+          : [];
+      } else {
+        hydratedMembers = [];
       }
-
-      hydratedMembers = rawMembers.map((row: Record<string, any>) =>
-        hydrateMemberFromSupabaseRow(row)
-      );
     } else {
       const hydratedLeaderboard = leaderboardRows.map((row: Record<string, any>) =>
         hydrateMemberFromSupabaseRow(row)
@@ -11144,7 +11272,10 @@ export function subscribeRealtimeMemberPortal(
   if (!client || typeof onRealtimeEvent !== 'function') return () => {};
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const gymFilter = `gym_id=eq.${effectiveGymId}`;
-  const safeMemberId = String(memberId || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'anon';
+  const cleanMemberId = String(memberId || '').trim();
+  const safeMemberId = cleanMemberId.replace(/[^a-zA-Z0-9_-]/g, '') || 'anon';
+  const memberRowFilter = cleanMemberId ? `id=eq.${cleanMemberId}` : gymFilter;
+  const memberRoutineFilter = cleanMemberId ? `member_id=eq.${cleanMemberId}` : gymFilter;
 
   const matchesGym = (row: Record<string, any> | null) => {
     const rowGymId = String(row?.gym_id || '').trim();
@@ -11160,11 +11291,13 @@ export function subscribeRealtimeMemberPortal(
       .channel(`mobile-gym-realtime-${effectiveGymId}-${safeMemberId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'members', filter: gymFilter },
+        { event: '*', schema: 'public', table: 'members', filter: memberRowFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
-          if (!matchesGym(nextRow || oldRow)) return;
+          const targetRow = nextRow || oldRow;
+          if (!matchesGym(targetRow)) return;
+          if (cleanMemberId && String(targetRow?.id || '').trim() !== cleanMemberId) return;
           onRealtimeEvent({
             table: 'members',
             eventType: String(payload?.eventType || ''),
@@ -11222,11 +11355,19 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'member_routines', filter: gymFilter },
+        { event: '*', schema: 'public', table: 'member_routines', filter: memberRoutineFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
-          if (!matchesGym(nextRow || oldRow)) return;
+          const targetRow = nextRow || oldRow;
+          if (!matchesGym(targetRow)) return;
+          if (
+            cleanMemberId &&
+            !targetRow?.is_general &&
+            String(targetRow?.member_id || '').trim() !== cleanMemberId
+          ) {
+            return;
+          }
           onRealtimeEvent({
             table: 'member_routines',
             eventType: String(payload?.eventType || ''),

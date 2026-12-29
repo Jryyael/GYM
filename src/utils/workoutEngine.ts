@@ -6,6 +6,8 @@
  * - Semáforo de Lesiones (Leve / En recuperación / Aguda) + Rescate Seguro Core/Movilidad
  */
 
+import { matchMaintenanceMachine } from './exerciseCatalog.js';
+
 export type ExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
 export type DisciplineType = 'bodybuilding' | 'strength' | 'sports_endurance';
 export type SubGoalType =
@@ -578,6 +580,7 @@ export function generateExpertWorkoutDay({
   dayKey,
   sexo = 'hombre',
   gymExercises = [],
+  machines = [],
   athleticProfile,
   customSplitLabel,
   customGroups,
@@ -585,6 +588,7 @@ export function generateExpertWorkoutDay({
   dayKey: string;
   sexo?: string;
   gymExercises: GymExerciseRow[];
+  machines?: any[];
   athleticProfile: ResolvedAthleticProfile;
   customSplitLabel?: string;
   customGroups?: string[];
@@ -595,7 +599,11 @@ export function generateExpertWorkoutDay({
     Array.isArray(customGroups) && customGroups.length > 0 ? customGroups : baseSplit.grupos;
 
   const activeExercises = (Array.isArray(gymExercises) ? gymExercises : []).filter(
-    (item) => item && item.is_active !== false && String(item.name || '').trim() !== ''
+    (item) =>
+      item &&
+      item.is_active !== false &&
+      String(item.name || '').trim() !== '' &&
+      !matchMaintenanceMachine(item, machines).matched
   );
 
   // 1. Filtrado estricto de split cerrado sin cruce muscular
@@ -1347,18 +1355,30 @@ export function adaptTemplateDaysForLevel({
       const rawSets = String(ex?.sets ?? ex?.series ?? '4').trim();
       const rawNote = String(ex?.notes || ex?.notas || '').trim();
 
+      const maintCheck = matchMaintenanceMachine(
+        {
+          id: ex?.machineId || ex?.machine_id || ex?.machine?.id,
+          machineId: ex?.machineId || ex?.machine_id,
+          name: rawName,
+          machine_name: ex?.machine_name || '',
+          equipment_type: ex?.equipment_type || '',
+        },
+        normalizedMachines
+      );
       const matchedMachine =
+        maintCheck.machine ||
         normalizedMachines.find((mc) => mc.id && mc.id === (ex?.machineId || ex?.machine_id)) ||
         normalizedMachines.find(
           (mc) => mc.nombre && normText(mc.nombre) === normText(rawName)
         ) ||
         null;
       const enMantenimiento = Boolean(
-        matchedMachine
-          ? matchedMachine.is_active === false ||
-              (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-              Number(matchedMachine.unidadesDisponibles) === 0
-          : ex?.enMantenimiento || ex?.machine?.is_active === false
+        maintCheck.matched ||
+          (matchedMachine
+            ? matchedMachine.is_active === false ||
+                (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                Number(matchedMachine.unidadesDisponibles) === 0
+            : ex?.enMantenimiento || ex?.machine?.is_active === false)
       );
 
       if (level === 'beginner') {
@@ -1574,13 +1594,64 @@ export function getEquivalentSwapVariantsInEngine({
     (item) => item && item.is_active !== false && String(item.name || '').trim() !== ''
   );
 
-  // Filtrar compatibilidad con máquinas del gym (si existe máquina por nombre y está inactiva, excluir)
+  // Filtrar compatibilidad con máquinas del gym (si existe máquina por ID, nombre o alias dual y está inactiva, excluir)
   const maintenanceMachineNames = new Set(
     (Array.isArray(machines) ? machines : [])
       .filter((mc) => mc && (mc.is_active === false || (mc.estado && mc.estado !== 'activa') || Number(mc.unidadesDisponibles) === 0))
       .map((mc) => normText(mc.nombre || mc.name))
       .filter(Boolean)
   );
+
+  const nonMachineSwapFallbacks: GymExerciseRow[] = [];
+  const rawSwapContextNorm = normText(`${rawMuscle} ${currentRawName}`);
+  if (/(aductor|aduccion)/.test(rawSwapContextNorm)) {
+    nonMachineSwapFallbacks.push(
+      {
+        id: 'ALT-ADDUCT-POLEA',
+        name: 'Aducción de cadera en polea baja',
+        muscle_group: 'Aductores',
+        equipment_type: 'Polea',
+        machine_name: 'Polea Baja + Tobillera',
+        is_active: true,
+      },
+      {
+        id: 'ALT-ADDUCT-BANDA',
+        name: 'Aducción de cadera con banda elástica',
+        muscle_group: 'Aductores',
+        equipment_type: 'Peso Corporal',
+        machine_name: 'Banda elástica',
+        is_active: true,
+      },
+      {
+        id: 'ALT-ADDUCT-SUMO',
+        name: 'Sentadilla sumo con mancuerna',
+        muscle_group: 'Aductores',
+        equipment_type: 'Mancuernas',
+        machine_name: 'Mancuerna',
+        is_active: true,
+      }
+    );
+  }
+  if (/(abductor|abduccion)/.test(rawSwapContextNorm)) {
+    nonMachineSwapFallbacks.push(
+      {
+        id: 'ALT-ABDUCT-POLEA',
+        name: 'Abducción lateral en polea baja',
+        muscle_group: 'Glúteos',
+        equipment_type: 'Polea',
+        machine_name: 'Polea Baja + Tobillera',
+        is_active: true,
+      },
+      {
+        id: 'ALT-ABDUCT-BANDA',
+        name: 'Abducción de cadera con banda elástica',
+        muscle_group: 'Glúteos',
+        equipment_type: 'Peso Corporal',
+        machine_name: 'Banda elástica',
+        is_active: true,
+      }
+    );
+  }
 
   const inferGroupForCandidate = (item: GymExerciseRow) => {
     const itemKey = normalizeMuscleGroupKey(item.muscle_group);
@@ -1590,7 +1661,10 @@ export function getEquivalentSwapVariantsInEngine({
     return normText(item.muscle_group) === normText(rawMuscle);
   };
 
-  const exactMuscleMatches = activePool.filter(inferGroupForCandidate);
+  const exactMuscleMatches = [
+    ...activePool.filter(inferGroupForCandidate),
+    ...nonMachineSwapFallbacks,
+  ];
 
   const filterPool = (strictPattern: boolean) => {
     const seenCandidateNames = new Set<string>();
@@ -1600,7 +1674,11 @@ export function getEquivalentSwapVariantsInEngine({
       const idKey = String(item.id ?? '').trim().toLowerCase();
       if (!nKey || usedNames.has(nKey) || seenCandidateNames.has(nKey)) continue;
       if ((idKey && rejectedSet.has(idKey)) || rejectedSet.has(nKey)) continue;
-      if (maintenanceMachineNames.has(nKey) || maintenanceMachineNames.has(normText(item.machine_name))) {
+      if (
+        maintenanceMachineNames.has(nKey) ||
+        maintenanceMachineNames.has(normText(item.machine_name)) ||
+        matchMaintenanceMachine(item, machines).matched
+      ) {
         continue;
       }
       if (strictPattern) {

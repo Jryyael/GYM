@@ -43,7 +43,7 @@ function pad2(n) {
 }
 
 function buildHorizontalReelItems(pool = [], winnerId = '', winnerName = '') {
-  const safePool = Array.isArray(pool) ? pool.filter(Boolean).slice(0, 100) : [];
+  const safePool = Array.isArray(pool) ? pool.filter(Boolean).slice(0, 10) : [];
   if (safePool.length === 0) return [];
 
   const winnerObj =
@@ -112,16 +112,20 @@ export default function StreakRouletteWidget({
     return new Date(2026, 11, 21, 18, 0, 0, 0).toISOString();
   }, []);
 
-  const canOpenRouletteModal = true;
+  const configuredRoulette = activeRoulette || nextRoulette || lastFinishedRoulette || null;
+  const hasConfiguredRoulette = Boolean(
+    configuredRoulette && (configuredRoulette.id || configuredRoulette.prize_name)
+  );
+  const canOpenRouletteModal = hasConfiguredRoulette;
 
-  const displayRoulette = activeRoulette || lastFinishedRoulette || {
+  const displayRoulette = configuredRoulette || {
     season_label: 'T01',
-    prize_name: `Bote de Proteína ${resolvedGymBrand}`,
-    prize_description: 'Sorteo entre clasificados Top 100 · #1 gana Mes Gratis',
+    prize_name: 'Premio de Temporada',
+    prize_description: 'Sorteo entre clasificados Top 10 · #1 gana Mes Gratis',
     prize_image_url: '',
     min_streak_days: 1,
     scheduled_at: defaultDec21TargetIso,
-    status: 'activa',
+    status: 'programada',
   };
 
   const rawSeasonDigits = String(
@@ -142,16 +146,16 @@ export default function StreakRouletteWidget({
     [activeRoulette?.scheduled_at, displayRoulette?.scheduled_at, defaultDec21TargetIso, nowMs]
   );
 
-  // Pool restringido estrictamente al Top 100 (#1 al #100)
+  // Pool restringido estrictamente al Top 10 (#1 al #10)
   const top100Pool = useMemo(() => {
     if (
       activeRoulette?.status === 'girando' &&
       Array.isArray(activeRoulette.participants) &&
       activeRoulette.participants.length > 0
     ) {
-      return activeRoulette.participants.slice(0, 100);
+      return activeRoulette.participants.slice(0, 10);
     }
-    return (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 100);
+    return (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 10);
   }, [activeRoulette?.status, activeRoulette?.participants, eligibleParticipants]);
 
   const reelItems = useMemo(
@@ -321,7 +325,7 @@ export default function StreakRouletteWidget({
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="inline-flex items-center gap-1.5 font-black uppercase tracking-wide text-amber-300">
             <Clock className="h-3.5 w-3.5 text-[#E10600]" />
-            {isSpinningLive ? 'Sorteo Top 100 en curso...' : 'Cierre programado'}
+            {isSpinningLive ? 'Sorteo Top 10 en curso...' : 'Cierre programado'}
           </div>
           <div className="font-mono font-black text-white">
             {pad2(countdown.days)}D : {pad2(countdown.hours)}H : {pad2(countdown.minutes)}M :{' '}
@@ -330,7 +334,7 @@ export default function StreakRouletteWidget({
         </div>
       )}
 
-      {/* Pista Horizontal de Ruleta Top 100 */}
+      {/* Pista Horizontal de Ruleta Top 10 */}
       <div className="relative overflow-hidden rounded-2xl border border-amber-500/40 bg-[#070709] py-6 shadow-inner">
         {/* Marcador central rojo/dorado */}
         <div
@@ -370,7 +374,7 @@ export default function StreakRouletteWidget({
 
         {reelItems.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-zinc-400">
-            Todavía no hay participantes clasificados en el Top 100. Registra tu asistencia hoy con huella.
+            Todavía no hay participantes clasificados en el Top 10. Registra tu asistencia hoy con huella.
           </div>
         ) : (
           <div className="relative h-24 overflow-hidden">
@@ -419,20 +423,20 @@ export default function StreakRouletteWidget({
         )}
       </div>
 
-      {/* Participantes Top 100 */}
+      {/* Participantes Top 10 */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3 space-y-2">
         <div className="flex items-center justify-between text-[11px] font-extrabold text-zinc-200">
           <span className="inline-flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5 text-amber-400" />
-            Clasificados Top 100
+            Clasificados Top 10
           </span>
           <span className="rounded-full bg-[#E10600]/20 border border-[#E10600]/40 px-2 py-0.5 font-mono text-[10px] text-white">
-            {top100Pool.length} / 100
+            {top100Pool.length} / 10
           </span>
         </div>
         {top100Pool.length > 0 && (
           <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-0.5">
-            {top100Pool.slice(0, 18).map((p, idx) => (
+            {top100Pool.slice(0, 10).map((p, idx) => (
               <span
                 key={`modal-chip-${p.id || idx}`}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
@@ -448,11 +452,6 @@ export default function StreakRouletteWidget({
                 <span className="font-mono text-amber-400">{p.streak}d</span>
               </span>
             ))}
-            {top100Pool.length > 18 && (
-              <span className="inline-flex items-center rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-400">
-                +{top100Pool.length - 18} más
-              </span>
-            )}
           </div>
         )}
       </div>
@@ -478,6 +477,10 @@ export default function StreakRouletteWidget({
       )}
     </div>
   );
+
+  if (!hasConfiguredRoulette) {
+    return null;
+  }
 
   if (compactForMonitor) {
     return (
@@ -508,7 +511,7 @@ export default function StreakRouletteWidget({
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="text-[10px] font-black uppercase tracking-widest text-amber-400">
-              {seasonTitle} · TOP 100 EN VIVO
+              {seasonTitle} · TOP 10 EN VIVO
             </div>
             <h3 className="text-lg font-black text-white">{displayRoulette?.prize_name}</h3>
           </div>
@@ -605,7 +608,7 @@ export default function StreakRouletteWidget({
                   </div>
                 )}
                 <h3 className="text-base font-black tracking-tight text-white leading-snug">
-                  Gran Sorteo Top 100
+                  Gran Sorteo Top 10
                 </h3>
                 <p className="text-xs text-zinc-400 font-medium truncate">
                   #1 gana Mes Gratis + Corona Dorada
@@ -661,7 +664,7 @@ export default function StreakRouletteWidget({
             {isSpinningLive ? (
               <div className="space-y-3">
                 <div className="rounded-xl border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs font-black text-red-200 text-center animate-pulse">
-                  🎯 Sorteo Top 100 girando en vivo...
+                  🎯 Sorteo Top 10 girando en vivo...
                 </div>
                 {renderHorizontalRouletteTrack()}
               </div>
@@ -724,11 +727,11 @@ export default function StreakRouletteWidget({
 
                 <div className="mt-3 relative z-10 space-y-1">
                   <div className="text-lg font-black tracking-tight text-white truncate max-w-[290px] mx-auto">
-                    {displayRoulette?.prize_name || `Proteína ISO ${resolvedGymBrand}`}
+                    {displayRoulette?.prize_name || 'Premio de Temporada'}
                   </div>
                   <p className="text-xs font-medium text-zinc-400 truncate max-w-[300px] mx-auto">
                     {displayRoulette?.prize_description ||
-                      'Sorteo exclusivo entre atletas clasificados en el Top 100'}
+                      'Sorteo exclusivo entre atletas clasificados en el Top 10'}
                   </p>
                 </div>
               </div>
@@ -821,14 +824,14 @@ export default function StreakRouletteWidget({
                         {String(currentMember?.nombre || currentMember?.name || memberFirstName || 'SOCIO').toUpperCase()}
                       </div>
                       <div className="text-xs font-extrabold text-black/85 bh-tabular">
-                        ¡Estás participando! Posición #{resolvedRank} en el Top 100
+                        ¡Estás participando! Posición #{resolvedRank} en el Top 10
                       </div>
                     </div>
                   </div>
 
                   <div className="border-l border-dashed border-black/25 pl-3 text-center shrink-0">
                     <div className="h-12 w-12 rounded-full border-2 border-black/35 bg-white/40 flex flex-col items-center justify-center text-[8px] font-black uppercase leading-tight text-black">
-                      <span>TOP 100</span>
+                      <span>TOP 10</span>
                       <span className="text-[10px]">★ VIP</span>
                     </div>
                   </div>
@@ -854,13 +857,13 @@ export default function StreakRouletteWidget({
                     </div>
                     <div className="text-xs font-bold text-white bh-tabular">
                       {resolvedRank > 0
-                        ? `Puesto #${resolvedRank} · Te falta entrar al Top 100`
+                        ? `Puesto #${resolvedRank} · Te falta entrar al Top 10`
                         : `Racha actual: ${memberStreakDisplay}d`}
                     </div>
                     <p className="text-xs text-zinc-400 leading-snug">
                       {memberStreakDisplay <= 0
                         ? 'Registra tu visita con huella en recepción para activar tu boleto en el sorteo.'
-                        : 'Sigue sumando días seguidos de entreno para entrar al Top 100.'}
+                        : 'Sigue sumando días seguidos de entreno para entrar al Top 10.'}
                     </p>
                   </div>
                 </div>
@@ -894,7 +897,7 @@ export default function StreakRouletteWidget({
               {showAllParticipants && (
                 top100Pool.length === 0 ? (
                   <div className="px-4 pb-3.5 text-xs text-zinc-400">
-                    Aún no hay atletas clasificados en el Top 100 este mes.
+                    Aún no hay atletas clasificados en el Top 10 este mes.
                   </div>
                 ) : (
                   <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06] border-t border-white/[0.08]">
@@ -982,7 +985,7 @@ export default function StreakRouletteWidget({
 
   return (
     <>
-      {/* Banner del Gran Sorteo Top 100 */}
+      {/* Banner del Gran Sorteo Top 10 */}
       <CardContainer
         {...(canOpenRouletteModal ? { type: 'button', onClick: () => setIsModalOpen(true) } : {})}
         className={`w-full text-left group relative overflow-hidden bh-glass-gold rounded-[28px] p-4 space-y-3 ${
@@ -1009,7 +1012,7 @@ export default function StreakRouletteWidget({
           </div>
           <div className="min-w-0 flex-1 space-y-1">
             <div className="text-[15px] font-black text-white leading-snug line-clamp-1">
-              {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
+              {displayRoulette?.prize_name || 'Premio de Temporada'}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span
@@ -1027,7 +1030,7 @@ export default function StreakRouletteWidget({
                   ? 'Boleto Asegurado'
                   : resolvedRank > 0
                   ? `Puesto #${resolvedRank}`
-                  : 'Top 100'}
+                  : 'Top 10'}
               </span>
               <span className="text-[11px] text-zinc-200 font-semibold bh-tabular">
                 {top100Pool.length} {top100Pool.length === 1 ? 'participante' : 'participantes'}

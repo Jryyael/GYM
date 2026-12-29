@@ -15,35 +15,41 @@ function getShortAthleteName(fullName = '') {
 
 function IntegratedGoldCrown() {
   return (
-    <svg
-      viewBox="0 0 36 22"
-      aria-hidden="true"
-      className="h-5 w-8 drop-shadow-[0_2px_8px_rgba(245,196,81,0.65)]"
-    >
-      <defs>
-        <linearGradient id="bh-crown-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#FEF08A" />
-          <stop offset="50%" stopColor="#F5C451" />
-          <stop offset="100%" stopColor="#D97706" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M3 18.5L5.5 7.5L12.5 13L18 3.5L23.5 13L30.5 7.5L33 18.5H3Z"
-        fill="url(#bh-crown-grad)"
-        stroke="#FEF9C3"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
+    <div className="relative overflow-hidden rounded-full px-1 bh-crown-float">
+      <svg
+        viewBox="0 0 36 22"
+        aria-hidden="true"
+        className="h-5 w-8 drop-shadow-[0_2px_10px_rgba(245,196,81,0.75)]"
+      >
+        <defs>
+          <linearGradient id="bh-crown-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FEF08A" />
+            <stop offset="50%" stopColor="#F5C451" />
+            <stop offset="100%" stopColor="#D97706" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M3 18.5L5.5 7.5L12.5 13L18 3.5L23.5 13L30.5 7.5L33 18.5H3Z"
+          fill="url(#bh-crown-grad)"
+          stroke="#FEF9C3"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <rect x="4" y="18.2" width="28" height="2.4" rx="1.2" fill="#FDE047" />
+        <circle cx="18" cy="2.6" r="1.7" fill="#FEF9C3" />
+        <circle cx="5.4" cy="6.6" r="1.3" fill="#FEF08A" />
+        <circle cx="30.6" cy="6.6" r="1.3" fill="#FEF08A" />
+      </svg>
+      <span
+        aria-hidden="true"
+        className="bh-crown-shimmer pointer-events-none absolute inset-y-0 w-4 bg-gradient-to-r from-transparent via-white/80 to-transparent"
       />
-      <rect x="4" y="18.2" width="28" height="2.4" rx="1.2" fill="#FDE047" />
-      <circle cx="18" cy="2.6" r="1.7" fill="#FEF9C3" />
-      <circle cx="5.4" cy="6.6" r="1.3" fill="#FEF08A" />
-      <circle cx="30.6" cy="6.6" r="1.3" fill="#FEF08A" />
-    </svg>
+    </div>
   );
 }
 
 /**
- * Escaparate compacto del Sorteo del Mes en Comunidad.
+ * Escaparate compacto del Sorteo del Mes en Comunidad (oculto si no hay sorteo configurado).
  */
 export function RaffleShowcaseBanner({
   targetRoulette = null,
@@ -52,24 +58,28 @@ export function RaffleShowcaseBanner({
   isQualified = false,
   onOpenRaffle,
 }) {
-  const prizeTitle = String(targetRoulette?.prize_name || 'Proteína ISO').trim();
+  if (!targetRoulette || (!targetRoulette.id && !targetRoulette.prize_name)) {
+    return null;
+  }
+
+  const prizeTitle = String(targetRoulette?.prize_name || 'Premio de Temporada').trim();
   const rawImg = String(targetRoulette?.prize_image_url || '').trim();
   const prizeImage = rawImg
     ? resolveSeasonPrizeImage(rawImg)
     : buildDefaultProteinTubImage(gymName || 'BLACK HORSE');
   const countdown = formatCountdownParts(targetRoulette?.scheduled_at);
   const daysLeft = Math.max(0, Number(countdown?.days || 0));
-  const safeCount = Math.max(0, Number(participantsCount) || 0);
+  const safeCount = Math.min(10, Math.max(0, Number(participantsCount) || 0));
 
   let statusSubtitle = '';
   if (isQualified && daysLeft > 0) {
-    statusSubtitle = `Faltan ${daysLeft}d · Estás en Top 100 (${safeCount}/100)`;
+    statusSubtitle = `Faltan ${daysLeft}d · Estás en Top 10 (${safeCount}/10)`;
   } else if (isQualified) {
-    statusSubtitle = `Estás en Top 100 · ${safeCount} clasificados`;
+    statusSubtitle = `Estás en Top 10 · ${safeCount} clasificados`;
   } else if (daysLeft > 0) {
-    statusSubtitle = `Faltan ${daysLeft}d · ${safeCount} en Top 100`;
+    statusSubtitle = `Faltan ${daysLeft}d · ${safeCount} en Top 10`;
   } else {
-    statusSubtitle = `${safeCount} en Top 100`;
+    statusSubtitle = `${safeCount} en Top 10`;
   }
 
   return (
@@ -197,11 +207,50 @@ export function LeaguePodiumShowcase({ top3Entries = [] }) {
       aria-label="Podio Top 3 de Temporada"
       className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0A0B0F] px-3 pt-6 pb-0 shadow-[0_18px_45px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)]"
     >
+      {/* Reflectores cálidos de estadio en la parte superior */}
+      <div
+        aria-hidden="true"
+        style={{ clipPath: 'polygon(38% 0%, 62% 0%, 92% 100%, 8% 100%)' }}
+        className="bh-spotlight-beam pointer-events-none absolute -top-4 left-1/4 -translate-x-1/2 h-48 w-44 bg-gradient-to-b from-amber-300/20 via-amber-400/6 to-transparent blur-md"
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          clipPath: 'polygon(38% 0%, 62% 0%, 92% 100%, 8% 100%)',
+          animationDelay: '-3.5s',
+        }}
+        className="bh-spotlight-beam pointer-events-none absolute -top-4 left-3/4 -translate-x-1/2 h-48 w-44 bg-gradient-to-b from-amber-200/18 via-amber-400/5 to-transparent blur-md"
+      />
+
       {/* Líneas de profundidad tenues y halo radial dorado detrás del #1 */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-44 w-56 rounded-full bg-amber-400/12 blur-3xl"
+        className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-44 w-56 rounded-full bg-amber-400/14 blur-3xl bh-pulse-glow-soft"
       />
+
+      {/* Partículas / serpentinas doradas cayendo suavemente sobre el #1 */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-[28%] top-0 h-44 overflow-hidden">
+        {[
+          { left: '14%', delay: '0s', duration: '4.4s', w: 'w-1', h: 'h-2.5' },
+          { left: '30%', delay: '1.1s', duration: '5.1s', w: 'w-1.5', h: 'h-1.5' },
+          { left: '48%', delay: '0.4s', duration: '4.8s', w: 'w-1', h: 'h-2' },
+          { left: '66%', delay: '1.8s', duration: '4.3s', w: 'w-1.5', h: 'h-1.5' },
+          { left: '82%', delay: '2.5s', duration: '5.2s', w: 'w-1', h: 'h-2.5' },
+          { left: '54%', delay: '3.1s', duration: '4.6s', w: 'w-1', h: 'h-1.5' },
+        ].map((gp, idx) => (
+          <span
+            key={`podium-gold-pt-${idx}`}
+            style={{
+              left: gp.left,
+              top: '-10px',
+              animationDelay: gp.delay,
+              animationDuration: gp.duration,
+            }}
+            className={`bh-gold-particle absolute ${gp.w} ${gp.h} rounded-full bg-amber-300/80 shadow-[0_0_6px_rgba(251,191,36,0.75)]`}
+          />
+        ))}
+      </div>
+
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-[radial-gradient(ellipse_at_bottom,rgba(255,255,255,0.03),transparent_70%)]"

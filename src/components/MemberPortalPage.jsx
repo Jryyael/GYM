@@ -201,6 +201,7 @@ import ProGymTimerModal from './ProGymTimerModal';
 import SimpleRoutineBuilderModal from './SimpleRoutineBuilderModal';
 import MemberTemplatesHub from './MemberTemplatesHub';
 import MuscleFocusWireframeSVG, { resolveMuscleFocusFromPlan } from './MuscleFocusWireframeSVG';
+import { matchMaintenanceMachine } from '../utils/exerciseCatalog';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
   DEFAULT_SAVED_TIMERS,
@@ -3533,6 +3534,7 @@ export default function MemberPortalPage({
   const [qrNowMs, setQrNowMs] = useState(() => Date.now());
   const [readOnlyDayModalOpen, setReadOnlyDayModalOpen] = useState(false);
   const [readOnlyDayIdx, setReadOnlyDayIdx] = useState(0);
+  const [readOnlyTemplatePreview, setReadOnlyTemplatePreview] = useState(null);
   const [readOnlyPreviewEx, setReadOnlyPreviewEx] = useState(null);
   const [readOnlyModalVisualMode, setReadOnlyModalVisualMode] = useState('motion');
   const [readOnlyModalPaused, setReadOnlyModalPaused] = useState(false);
@@ -6132,15 +6134,28 @@ export default function MemberPortalPage({
         const usedDayUids = new Set();
         const rawExercises = (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
           const rawName = ex?.name || ex?.nombre || ex?.ejercicio || `Ejercicio ${idx + 1}`;
-          const matchedMachine = (ex?.machineId || ex?.machine_id)
-            ? machinesList.find((mc) => mc.id === (ex.machineId || ex.machine_id))
-            : null;
+          const maintCheck = matchMaintenanceMachine(
+            {
+              id: ex?.machineId || ex?.machine_id || ex?.machine?.id,
+              machineId: ex?.machineId || ex?.machine_id,
+              name: rawName,
+              machine_name: ex?.machine_name || '',
+              equipment_type: ex?.equipment_type || '',
+            },
+            machinesList
+          );
+          const matchedMachine =
+            maintCheck.machine ||
+            ((ex?.machineId || ex?.machine_id)
+              ? machinesList.find((mc) => mc.id === (ex.machineId || ex.machine_id))
+              : null);
           const enMantenimiento = Boolean(
-            matchedMachine
-              ? matchedMachine.is_active === false ||
-                  (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                  Number(matchedMachine.unidadesDisponibles) === 0
-              : ex?.enMantenimiento || ex?.machine?.is_active === false
+            maintCheck.matched ||
+              (matchedMachine
+                ? matchedMachine.is_active === false ||
+                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                    Number(matchedMachine.unidadesDisponibles) === 0
+                : ex?.enMantenimiento || ex?.machine?.is_active === false)
           );
           const parsedVs = parseExerciseBiserieParts(rawName, ex?.reps);
           const isTri = parsedVs.isTriserie;
@@ -6295,6 +6310,7 @@ export default function MemberPortalPage({
           dayKey,
           sexo: rawMember.sexo === 'mujer' ? 'mujer' : 'hombre',
           gymExercises: expertPool,
+          machines: machinesList,
           athleticProfile,
         });
       });
@@ -6313,15 +6329,26 @@ export default function MemberPortalPage({
       const customDay = rawMember?.rutinaSemanal?.[dayKey];
       if (customDay && Array.isArray(customDay.ejercicios) && customDay.ejercicios.length > 0) {
         const mappedCustom = customDay.ejercicios.map((ex, idx) => {
-          const matchedMachine = machinesList.find(
-            (mc) => mc.id === (ex.machineId || ex.machine?.id)
+          const maintCheck = matchMaintenanceMachine(
+            {
+              id: ex.machineId || ex.machine?.id,
+              machineId: ex.machineId || ex.machine?.id,
+              name: ex.nombre || ex.ejercicio || ex.name || `Ejercicio ${idx + 1}`,
+              machine_name: ex.machine_name || '',
+              equipment_type: ex.equipment_type || '',
+            },
+            machinesList
           );
+          const matchedMachine =
+            maintCheck.machine ||
+            machinesList.find((mc) => mc.id === (ex.machineId || ex.machine?.id));
           const enMantenimiento = Boolean(
-            matchedMachine
-              ? matchedMachine.is_active === false ||
-                  (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                  Number(matchedMachine.unidadesDisponibles) === 0
-              : ex?.enMantenimiento || ex?.machine?.is_active === false
+            maintCheck.matched ||
+              (matchedMachine
+                ? matchedMachine.is_active === false ||
+                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                    Number(matchedMachine.unidadesDisponibles) === 0
+                : ex?.enMantenimiento || ex?.machine?.is_active === false)
           );
           return {
             uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
@@ -6360,6 +6387,7 @@ export default function MemberPortalPage({
         dayKey,
         sexo: rawMember.sexo === 'mujer' ? 'mujer' : 'hombre',
         gymExercises: expertPool,
+        machines: machinesList,
         athleticProfile,
       });
       if (expertDay.exercises.length === 0) {
@@ -8770,28 +8798,21 @@ export default function MemberPortalPage({
     if (!assignedTpl || !Array.isArray(assignedTpl.exercises) || assignedTpl.exercises.length === 0) {
       return;
     }
-    if (dayMeta?.key === realTodayKey) {
-      setOwnRoutineMode(false);
-      setActiveCustomTemplateId('');
-      applyTodayOverrideWorkout(null);
-      userPickedDayRef.current = false;
+    setOwnRoutineMode(false);
+    setActiveCustomTemplateId('');
+    clearTodayOverrideWorkoutStorage();
+    setActiveExerciseIdx(0);
+    setActiveSupersetPartIdx(0);
+    userPickedDayRef.current = Boolean(dayMeta?.key && dayMeta.key !== realTodayKey);
+    if (dayMeta?.key) {
       setSelectedDayKey(dayMeta.key);
-      if (!useCustomWeek) {
-        persistRoutinePreferences({ nextUseCustomWeek: true });
-      }
-      setActiveTab('rutinas');
-      setRoutineSubTab('entrenar');
-      setWorkoutViewState('preview');
-      return;
     }
-    handleUseTemplateToday({
-      source: 'template',
-      key: `tpl:${assignedTpl.id}`,
-      templateId: assignedTpl.id,
-      dayKey: `week-${dayMeta?.key || 'lun'}-${assignedTpl.id}`,
-      title: assignedTpl.name || 'Mi Rutina',
-      exercises: assignedTpl.exercises,
-    });
+    if (!useCustomWeek) {
+      persistRoutinePreferences({ nextUseCustomWeek: true });
+    }
+    setActiveTab('rutinas');
+    setRoutineSubTab('entrenar');
+    setWorkoutViewState('preview');
   };
 
   const serializeShareExercises = (exList = [], prefixKey = 'SR') =>
@@ -9283,16 +9304,33 @@ export default function MemberPortalPage({
     }
   };
 
+  const clearTodayOverrideWorkoutStorage = () => {
+    setTodayOverrideWorkout(null);
+    const targetMemberId = member?.id || sessionMemberId;
+    if (targetMemberId && todayISO) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem(
+            `bh_today_workout_override_${targetMemberId}_${todayISO}`
+          );
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
   const applyTodayOverrideWorkout = (nextOverride) => {
     const cleanOverride =
       nextOverride && typeof nextOverride === 'object'
         ? { ...nextOverride, dateISO: todayISO }
         : null;
     setTodayOverrideWorkout(cleanOverride);
-    if (member?.id && todayISO) {
+    const targetMemberId = member?.id || sessionMemberId;
+    if (targetMemberId && todayISO) {
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
-          const storageKey = `bh_today_workout_override_${member.id}_${todayISO}`;
+          const storageKey = `bh_today_workout_override_${targetMemberId}_${todayISO}`;
           if (cleanOverride) {
             window.localStorage.setItem(storageKey, JSON.stringify(cleanOverride));
           } else {
@@ -9798,7 +9836,7 @@ export default function MemberPortalPage({
   );
 
   const weeklySmartBars = useMemo(() => {
-    const letters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+    const letters = ['L', 'Ma', 'Mi', 'J', 'V', 'S', 'D'];
     const weekKeys = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
     const baseNoon = new Date(`${todayISO}T18:00:00.000Z`);
     const jsDay = Number.isFinite(baseNoon.getTime()) ? baseNoon.getUTCDay() : 1;
@@ -9989,10 +10027,29 @@ export default function MemberPortalPage({
     ? 'pb-48'
     : 'pb-36';
   const baseActiveExercises = activeDayPlan?.exercises ?? [];
-  const activeExercises =
-    activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
-      ? swappedDayExercises[activeDayPlan.dayKey]
-      : baseActiveExercises;
+  const activeExercises = useMemo(() => {
+    const rawList =
+      activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
+        ? swappedDayExercises[activeDayPlan.dayKey]
+        : baseActiveExercises;
+    return (Array.isArray(rawList) ? rawList : []).map((ex) => {
+      if (!ex) return ex;
+      const maint = matchMaintenanceMachine(ex, machinesList);
+      if (!maint.matched) return ex;
+      return {
+        ...ex,
+        enMantenimiento: true,
+        maintenanceMachineName:
+          maint.machine?.name || maint.machine?.nombre || ex.machine_name || '',
+        machine: {
+          ...(ex.machine || {}),
+          id: maint.machine?.id || ex.machine?.id,
+          is_active: false,
+          estado: 'mantenimiento',
+        },
+      };
+    });
+  }, [activeDayPlan?.dayKey, baseActiveExercises, swappedDayExercises, machinesList]);
   const safeFocusExerciseIdx =
     activeExercises.length > 0
       ? Math.max(0, Math.min(activeExerciseIdx, activeExercises.length - 1))
@@ -10783,6 +10840,7 @@ export default function MemberPortalPage({
       coachTipsModalOpen ||
       showWeekTemplatePicker ||
       readOnlyDayModalOpen ||
+      readOnlyTemplatePreview ||
       readOnlyPreviewEx ||
       reactionInspectPost ||
       todaySummaryModalOpen ||
@@ -11322,6 +11380,40 @@ export default function MemberPortalPage({
             notes: item?.notas || item?.notes || '',
           };
         });
+
+      const activeTplId = String(activeCustomTemplate?.id || activeDayPlan?.templateId || '').trim();
+      if (activeTplId && activeDayPlan?.isCustomTemplate) {
+        const serializedCustom = serializeDayExercises(nextDayExercises, 0);
+        const [progIdPart, dayKeyPart] = activeTplId.includes('::')
+          ? activeTplId.split('::')
+          : [activeTplId, ''];
+        const updatedCustomTemplates = (Array.isArray(customTemplates) ? customTemplates : []).map((t) => {
+          if (!t) return t;
+          if (dayKeyPart && String(t.id) === progIdPart && Array.isArray(t.days)) {
+            return {
+              ...t,
+              updatedAt: new Date().toISOString(),
+              days: t.days.map((d) =>
+                String(d?.key || '') === dayKeyPart
+                  ? { ...d, exercises: serializedCustom }
+                  : d
+              ),
+            };
+          }
+          if (String(t.id) === activeTplId) {
+            return {
+              ...t,
+              updatedAt: new Date().toISOString(),
+              exercises: serializedCustom,
+            };
+          }
+          return t;
+        });
+        await persistCustomTemplates(updatedCustomTemplates);
+        setSwapFeedbackMsg('✅ Plantilla actualizada con el reemplazo en la nube.');
+        setTimeout(() => setSwapFeedbackMsg(''), 3000);
+        return;
+      }
 
       if (effectiveMemberRoutine?.id && !effectiveMemberRoutine.is_general) {
         const nowSwapIso = new Date().toISOString();
@@ -13768,8 +13860,14 @@ export default function MemberPortalPage({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  clearTodayOverrideWorkoutStorage();
+                                  setActiveCustomTemplateId('');
+                                  setActiveExerciseIdx(0);
+                                  setActiveSupersetPartIdx(0);
+                                  userPickedDayRef.current = false;
                                   setActiveTab('rutinas');
                                   setRoutineSubTab('entrenar');
+                                  setWorkoutViewState('preview');
                                 }}
                                 className="bh-cta-skin bh-press mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
                               >
@@ -14607,10 +14705,9 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Pill compacto colapsable de Calentamiento inteligente (1 sola línea arriba del ejercicio 1) */}
+                {/* Pill compacto colapsable de Calentamiento inteligente (siempre montado en Focus Mode para evitar saltos de scroll) */}
                 {workoutViewState === 'active' &&
-                  activeDayPlan?.includeWarmupStretch !== false &&
-                  (safeFocusExerciseIdx === 0 || activeTimerState?.mode === 'warmup') && (() => {
+                  activeDayPlan?.includeWarmupStretch !== false && (() => {
                     const warmupRunning =
                       activeTimerState?.mode === 'warmup' && restTimerEndTs !== null;
                     const wDiffMs = warmupRunning ? restTimerEndTs - restNowTs : 0;
@@ -15499,6 +15596,11 @@ export default function MemberPortalPage({
                                             const ssDone =
                                               getExerciseStatus(ssEx, activeDayPlan?.dayKey, ssIdx) === 'hecho';
                                             const ssNote = extractValidExerciseNote(ssEx);
+                                            const ssMaint = Boolean(
+                                              ssEx?.enMantenimiento ||
+                                                ssEx?.machine?.is_active === false ||
+                                                (ssEx?.machine?.estado && ssEx.machine.estado !== 'activa')
+                                            );
                                             return (
                                               <div
                                                 key={ssEx?.uid || `prev-ss-item-${ssIdx}`}
@@ -15527,8 +15629,13 @@ export default function MemberPortalPage({
                                                     <div className="text-xs sm:text-sm font-bold text-white leading-snug truncate">
                                                       {ssName}
                                                     </div>
-                                                    {(ssEx?.tempo || ssEx?.dropset || ssEx?.drop_set) && (
+                                                    {(ssEx?.tempo || ssEx?.dropset || ssEx?.drop_set || ssMaint) && (
                                                       <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                                        {ssMaint && (
+                                                          <span className="rounded-full border border-amber-500/50 bg-amber-950/70 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                                                            ⚠️ Equipo en mantenimiento
+                                                          </span>
+                                                        )}
                                                         {(ssEx?.dropset || ssEx?.drop_set) && (
                                                           <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-200">
                                                             ⚡ DROPSET
@@ -15551,12 +15658,16 @@ export default function MemberPortalPage({
                                                     {ssReps}
                                                   </span>
                                                 </button>
-                                                {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                                {((!activeCustomTemplate && !activeDayPlan?.isCustomTemplate) || ssMaint) && (
                                                   <button
                                                     type="button"
                                                     aria-label={`Reemplazar ${ssName}`}
                                                     onClick={() => handleSwapExercise(ssEx, ssIdx)}
-                                                    className="h-7 w-7 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                                    className={`h-7 w-7 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
+                                                      ssMaint
+                                                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                                        : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
+                                                    }`}
                                                   >
                                                     <ArrowLeftRight className="h-3 w-3" />
                                                   </button>
@@ -15580,6 +15691,11 @@ export default function MemberPortalPage({
                                     const comboKindUpper =
                                       combo.kindLabel === 'Triserie' ? 'TRISERIE' : 'BISERIE';
                                     const comboNote = extractValidExerciseNote(ex);
+                                    const comboMaint = Boolean(
+                                      ex?.enMantenimiento ||
+                                        ex?.machine?.is_active === false ||
+                                        (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                                    );
                                     return (
                                       <div
                                         key={ex?.uid || `prev-combo-${idx}`}
@@ -15603,18 +15719,34 @@ export default function MemberPortalPage({
                                             <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-bold text-zinc-100 bh-tabular">
                                               {sets} series
                                             </span>
-                                            {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                            {((!activeCustomTemplate && !activeDayPlan?.isCustomTemplate) || comboMaint) && (
                                               <button
                                                 type="button"
                                                 aria-label={`Reemplazar ${exName}`}
                                                 onClick={() => handleSwapExercise(ex, idx)}
-                                                className="h-7 w-7 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                                className={`h-7 w-7 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
+                                                  comboMaint
+                                                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                                    : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
+                                                }`}
                                               >
                                                 <ArrowLeftRight className="h-3 w-3" />
                                               </button>
                                             )}
                                           </div>
                                         </div>
+                                        {comboMaint && (
+                                          <div className="px-3.5 py-1.5 bg-amber-950/50 border-b border-amber-500/30 flex items-center justify-between gap-2 text-[10px] font-bold text-amber-200">
+                                            <span>⚠️ Equipo en mantenimiento</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSwapExercise(ex, idx)}
+                                              className="underline text-amber-100 hover:text-white cursor-pointer"
+                                            >
+                                              Reemplazar
+                                            </button>
+                                          </div>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={() => {
@@ -15682,10 +15814,17 @@ export default function MemberPortalPage({
                                     getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
                                   const numBadge = String(idx + 1).padStart(2, '0');
                                   const singleNote = extractValidExerciseNote(ex);
+                                  const singleMaint = Boolean(
+                                    ex?.enMantenimiento ||
+                                      ex?.machine?.is_active === false ||
+                                      (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                                  );
                                   return (
                                     <div
                                       key={ex?.uid || `prev-ex-${idx}`}
-                                      className="bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5"
+                                      className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
+                                        singleMaint ? 'border border-amber-500/40' : ''
+                                      }`}
                                     >
                                       <button
                                         type="button"
@@ -15711,8 +15850,13 @@ export default function MemberPortalPage({
                                           <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
                                             {reps}
                                           </div>
-                                          {(ex?.tempo || ex?.dropset || ex?.drop_set) && (
+                                          {(ex?.tempo || ex?.dropset || ex?.drop_set || singleMaint) && (
                                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                              {singleMaint && (
+                                                <span className="rounded-full border border-amber-500/50 bg-amber-950/70 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                                                  ⚠️ Equipo en mantenimiento
+                                                </span>
+                                              )}
                                               {(ex?.dropset || ex?.drop_set) && (
                                                 <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
                                                   ⚡ DROPSET
@@ -15736,12 +15880,16 @@ export default function MemberPortalPage({
                                         <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs sm:text-sm font-bold text-zinc-100 bh-tabular">
                                           {sets} series
                                         </span>
-                                        {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                        {((!activeCustomTemplate && !activeDayPlan?.isCustomTemplate) || singleMaint) && (
                                           <button
                                             type="button"
                                             aria-label={`Reemplazar ${exName}`}
                                             onClick={() => handleSwapExercise(ex, idx)}
-                                            className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                            className={`h-8 w-8 rounded-full border flex items-center justify-center shrink-0 bh-press cursor-pointer ${
+                                              singleMaint
+                                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                                : 'border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30'
+                                            }`}
                                           >
                                             <ArrowLeftRight className="h-3.5 w-3.5" />
                                           </button>
@@ -16527,9 +16675,16 @@ export default function MemberPortalPage({
                                     </span>
                                   )}
                                   {isMaintenanceMachine && (
-                                    <span className="inline-flex items-center rounded-full border border-amber-500/50 bg-amber-950/60 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
-                                      Equipo en mantenimiento
-                                    </span>
+                                    <div className="w-full rounded-xl border border-amber-500/45 bg-amber-950/60 px-3 py-2 flex items-center justify-between gap-2 text-xs font-bold text-amber-200">
+                                      <span>⚠️ Equipo en mantenimiento</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSwapExercise(ex, safeIdx)}
+                                        className="rounded-lg bg-amber-400/20 border border-amber-400/40 px-2.5 py-1 text-[11px] font-black text-amber-100 hover:bg-amber-400/30 cursor-pointer shrink-0"
+                                      >
+                                        Reemplazar
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
 
@@ -17740,6 +17895,12 @@ export default function MemberPortalPage({
                     onSaveCustomTemplates={persistCustomTemplates}
                     onTrainAssignedDay={handleTrainAssignedDayFromHub}
                     onUseTemplateToday={handleUseTemplateToday}
+                    onPreviewTemplate={(target) => {
+                      if (!target) return;
+                      setReadOnlyModalVisualMode('motion');
+                      setReadOnlyModalPaused(false);
+                      setReadOnlyTemplatePreview(target);
+                    }}
                     onAssignTemplateToDay={async (tpl, wd) => {
                       const nextSched = {
                         ...(customWeekSchedule || {}),
@@ -17965,6 +18126,22 @@ export default function MemberPortalPage({
                           </button>
                         );
                       })}
+                    </div>
+
+                    {/* Indicador único de músculo activo y rango actual */}
+                    <div className="flex items-center justify-center">
+                      <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 text-[11px] font-bold text-zinc-200">
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: resolveTierDotColor(selectedZoneData?.tierId) }}
+                        />
+                        <span>{selectedRankZone}</span>
+                        <span className="text-zinc-500">·</span>
+                        <span className={selectedZoneData?.colorClasses?.accentText || 'text-zinc-400'}>
+                          {selectedZoneData?.rankName || 'Sin rango'}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="relative flex justify-center py-0.5">
@@ -19550,14 +19727,19 @@ export default function MemberPortalPage({
                   <StreakRouletteWidget {...streakRouletteWidgetProps} />
                 </div>
 
-                {/* Escaparate del Sorteo del mes */}
+                {/* Escaparate del Sorteo del mes (oculto si el gym no tiene sorteo activo/programado) */}
                 {(() => {
                   const targetRoulette =
                     rouletteSelection?.activeRoulette ||
                     rouletteSelection?.nextRoulette ||
                     rouletteSelection?.lastFinishedRoulette ||
                     null;
-                  const isQualified = Boolean(seasonTop100?.currentMemberInTop100);
+                  if (!targetRoulette || (!targetRoulette.id && !targetRoulette.prize_name)) {
+                    return null;
+                  }
+                  const isQualified = Boolean(
+                    seasonTop100?.currentMemberInTop10 ?? seasonTop100?.currentMemberInTop100
+                  );
                   const qualifiedCount = Array.isArray(rouletteEligibleParticipants)
                     ? rouletteEligibleParticipants.length
                     : 0;
@@ -19726,21 +19908,21 @@ export default function MemberPortalPage({
                       {/* Podio Top 3 Liga Deportiva Premium */}
                       <LeaguePodiumShowcase top3Entries={top3} />
 
-                      {/* Clasificados Top 100 (> 0d) en lista limpia */}
+                      {/* Clasificados Top 10 (> 0d) en lista limpia */}
                       <section className="space-y-2">
                         <div className="flex items-center justify-between px-1">
                           <span className="text-xs font-bold text-zinc-300 inline-flex items-center gap-1.5">
                             <Users className="h-3.5 w-3.5 text-zinc-400" />
-                            <span>Clasificados Top 100</span>
+                            <span>Clasificados Top 10</span>
                           </span>
                           <span className="text-[11px] font-mono text-zinc-400 bh-tabular">
-                            {activeTop100.length} / 100
+                            {activeTop100.length} / 10
                           </span>
                         </div>
 
                         {activeTop100.length === 0 ? (
                           <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-4 py-6 text-xs text-zinc-400 text-center">
-                            Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 100.
+                            Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 10.
                           </div>
                         ) : restTop100Rows.length === 0 ? (
                           <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-4 py-4 text-xs text-zinc-400 text-center">
@@ -20139,7 +20321,7 @@ export default function MemberPortalPage({
                 obsidian_vip: {
                   swatch: 'from-slate-200 via-slate-500 to-zinc-950 border-slate-200/70 shadow-[0_0_12px_rgba(226,232,240,0.3)]',
                   cardBg: 'from-slate-300/20 via-slate-700/15 to-[#090A0E] border-slate-300/40 shadow-[0_0_24px_-8px_rgba(226,232,240,0.35)]',
-                  req: 'Top 100 VIP',
+                  req: 'Top 10 VIP',
                   label: 'Obsidian VIP',
                 },
                 blood_crimson: {
@@ -21433,6 +21615,33 @@ export default function MemberPortalPage({
         onStartPause={handleProTimerStartPause}
         onReset={handleProTimerReset}
         onStartRecentTimer={handleStartSavedTimerPreset}
+      />
+
+      {/* Modal Portal: Visor Completo Solo Lectura de Plantilla Individual (sin alterar rutina del día) */}
+      <ExerciseViewerModal
+        isOpen={Boolean(readOnlyTemplatePreview)}
+        onClose={() => setReadOnlyTemplatePreview(null)}
+        mode="day"
+        headerEyebrow="Vista Previa · Solo Lectura"
+        headerTitle={readOnlyTemplatePreview?.title || 'Plantilla'}
+        exercises={
+          Array.isArray(readOnlyTemplatePreview?.exercises)
+            ? readOnlyTemplatePreview.exercises
+            : []
+        }
+        initialIndex={0}
+        remoteExercises={remoteExercises}
+        remoteExerciseByKey={remoteExerciseByKey}
+        activeDayFocusLabel={readOnlyTemplatePreview?.title || ''}
+        accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+        resolveDisplayName={resolveExerciseDisplayName}
+        resolveAnimationUrl={resolveExerciseAnimationUrl}
+        normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
+        normalizeEquipmentLabel={normalizeExerciseEquipmentLabel}
+        normalizeTextFn={normalizeText}
+        buildTechniqueGuide={buildExerciseTechniqueGuide}
+        extractNoteFn={extractValidExerciseNote}
+        splitComboFn={splitComboExerciseParts}
       />
 
       {/* Modal Portal: Visor Completo Solo Lectura del Día (Días Pasados / Próximos) */}
@@ -23168,6 +23377,14 @@ export default function MemberPortalPage({
 
                 {/* Buscador sticky */}
                 <div className="px-4 pt-3 pb-2.5 space-y-2.5">
+                  {Boolean(
+                    swapPickerState.originalExercise?.enMantenimiento ||
+                      swapPickerState.originalExercise?.machine?.is_active === false
+                  ) && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-950/60 px-3 py-2 text-[11px] font-semibold text-amber-200 leading-snug">
+                      ⚠️ Equipo en mantenimiento · Elige un equivalente disponible (polea, banda o peso libre).
+                    </div>
+                  )}
                   <div className="relative">
                     <Search className="h-4 w-4 text-zinc-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input

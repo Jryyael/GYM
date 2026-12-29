@@ -542,6 +542,190 @@ function mapEquipmentTypeToCatalogGroup(eqType = '') {
   return EXERCISE_GROUP_MACHINES;
 }
 
+const NON_MACHINE_MODALITY_RE =
+  /\b(polea|cable|banda|liga|mancuerna|mancuernas|barra|kettlebell|peso\s*corporal|calistenia|banco\s*(?:plano|inclinado|declinado|scott)|paralelas)\b/i;
+
+const MAINTENANCE_DUAL_FAMILIES = [
+  {
+    machineRe:
+      /(?:\babductor\b.*\bdual\b|\baductor\b.*\bdual\b|\babductor\b\s*[/y-]\s*\baductor\b|\baductor\b\s*[/y-]\s*\babductor\b|\bmulticadera\b|\bcadera\s*dual\b)/i,
+    exerciseRe: /\b(abductor|abduccion|aductor|aduccion)\b/i,
+  },
+  {
+    machineRe: /\b(peck?\s*deck|pec\s*fly|mariposa|contractor)\b/i,
+    exerciseRe:
+      /\b(peck?\s*deck|pec\s*fly|aperturas\s+en\s+maquina|mariposa|pajaros\s+inversos\s+en\s+peck?\s*deck)\b/i,
+  },
+];
+
+const MAINTENANCE_ALIAS_FAMILIES = [
+  {
+    machineRe: /\b(abductor|abduccion)\b/i,
+    exerciseRe: /\b(abductor|abduccion)\b/i,
+  },
+  {
+    machineRe: /\b(aductor|aduccion)\b/i,
+    exerciseRe: /\b(aductor|aduccion)\b/i,
+  },
+  {
+    machineRe: /\b(prensa|leg\s*press)\b/i,
+    exerciseRe: /\b(prensa|leg\s*press)\b/i,
+  },
+  {
+    machineRe: /\b(extension\s+de\s+(?:cuadriceps|pierna)|leg\s*extension)\b/i,
+    exerciseRe: /\b(extension\s+de\s+(?:cuadriceps|pierna)|leg\s*extension)\b/i,
+  },
+  {
+    machineRe: /\b(curl\s+femoral\s+sentad|femoral\s+sentad|seated\s+leg\s+curl)\b/i,
+    exerciseRe: /\b(curl\s+femoral\s+sentad|femoral\s+sentad|seated\s+leg\s+curl)\b/i,
+  },
+  {
+    machineRe: /\b(curl\s+femoral\s+(?:acostad|tumbad)|femoral\s+(?:acostad|tumbad)|lying\s+leg\s+curl)\b/i,
+    exerciseRe: /\b(curl\s+femoral\s+(?:acostad|tumbad)|femoral\s+(?:acostad|tumbad)|lying\s+leg\s+curl)\b/i,
+  },
+  {
+    machineRe: /\bhack\b/i,
+    exerciseRe: /\bsentadilla\s+hack\b|\bhack\s+squat\b/i,
+  },
+  {
+    machineRe: /\b(smith|multipower)\b/i,
+    exerciseRe: /\b(smith|multipower)\b/i,
+  },
+  {
+    machineRe: /\b(hip\s*thrust\s+en\s+maquina|maquina\s+hip\s*thrust|glute\s*builder)\b/i,
+    exerciseRe: /\b(hip\s*thrust\s+en\s+maquina)\b/i,
+  },
+  {
+    machineRe: /\b(costurera|pantorrilla\s+sentad|soleo\s+maquina)\b/i,
+    exerciseRe: /\b(costurera|talones\s+sentad|soleo)\b/i,
+  },
+];
+
+export function isMachineRowInMaintenance(machine) {
+  if (!machine || typeof machine !== 'object') return false;
+  if (machine.is_active === false) return true;
+  if (machine.estado) {
+    const est = normalizeText(machine.estado);
+    if (est && est !== 'activa') return true;
+  }
+  if (machine.status) {
+    const st = normalizeText(machine.status);
+    if (st && !['activa', 'operativa', 'active', 'ok'].includes(st)) return true;
+  }
+  if (
+    machine.unidadesDisponibles !== undefined &&
+    machine.unidadesDisponibles !== null &&
+    Number(machine.unidadesDisponibles) === 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Cruza un ejercicio contra las máquinas en mantenimiento de `public.gym_machines` en 3 niveles:
+ * 1) `machineId` / `machine_id`, 2) nombre normalizado, 3) alias y máquinas duales (ej. Abductor dual).
+ */
+export function matchMaintenanceMachine(exercise, gymMachines = []) {
+  const brokenList = (Array.isArray(gymMachines) ? gymMachines : []).filter(isMachineRowInMaintenance);
+  if (!exercise || brokenList.length === 0) {
+    return { matched: false, machine: null, reason: '' };
+  }
+
+  const exObj = typeof exercise === 'string' ? { name: exercise } : exercise;
+  const exIds = new Set(
+    [exObj.machineId, exObj.machine_id, exObj.machine?.id]
+      .map((val) => String(val ?? '').trim())
+      .filter((val) => val && !/^(?:CAL|SEED|SWAP|OSV|ENG|EX|MAN|TPL|W)-/i.test(val))
+  );
+
+  // Nivel 1: match directo por machineId / machine_id
+  if (exIds.size > 0) {
+    const byId = brokenList.find((mc) => mc?.id && exIds.has(String(mc.id).trim()));
+    if (byId) {
+      return { matched: true, machine: byId, reason: 'id' };
+    }
+  }
+
+  const rawCandidates = [
+    exObj.name,
+    exObj.nombre,
+    exObj.ejercicio,
+    exObj.machine_name,
+    exObj.machineName,
+    exObj.machine?.nombre,
+    exObj.machine?.equipoDetalle,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+
+  const expandedCandidates = [];
+  rawCandidates.forEach((raw) => {
+    expandedCandidates.push(raw);
+    if (/\s+(?:VS|vs|\||\/)\s+/.test(raw)) {
+      raw
+        .split(/\s+(?:VS|vs|\|)\s+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .forEach((part) => expandedCandidates.push(part));
+    }
+  });
+
+  const normCandidates = Array.from(
+    new Set(expandedCandidates.map((c) => normalizeText(c)).filter(Boolean))
+  );
+  if (normCandidates.length === 0) {
+    return { matched: false, machine: null, reason: '' };
+  }
+
+  const exEquipNorm = normalizeText(
+    `${exObj.equipment_type || ''} ${exObj.machine?.zona || ''} ${exObj.name || exObj.ejercicio || ''}`
+  );
+  const exUsesNonMachineModality =
+    NON_MACHINE_MODALITY_RE.test(exEquipNorm) &&
+    !/\b(maquina|smith|hack|peck\s*deck|pec\s*fly|dual)\b/i.test(exEquipNorm);
+
+  // Nivel 2: match por nombre normalizado exacto o contención segura
+  for (const mc of brokenList) {
+    const mcName = normalizeText(mc?.name || mc?.nombre || '');
+    if (!mcName) continue;
+    for (const cand of normCandidates) {
+      if (
+        cand === mcName ||
+        (mcName.length >= 5 && cand.includes(mcName)) ||
+        (cand.length >= 5 && mcName.includes(cand))
+      ) {
+        return { matched: true, machine: mc, reason: 'name' };
+      }
+    }
+  }
+
+  // Nivel 3: mapa de máquinas duales y alias biomecánicos
+  for (const mc of brokenList) {
+    const mcName = normalizeText(mc?.name || mc?.nombre || '');
+    if (!mcName) continue;
+    const mcIsNonMachine = NON_MACHINE_MODALITY_RE.test(mcName);
+    if (exUsesNonMachineModality && !mcIsNonMachine) continue;
+
+    for (const dual of MAINTENANCE_DUAL_FAMILIES) {
+      if (dual.machineRe.test(mcName)) {
+        if (normCandidates.some((cand) => dual.exerciseRe.test(cand))) {
+          return { matched: true, machine: mc, reason: 'dual_alias' };
+        }
+      }
+    }
+    for (const alias of MAINTENANCE_ALIAS_FAMILIES) {
+      if (alias.machineRe.test(mcName)) {
+        if (normCandidates.some((cand) => alias.exerciseRe.test(cand))) {
+          return { matched: true, machine: mc, reason: 'alias' };
+        }
+      }
+    }
+  }
+
+  return { matched: false, machine: null, reason: '' };
+}
+
 /**
  * Agrupa el catálogo real desde `public.gym_exercises` (102 ejercicios) + `public.gym_machines`
  * sin mobiliario, clasificado por `muscle_group`, `equipment_type` y grupo general.
@@ -575,6 +759,19 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       : resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
     const group = mapEquipmentTypeToCatalogGroup(eqType);
     const machineName = String(isLegacyDualAbductor ? 'Abductor de Cadera Sentado' : ex.machine_name || eqType).trim();
+    if (
+      matchMaintenanceMachine(
+        {
+          id: ex.id,
+          name,
+          machine_name: machineName,
+          equipment_type: eqType,
+        },
+        machines
+      ).matched
+    ) {
+      return;
+    }
     const entry = {
       key: `ex102-${ex.id || idx + 1}`,
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',

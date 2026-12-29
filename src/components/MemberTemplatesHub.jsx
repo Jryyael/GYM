@@ -30,13 +30,13 @@ import {
 import { getMexicoDateString } from '../utils/memberEnrich';
 
 const DAY_SHORT_CODE = {
-  lun: 'L',
-  mar: 'M',
-  mie: 'M',
-  jue: 'J',
-  vie: 'V',
-  sab: 'S',
-  dom: 'D',
+  lun: 'Lun',
+  mar: 'Mar',
+  mie: 'Mié',
+  jue: 'Jue',
+  vie: 'Vie',
+  sab: 'Sáb',
+  dom: 'Dom',
 };
 
 const BAR_GRADIENTS = [
@@ -133,6 +133,7 @@ export default function MemberTemplatesHub({
   onSaveCustomTemplates,
   onTrainAssignedDay,
   onUseTemplateToday,
+  onPreviewTemplate,
   onAssignTemplateToDay,
   onApplyWeeklyPlan,
   onSaveWeeklyProgram,
@@ -1590,19 +1591,31 @@ export default function MemberTemplatesHub({
                             )}
                           </div>
 
-                          <div className="relative shrink-0">
-                            <button
-                              type="button"
-                              aria-label="Más opciones de rutina"
-                              onClick={() =>
-                                setOpenMenuTplId((prev) => (prev === tpl.id ? null : tpl.id))
-                              }
-                              className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {exList.length > 0 && onPreviewTemplate && (
+                              <button
+                                type="button"
+                                aria-label={`Ver ejercicios y animaciones de ${tpl.name || 'rutina'}`}
+                                title="Ver ejercicios y animaciones"
+                                onClick={() => onPreviewTemplate(tplTarget)}
+                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <div className="relative shrink-0">
+                              <button
+                                type="button"
+                                aria-label="Más opciones de rutina"
+                                onClick={() =>
+                                  setOpenMenuTplId((prev) => (prev === tpl.id ? null : tpl.id))
+                                }
+                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <MoreVertical className="h-4 w-4" />
+                              </button>
 
-                            {isMenuOpen && (
+                              {isMenuOpen && (
                               <div className="absolute right-0 top-9 w-44 rounded-2xl border border-white/[0.12] bg-[#18181D] shadow-2xl py-1 z-20 animate-bh-pop">
                                 <button
                                   type="button"
@@ -1650,6 +1663,7 @@ export default function MemberTemplatesHub({
                                 </button>
                               </div>
                             )}
+                            </div>
                           </div>
                         </div>
 
@@ -2122,9 +2136,22 @@ export default function MemberTemplatesHub({
                         className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-4 space-y-3"
                       >
                         <div className="space-y-1.5">
-                          <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words">
-                            {readyTpl.name}
-                          </h3>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words flex-1">
+                              {readyTpl.name}
+                            </h3>
+                            {exList.length > 0 && onPreviewTemplate && (
+                              <button
+                                type="button"
+                                aria-label={`Ver ejercicios y animaciones de ${readyTpl.name}`}
+                                title="Ver ejercicios y animaciones"
+                                onClick={() => onPreviewTemplate(readyTarget)}
+                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                           <div className="text-xs font-medium text-zinc-400 bh-tabular">
                             {exList.length}{' '}
                             {exList.length === 1 ? 'ejercicio' : 'ejercicios'} · ~{estMins} min

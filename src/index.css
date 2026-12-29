@@ -645,12 +645,108 @@ input:-webkit-autofill:active {
   will-change: transform, opacity;
 }
 
+@keyframes bhCrownLevitate {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(1.5deg);
+  }
+}
+
+.bh-crown-float {
+  animation: bhCrownLevitate 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes bhCrownShimmer {
+  0%,
+  58% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.9;
+  }
+  92%,
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.bh-crown-shimmer {
+  animation: bhCrownShimmer 4.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes bhGoldStreamFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg) scale(0.85);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(8px, 165px, 0) rotate(210deg) scale(0.7);
+    opacity: 0;
+  }
+}
+
+.bh-gold-particle {
+  animation: bhGoldStreamFall 4.8s linear infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes bhSpotlightSway {
+  0%,
+  100% {
+    transform: rotate(-5deg) scaleY(1);
+    opacity: 0.28;
+  }
+  50% {
+    transform: rotate(5deg) scaleY(1.06);
+    opacity: 0.5;
+  }
+}
+
+.bh-spotlight-beam {
+  transform-origin: top center;
+  animation: bhSpotlightSway 7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes bhMusclePulseGlow {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.bh-muscle-active {
+  animation: bhMusclePulseGlow 2.4s ease-in-out infinite;
+  will-change: opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bh-float-slow,
   .bh-spin-slow,
   .bh-shimmer-sweep,
   .bh-pulse-glow,
   .bh-pulse-glow-soft,
+  .bh-crown-float,
+  .bh-crown-shimmer,
+  .bh-gold-particle,
+  .bh-spotlight-beam,
+  .bh-muscle-active,
   .bh-sheen,
   .bh-orbital-ring,
   .animate-prize-float,
