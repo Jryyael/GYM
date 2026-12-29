@@ -341,3 +341,128 @@ export function toggleLinkNextSuperset(exercises = [], idx = 0) {
   );
   return normalizeSupersetGroups(nextList);
 }
+
+export const EXERCISE_TECHNIQUE_TYPES = [
+  { id: 'normal', label: 'Normal', shortLabel: 'Normal' },
+  { id: 'isometric', label: 'Isométrico / Pausa', shortLabel: 'ISOMÉTRICO / PAUSA' },
+  { id: 'dropset', label: 'Dropset', shortLabel: 'DROPSET' },
+  { id: 'rest_pause', label: 'Rest-Pause', shortLabel: 'REST-PAUSE' },
+  { id: 'pyramid', label: 'Piramidal', shortLabel: 'PIRAMIDAL' },
+  { id: 'tempo', label: 'Tempo', shortLabel: 'TEMPO' },
+];
+
+export const TECHNIQUE_QUICK_CHIPS = [
+  { label: '8 reps + 8s arriba', type: 'isometric' },
+  { label: 'Pausa 3s arriba', type: 'isometric' },
+  { label: 'Bajada lenta 3s', type: 'tempo' },
+  { label: 'Dropset última serie', type: 'dropset' },
+  { label: 'Al fallo', type: 'normal' },
+];
+
+export function extractHoldPauseSeconds(...sources) {
+  const combined = sources
+    .filter((v) => v !== undefined && v !== null)
+    .map((v) => String(v))
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (!combined) return null;
+
+  // Ignorar descansos entre series (ej. "descanso 90s", "rest 60s")
+  const withoutRest = combined.replace(
+    /\b(?:descanso|descansar|rest)\s*(?:de\s*)?\d{1,3}\s*(?:s|seg|segundos?|min|m)\b/gi,
+    ' '
+  );
+
+  // 1) Patrones explícitos de sostén/pausa/isometría o "+ 8s"
+  const explicitMatch =
+    withoutRest.match(
+      /\b(?:aguantando|aguantar|aguanta|sosteniendo|sostener|sosten|manteniendo|mantener|pausa(?:\s+de)?|isometr(?:ia|ico|icos|ica)?|iso)\s*(\d{1,3})\s*(?:s|seg|segundos?)\b/i
+    ) ||
+    withoutRest.match(
+      /(?:\+\s*|con\s+)(\d{1,3})\s*(?:s|seg|segundos?)(?:\s*(?:iso|isometr[a-z]*|arriba|abajo|en\s+contraccion|aguantando|sosteniendo|pausa))?\b/i
+    ) ||
+    withoutRest.match(
+      /\b(\d{1,3})\s*(?:s|seg|segundos?)\s*(?:arriba|abajo|de\s+pausa|en\s+contraccion|iso|isometr[a-z]*|aguantando|sosteniendo)\b/i
+    );
+
+  if (explicitMatch && explicitMatch[1]) {
+    const secs = Number(explicitMatch[1]);
+    if (Number.isFinite(secs) && secs >= 2 && secs <= 120) return Math.round(secs);
+  }
+  return null;
+}
+
+export function inferExerciseTechniqueMeta(ex = {}) {
+  const rawType = String(ex?.techniqueType || '').trim().toLowerCase();
+  const explicitNote = String(
+    ex?.techniqueNote || ex?.techNote || ex?.notas || ex?.notes || ''
+  ).trim();
+  const rawLine = String(ex?.rawLine || '').trim();
+  const tempoVal = String(ex?.tempo || '').trim();
+  const repsVal = String(ex?.reps || '').trim();
+  const isDropFlag = Boolean(ex?.dropset || ex?.drop_set);
+
+  const isGenericFillerNote = /^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(
+    explicitNote
+  );
+  const cleanNote = isGenericFillerNote ? '' : explicitNote;
+  const hayRaw = `${cleanNote} ${rawLine} ${tempoVal} ${repsVal}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  let type = 'normal';
+  if (EXERCISE_TECHNIQUE_TYPES.some((t) => t.id === rawType) && rawType !== 'normal') {
+    type = rawType;
+  } else if (isDropFlag || /\bdrop\s*sets?|bajar peso\b/.test(hayRaw)) {
+    type = 'dropset';
+  } else if (/\brest\s*[- ]?\s*pause|pausa[- ]descanso\b/.test(hayRaw)) {
+    type = 'rest_pause';
+  } else if (
+    /\b(?:aguantando|aguantar|aguanta|sosteniendo|sostener|manteniendo|isometr|pausa(?:\s+de)?\s*\d+|pausa\s+(?:arriba|abajo))\b/.test(
+      hayRaw
+    ) ||
+    /(?:\+\s*\d+\s*(?:s|seg|segundos?)|\d+\s*(?:s|seg|segundos?)\s*(?:arriba|abajo|en\s+contraccion|de\s+pausa|iso))/.test(
+      hayRaw
+    )
+  ) {
+    type = 'isometric';
+  } else if (
+    /\bpiramid|ascendente|descendente\b/.test(hayRaw) ||
+    /^\d{1,2}(?:\s*[-/]\s*\d{1,2}){2,4}$/.test(repsVal.trim())
+  ) {
+    type = 'pyramid';
+  } else if (
+    Boolean(tempoVal) ||
+    /\btempo\b|exc[eé]ntric|negativa\s+lenta|bajada\s+lenta|controlad[oa]s?/.test(hayRaw)
+  ) {
+    type = 'tempo';
+  }
+
+  const typeMeta =
+    EXERCISE_TECHNIQUE_TYPES.find((t) => t.id === type) || EXERCISE_TECHNIQUE_TYPES[0];
+  const holdSeconds = extractHoldPauseSeconds(cleanNote, rawLine, repsVal);
+  const hasDynamicKeywords = Boolean(
+    type !== 'normal' ||
+      cleanNote ||
+      tempoVal ||
+      isDropFlag ||
+      holdSeconds !== null ||
+      /\b(?:aguantar|aguantando|sosteniendo|pausa|isometr|dropset|drop\s*set|rest[- ]pause|tempo|al\s+fallo|hasta\s+el\s+fallo|piramid)\b/.test(
+        hayRaw
+      )
+  );
+
+  return {
+    type,
+    label: typeMeta.label,
+    shortLabel: typeMeta.shortLabel,
+    note: cleanNote,
+    holdSeconds,
+    hasDynamicKeywords,
+    dropset: isDropFlag || type === 'dropset',
+    tempo: tempoVal,
+  };
+}

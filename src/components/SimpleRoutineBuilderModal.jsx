@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -16,7 +17,10 @@ import {
 } from 'lucide-react';
 import { matchesExerciseQuery } from '../data/weeklyPlansCatalog';
 import {
+  EXERCISE_TECHNIQUE_TYPES,
+  TECHNIQUE_QUICK_CHIPS,
   analyzeRoutineBalance,
+  inferExerciseTechniqueMeta,
   normalizeSupersetGroups,
   resolveSupersetSequenceMeta,
   toggleLinkNextSuperset,
@@ -158,6 +162,7 @@ export default function SimpleRoutineBuilderModal({
   const [selectorDraftItems, setSelectorDraftItems] = useState([]);
   const [balanceExpanded, setBalanceExpanded] = useState(false);
   const [clipboardTip, setClipboardTip] = useState('');
+  const [expandedTechByUid, setExpandedTechByUid] = useState({});
 
   useEffect(() => {
     if (!templateModalState) {
@@ -165,6 +170,7 @@ export default function SimpleRoutineBuilderModal({
       setSelectorDraftItems([]);
       setBalanceExpanded(false);
       setClipboardTip('');
+      setExpandedTechByUid({});
       return;
     }
     if (templateModalState.activeTab === 'import') {
@@ -239,6 +245,24 @@ export default function SimpleRoutineBuilderModal({
     return { active: inRoutine, source: inRoutine ? 'routine' : null };
   };
 
+  const syncExercisesWithProgramDays = (prev, nextExercises) => {
+    if (!prev) return prev;
+    if (Array.isArray(prev.programDays) && prev.programDays.length >= 2) {
+      const safeDayIdx = Math.max(
+        0,
+        Math.min(Number(prev.activeProgramDayIdx) || 0, prev.programDays.length - 1)
+      );
+      return {
+        ...prev,
+        exercises: nextExercises,
+        programDays: prev.programDays.map((d, dIdx) =>
+          dIdx === safeDayIdx ? { ...d, exercises: nextExercises } : d
+        ),
+      };
+    }
+    return { ...prev, exercises: nextExercises };
+  };
+
   const handleToggleCatalogItem = (catItem) => {
     const key = getCatalogItemKey(catItem);
     const alreadyInDraft = selectorDraftItems.some((d) => getCatalogItemKey(d) === key);
@@ -253,17 +277,13 @@ export default function SimpleRoutineBuilderModal({
       return cNorm && normalizeText(ex?.name || ex?.ejercicio || '') === cNorm;
     });
     if (alreadyInRoutineIdx >= 0) {
-      // Quitar de la rutina existente si el usuario desmarca
-      setTemplateModalState((prev) =>
-        prev
-          ? {
-              ...prev,
-              exercises: normalizeSupersetGroups(
-                prev.exercises.filter((_, i) => i !== alreadyInRoutineIdx)
-              ),
-            }
-          : prev
-      );
+      setTemplateModalState((prev) => {
+        if (!prev) return prev;
+        const nextEx = normalizeSupersetGroups(
+          prev.exercises.filter((_, i) => i !== alreadyInRoutineIdx)
+        );
+        return syncExercisesWithProgramDays(prev, nextEx);
+      });
       return;
     }
     setSelectorDraftItems((prev) => [...prev, catItem]);
@@ -283,17 +303,18 @@ export default function SimpleRoutineBuilderModal({
         reps: '10-12',
         restSeconds: 90,
         descansoSeg: 90,
+        techniqueType: 'normal',
+        techniqueNote: '',
         notes: '',
       }));
-      setTemplateModalState((prev) =>
-        prev
-          ? {
-              ...prev,
-              activeTab: 'selected',
-              exercises: normalizeSupersetGroups([...(prev.exercises || []), ...additions]),
-            }
-          : prev
-      );
+      setTemplateModalState((prev) => {
+        if (!prev) return prev;
+        const nextEx = normalizeSupersetGroups([...(prev.exercises || []), ...additions]);
+        return {
+          ...syncExercisesWithProgramDays(prev, nextEx),
+          activeTab: 'selected',
+        };
+      });
       setSelectorDraftItems([]);
     }
     setSubView('main');
@@ -557,11 +578,12 @@ export default function SimpleRoutineBuilderModal({
         ...blk,
         items: (blk.items || []).map(hydrateParsedItemForReview),
       }));
-      const defaultBlockId = hydratedBlocks.length >= 2 ? hydratedBlocks[0].id : '__ALL__';
+      const defaultBlockId = '__ALL__';
       const firstTitle = String(hydratedBlocks[0]?.title || '').trim();
 
       setTemplateModalState((prev) => {
         if (!prev) return prev;
+        const suggestedMultiTitle = `Programa (${hydratedBlocks.length} días)`;
         const shouldAutofillName =
           hydratedBlocks.length >= 2 ||
           (!String(prev.name || '').trim() &&
@@ -569,7 +591,14 @@ export default function SimpleRoutineBuilderModal({
             firstTitle !== 'Rutina importada');
         return {
           ...prev,
-          name: shouldAutofillName && firstTitle ? firstTitle : prev.name,
+          name:
+            hydratedBlocks.length >= 2
+              ? !String(prev.name || '').trim()
+                ? suggestedMultiTitle
+                : prev.name
+              : shouldAutofillName && firstTitle
+              ? firstTitle
+              : prev.name,
           importError: '',
           importNotes: notesList,
           importBlocks: hydratedBlocks,
@@ -603,15 +632,21 @@ export default function SimpleRoutineBuilderModal({
         : parsedBlocksRaw.filter((b) => b.id === selectedBlockId)
       : [];
     const parsedRows = activeBlocks.flatMap((b) => b.items || []);
-    const approvedItems = parsedRows.filter(
+    const allBlocksRows = parsedBlocksRaw
+      ? parsedBlocksRaw.flatMap((b) => b.items || [])
+      : [];
+    const allApprovedItems = allBlocksRows.filter(
       (row) => row.included && row.selectedChoice && row.selectedChoice.name
     );
-    const pendingAmbiguousCount = parsedRows.filter(
+    const allPendingAmbiguousCount = allBlocksRows.filter(
       (row) =>
         row.included &&
         row.status === 'ambiguous' &&
         (!row.selectedChoice || row.choiceMode === 'pending')
     ).length;
+    const isMultiBlockImport = Boolean(parsedBlocksRaw && parsedBlocksRaw.length >= 2);
+    const effectiveApprovedCount = allApprovedItems.length;
+    const effectivePendingAmbiguousCount = allPendingAmbiguousCount;
 
     const updateParsedRow = (lineId, patch) => {
       setTemplateModalState((prev) =>
@@ -644,7 +679,15 @@ export default function SimpleRoutineBuilderModal({
         Number(row.restSeconds) >= 15 && Number(row.restSeconds) <= 600
           ? Math.round(Number(row.restSeconds))
           : 90;
-      const cleanTechNote = String(row.techNote || '').trim();
+      const techMeta = inferExerciseTechniqueMeta({
+        techniqueType: row.techniqueType,
+        techniqueNote: row.techniqueNote,
+        techNote: row.techNote,
+        rawLine: row.rawLine,
+        dropset: row.dropset,
+        reps: row.reps,
+      });
+      const cleanTechNote = String(techMeta.note || row.techNote || '').trim();
       return {
         uid: `TPL-IMP-${Date.now()}-${offsetSeed}-${idx}`,
         id: isCustomNew ? undefined : ch.id,
@@ -658,6 +701,10 @@ export default function SimpleRoutineBuilderModal({
         restSeconds: parsedRest,
         descansoSeg: parsedRest,
         rest_seconds: parsedRest,
+        techniqueType: techMeta.type || 'normal',
+        techniqueNote: cleanTechNote,
+        ...(techMeta.dropset ? { dropset: true } : {}),
+        ...(row.rawLine ? { rawLine: row.rawLine } : {}),
         ...(row.supersetId ? { supersetId: row.supersetId } : {}),
         ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
         ...(cleanTechNote
@@ -667,9 +714,62 @@ export default function SimpleRoutineBuilderModal({
     };
 
     const handleUseParsedRoutine = () => {
-      if (approvedItems.length === 0 || pendingAmbiguousCount > 0) return;
-      const mappedToAdd = approvedItems.map((row, idx) => mapRowToTemplateExercise(row, idx));
+      if (effectiveApprovedCount === 0 || effectivePendingAmbiguousCount > 0) return;
       const notesText = parsedNotesRaw.join('\n').trim();
+
+      if (isMultiBlockImport && parsedBlocksRaw) {
+        const mappedProgramDays = parsedBlocksRaw
+          .map((blk, bIdx) => {
+            const incRows = (blk.items || []).filter(
+              (r) => r.included && r.selectedChoice && r.selectedChoice.name
+            );
+            if (incRows.length === 0) return null;
+            const exs = normalizeSupersetGroups(
+              incRows.map((row, idx) => mapRowToTemplateExercise(row, idx, bIdx * 100))
+            );
+            return {
+              id: blk.id || `imp-d-${bIdx + 1}`,
+              key: `d${bIdx + 1}`,
+              label: `Día ${bIdx + 1}`,
+              name: String(blk.title || `Día ${bIdx + 1}`).trim(),
+              exercises: exs,
+            };
+          })
+          .filter(Boolean);
+
+        if (mappedProgramDays.length >= 2) {
+          setTemplateModalState((prev) => {
+            if (!prev) return prev;
+            const prevNotes = String(prev.notes || '').trim();
+            const mergedNotes = notesText
+              ? prevNotes && prevNotes !== notesText
+                ? `${prevNotes}\n${notesText}`
+                : notesText
+              : prevNotes;
+            const nextName =
+              String(prev.name || '').trim() || `Programa (${mappedProgramDays.length} días)`;
+            return {
+              ...prev,
+              name: nextName,
+              notes: mergedNotes,
+              activeTab: 'selected',
+              programDays: mappedProgramDays,
+              activeProgramDayIdx: 0,
+              applyToWeekOnSave: Boolean(prev.applyToWeekOnSave),
+              importRawText: '',
+              importBlocks: null,
+              importNotes: [],
+              importSelectedBlockId: '__ALL__',
+              importError: '',
+              exercises: mappedProgramDays[0].exercises,
+            };
+          });
+          setSubView('main');
+          return;
+        }
+      }
+
+      const mappedToAdd = allApprovedItems.map((row, idx) => mapRowToTemplateExercise(row, idx));
       setTemplateModalState((prev) => {
         if (!prev) return prev;
         const prevNotes = String(prev.notes || '').trim();
@@ -678,11 +778,14 @@ export default function SimpleRoutineBuilderModal({
             ? `${prevNotes}\n${notesText}`
             : notesText
           : prevNotes;
-        const activeBlk = (parsedBlocksRaw || []).find((b) => b.id === selectedBlockId);
+        const activeBlk =
+          (parsedBlocksRaw || []).find((b) => b.id === selectedBlockId) ||
+          (parsedBlocksRaw || [])[0];
         const nextName =
           !String(prev.name || '').trim() && activeBlk?.title ? activeBlk.title : prev.name;
+        const nextEx = normalizeSupersetGroups([...(prev.exercises || []), ...mappedToAdd]);
         return {
-          ...prev,
+          ...syncExercisesWithProgramDays(prev, nextEx),
           name: nextName,
           notes: mergedNotes,
           activeTab: 'selected',
@@ -691,7 +794,6 @@ export default function SimpleRoutineBuilderModal({
           importNotes: [],
           importSelectedBlockId: '__ALL__',
           importError: '',
-          exercises: normalizeSupersetGroups([...(prev.exercises || []), ...mappedToAdd]),
         };
       });
       setSubView('main');
@@ -781,7 +883,8 @@ export default function SimpleRoutineBuilderModal({
               <>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300">
-                    ✓ {approvedItems.length} ejercicio(s) listos
+                    ✓ {effectiveApprovedCount} ejercicio(s) listos
+                    {isMultiBlockImport ? ` en ${parsedBlocksRaw.length} días` : ''}
                   </span>
                   <button
                     type="button"
@@ -797,24 +900,30 @@ export default function SimpleRoutineBuilderModal({
                 </div>
 
                 {parsedBlocksRaw.length >= 2 && (
-                  <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                  <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[11px] font-bold text-zinc-300">
-                        Detectamos {parsedBlocksRaw.length} días distintos:
+                      <span className="text-[11px] font-bold text-zinc-200">
+                        Detectamos {parsedBlocksRaw.length} días completos ({effectiveApprovedCount} ej.):
                       </span>
                       {onSaveMultipleTemplates && (
                         <button
                           type="button"
-                          disabled={isSavingTemplate}
+                          disabled={isSavingTemplate || effectivePendingAmbiguousCount > 0}
                           onClick={async () => {
                             await onSaveMultipleTemplates(
                               parsedBlocksRaw,
                               parsedNotesRaw,
-                              mapRowToTemplateExercise
+                              mapRowToTemplateExercise,
+                              {
+                                applyToWeek: false,
+                                programTitle:
+                                  String(templateModalState.name || '').trim() ||
+                                  `Programa (${parsedBlocksRaw.length} días)`,
+                              }
                             );
                             setSubView('main');
                           }}
-                          className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                          className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-40"
                         >
                           {isSavingTemplate ? 'Guardando...' : `Guardar los ${parsedBlocksRaw.length} días`}
                         </button>
@@ -834,16 +943,16 @@ export default function SimpleRoutineBuilderModal({
                             : 'border-white/12 bg-white/[0.04] text-zinc-300'
                         }`}
                       >
-                        Todos
+                        Todos ({parsedBlocksRaw.length})
                       </button>
-                      {parsedBlocksRaw.map((blk) => (
+                      {parsedBlocksRaw.map((blk, bIdx) => (
                         <button
                           key={blk.id}
                           type="button"
                           onClick={() =>
                             setTemplateModalState((prev) =>
                               prev
-                                ? { ...prev, importSelectedBlockId: blk.id, name: blk.title || prev.name }
+                                ? { ...prev, importSelectedBlockId: blk.id }
                                 : prev
                             )
                           }
@@ -853,7 +962,7 @@ export default function SimpleRoutineBuilderModal({
                               : 'border-white/12 bg-white/[0.04] text-zinc-300'
                           }`}
                         >
-                          {blk.title} ({blk.items?.length || 0})
+                          D{bIdx + 1}: {blk.title} ({blk.items?.length || 0})
                         </button>
                       ))}
                     </div>
@@ -966,18 +1075,20 @@ export default function SimpleRoutineBuilderModal({
           {/* Footer fijo iOS */}
           {parsedBlocksRaw && (
             <div className="px-4 pt-3 pb-1 border-t border-white/[0.08] bg-[#060609] shrink-0 space-y-2">
-              {pendingAmbiguousCount > 0 && (
+              {effectivePendingAmbiguousCount > 0 && (
                 <div className="text-center text-[11px] font-bold text-amber-300">
-                  Elige una opción en {pendingAmbiguousCount} ejercicio(s) marcado(s)
+                  Elige una opción en {effectivePendingAmbiguousCount} ejercicio(s) marcado(s)
                 </div>
               )}
               <button
                 type="button"
-                disabled={approvedItems.length === 0 || pendingAmbiguousCount > 0}
+                disabled={effectiveApprovedCount === 0 || effectivePendingAmbiguousCount > 0}
                 onClick={handleUseParsedRoutine}
                 className="w-full bh-cta-skin rounded-2xl py-3.5 px-4 text-sm font-black text-white disabled:opacity-40 bh-press cursor-pointer"
               >
-                Usar esta rutina ({approvedItems.length})
+                {isMultiBlockImport
+                  ? `Cargar los ${parsedBlocksRaw.length} días (${effectiveApprovedCount} ej.)`
+                  : `Usar esta rutina (${effectiveApprovedCount})`}
               </button>
             </div>
           )}
@@ -1023,20 +1134,36 @@ export default function SimpleRoutineBuilderModal({
 
     const setExRest = (val) => {
       const clamped = Math.max(15, Math.min(300, Math.round(val)));
-      setTemplateModalState((prev) =>
-        prev
-          ? {
-              ...prev,
-              exercises: prev.exercises.map((it, i) =>
-                i === idx ? { ...it, restSeconds: clamped, descansoSeg: clamped } : it
-              ),
-            }
-          : prev
-      );
+      setTemplateModalState((prev) => {
+        if (!prev) return prev;
+        const nextEx = prev.exercises.map((it, i) =>
+          i === idx ? { ...it, restSeconds: clamped, descansoSeg: clamped } : it
+        );
+        return syncExercisesWithProgramDays(prev, nextEx);
+      });
+    };
+
+    const techCardKey = String(selEx.uid || `sel-${idx}`);
+    const techMeta = inferExerciseTechniqueMeta(selEx);
+    const isTechExpanded =
+      expandedTechByUid[techCardKey] !== undefined
+        ? Boolean(expandedTechByUid[techCardKey])
+        : Boolean(techMeta.hasDynamicKeywords);
+
+    const updateExerciseField = (patchOrFn) => {
+      setTemplateModalState((prev) => {
+        if (!prev) return prev;
+        const nextEx = prev.exercises.map((it, i) => {
+          if (i !== idx) return it;
+          const patch = typeof patchOrFn === 'function' ? patchOrFn(it) : patchOrFn;
+          return { ...it, ...patch };
+        });
+        return syncExercisesWithProgramDays(prev, nextEx);
+      });
     };
 
     return (
-      <div key={selEx.uid || `sel-${idx}`} className="space-y-1.5">
+      <div key={techCardKey} className="space-y-1.5">
         <div
           className={`bh-glass rounded-2xl p-4 space-y-3 ${
             ssInfo ? 'border-l-2 border-l-[var(--bh-accent)]' : ''
@@ -1073,7 +1200,7 @@ export default function SimpleRoutineBuilderModal({
                     if (!prev || idx === 0) return prev;
                     const copy = [...prev.exercises];
                     [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
+                    return syncExercisesWithProgramDays(prev, normalizeSupersetGroups(copy));
                   })
                 }
                 className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
@@ -1089,7 +1216,7 @@ export default function SimpleRoutineBuilderModal({
                     if (!prev || idx >= prev.exercises.length - 1) return prev;
                     const copy = [...prev.exercises];
                     [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
+                    return syncExercisesWithProgramDays(prev, normalizeSupersetGroups(copy));
                   })
                 }
                 className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
@@ -1102,12 +1229,10 @@ export default function SimpleRoutineBuilderModal({
                 onClick={() =>
                   setTemplateModalState((prev) =>
                     prev
-                      ? {
-                          ...prev,
-                          exercises: normalizeSupersetGroups(
-                            prev.exercises.filter((_, i) => i !== idx)
-                          ),
-                        }
+                      ? syncExercisesWithProgramDays(
+                          prev,
+                          normalizeSupersetGroups(prev.exercises.filter((_, i) => i !== idx))
+                        )
                       : prev
                   )
                 }
@@ -1127,18 +1252,9 @@ export default function SimpleRoutineBuilderModal({
                   type="button"
                   aria-label="Restar serie"
                   onClick={() =>
-                    setTemplateModalState((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            exercises: prev.exercises.map((it, i) =>
-                              i === idx
-                                ? { ...it, series: Math.max(1, (Number(it.series) || 4) - 1) }
-                                : it
-                            ),
-                          }
-                        : prev
-                    )
+                    updateExerciseField((it) => ({
+                      series: Math.max(1, (Number(it.series) || 4) - 1),
+                    }))
                   }
                   className="h-7 w-7 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sm font-black text-white flex items-center justify-center bh-press cursor-pointer"
                 >
@@ -1151,18 +1267,9 @@ export default function SimpleRoutineBuilderModal({
                   type="button"
                   aria-label="Sumar serie"
                   onClick={() =>
-                    setTemplateModalState((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            exercises: prev.exercises.map((it, i) =>
-                              i === idx
-                                ? { ...it, series: Math.min(10, (Number(it.series) || 4) + 1) }
-                                : it
-                            ),
-                          }
-                        : prev
-                    )
+                    updateExerciseField((it) => ({
+                      series: Math.min(10, (Number(it.series) || 4) + 1),
+                    }))
                   }
                   className="h-7 w-7 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-sm font-black text-white flex items-center justify-center bh-press cursor-pointer"
                 >
@@ -1172,25 +1279,21 @@ export default function SimpleRoutineBuilderModal({
             </div>
 
             <div className="rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2 flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-bold text-zinc-400">Reps</span>
+              <span className="text-[11px] font-bold text-zinc-400 shrink-0">Reps</span>
               <input
                 type="text"
-                value={selEx.reps || '10-12'}
+                value={selEx.reps ?? ''}
                 placeholder="10-12"
                 onChange={(e) => {
                   const val = e.target.value;
-                  setTemplateModalState((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          exercises: prev.exercises.map((it, i) =>
-                            i === idx ? { ...it, reps: val } : it
-                          ),
-                        }
-                      : prev
-                  );
+                  updateExerciseField({ reps: val });
                 }}
-                className="w-16 rounded-lg border border-white/12 bg-black/40 px-1.5 py-1 text-center font-mono text-xs font-black text-white bh-tabular focus:border-white/35 focus:outline-none"
+                onBlur={(e) => {
+                  if (!String(e.target.value || '').trim()) {
+                    updateExerciseField({ reps: '10-12' });
+                  }
+                }}
+                className="w-24 sm:w-28 rounded-lg border border-white/12 bg-black/40 px-2 py-1 text-center font-mono text-xs font-black text-white bh-tabular focus:border-white/35 focus:outline-none"
               />
             </div>
           </div>
@@ -1224,6 +1327,120 @@ export default function SimpleRoutineBuilderModal({
               </button>
             </div>
           </div>
+
+          {/* + Dinámica / Técnica avanzada */}
+          <div className="pt-1 border-t border-white/[0.06] space-y-2">
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedTechByUid((prev) => ({
+                  ...prev,
+                  [techCardKey]: !isTechExpanded,
+                }))
+              }
+              className={`w-full rounded-xl border px-3 py-1.5 text-[11px] font-bold flex items-center justify-between gap-2 transition cursor-pointer ${
+                techMeta.type !== 'normal' || techMeta.note
+                  ? 'border-amber-500/35 bg-amber-500/[0.08] text-amber-200'
+                  : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <span className="truncate">
+                {techMeta.type !== 'normal'
+                  ? `⚡ ${techMeta.shortLabel}${techMeta.note ? ` · ${techMeta.note}` : ''}`
+                  : techMeta.note
+                  ? `📝 ${techMeta.note}`
+                  : '+ Dinámica / Técnica'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                  isTechExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isTechExpanded && (
+              <div className="rounded-xl border border-white/[0.08] bg-[#0B0B10] p-2.5 space-y-2.5 animate-bh-pop">
+                <div className="flex flex-wrap gap-1.5">
+                  {EXERCISE_TECHNIQUE_TYPES.map((tOpt) => {
+                    const activeType = techMeta.type === tOpt.id;
+                    return (
+                      <button
+                        key={tOpt.id}
+                        type="button"
+                        onClick={() =>
+                          updateExerciseField({
+                            techniqueType: tOpt.id,
+                            dropset: tOpt.id === 'dropset',
+                          })
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition cursor-pointer ${
+                          activeType
+                            ? 'border-[#EF4444] bg-[#DC2626] text-white'
+                            : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {tOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Indicación de serie / dinámica
+                  </label>
+                  <input
+                    type="text"
+                    value={selEx.techniqueNote ?? selEx.techNote ?? selEx.notas ?? ''}
+                    placeholder="Ej. 8 reps + 8s aguantando arriba"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateExerciseField({
+                        techniqueNote: val,
+                        techNote: val,
+                        notas: val,
+                        notes: val,
+                      });
+                    }}
+                    className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-red-500/50 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {TECHNIQUE_QUICK_CHIPS.map((qChip) => (
+                    <button
+                      key={qChip.label}
+                      type="button"
+                      onClick={() => {
+                        const currNote = String(
+                          selEx.techniqueNote ?? selEx.techNote ?? ''
+                        ).trim();
+                        const nextNote =
+                          currNote && currNote.toLowerCase() !== qChip.label.toLowerCase()
+                            ? `${currNote} · ${qChip.label}`
+                            : qChip.label;
+                        updateExerciseField({
+                          techniqueType:
+                            qChip.type !== 'normal'
+                              ? qChip.type
+                              : techMeta.type || 'normal',
+                          techniqueNote: nextNote,
+                          techNote: nextNote,
+                          notas: nextNote,
+                          notes: nextNote,
+                          dropset:
+                            qChip.type === 'dropset' || techMeta.type === 'dropset',
+                        });
+                      }}
+                      className="rounded-lg border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] px-2 py-1 text-[10px] font-semibold text-zinc-200 cursor-pointer transition"
+                    >
+                      + {qChip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {idx < selectedCount - 1 && (
@@ -1232,7 +1449,12 @@ export default function SimpleRoutineBuilderModal({
               type="button"
               onClick={() =>
                 setTemplateModalState((prev) =>
-                  prev ? { ...prev, exercises: toggleLinkNextSuperset(prev.exercises, idx) } : prev
+                  prev
+                    ? syncExercisesWithProgramDays(
+                        prev,
+                        toggleLinkNextSuperset(prev.exercises, idx)
+                      )
+                    : prev
                 )
               }
               className={`rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
@@ -1253,6 +1475,28 @@ export default function SimpleRoutineBuilderModal({
     );
   };
 
+  const programDaysList = Array.isArray(templateModalState.programDays)
+    ? templateModalState.programDays
+    : [];
+  const isMultiDayProgramMode = programDaysList.length >= 2;
+  const activeProgramDayIdx = isMultiDayProgramMode
+    ? Math.max(
+        0,
+        Math.min(Number(templateModalState.activeProgramDayIdx) || 0, programDaysList.length - 1)
+      )
+    : 0;
+  const totalProgramExercisesCount = isMultiDayProgramMode
+    ? programDaysList.reduce(
+        (sum, d) => sum + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
+        0
+      )
+    : selectedCount;
+  const canSaveModalNow = isMultiDayProgramMode
+    ? String(templateModalState.name || '').trim().length > 0 &&
+      totalProgramExercisesCount > 0 &&
+      !isSavingTemplate
+    : canSaveTpl;
+
   const mainNode = (
     <div
       role="dialog"
@@ -1266,11 +1510,15 @@ export default function SimpleRoutineBuilderModal({
         style={{ paddingTop: 'max(0px, env(safe-area-inset-top, 0px))' }}
         className="w-full max-w-md h-[94dvh] max-h-[94dvh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[#07070A] border-t sm:border border-white/15 text-white shadow-2xl overflow-hidden animate-[bhFadeUp_0.28s_cubic-bezier(0.16,1,0.3,1)]"
       >
-        {/* Header limpio SIN tabs confusos */}
+        {/* Header limpio */}
         <div className="px-4 pt-4 pb-3.5 space-y-3 border-b border-white/[0.08] bg-[#0A0B10] shrink-0">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-black tracking-tight text-white">
-              {templateModalState.mode === 'edit' ? 'Editar rutina' : 'Nueva rutina'}
+              {isMultiDayProgramMode
+                ? `Programa semanal (${programDaysList.length} días)`
+                : templateModalState.mode === 'edit'
+                ? 'Editar rutina'
+                : 'Nueva rutina'}
             </h2>
             <button
               type="button"
@@ -1286,7 +1534,11 @@ export default function SimpleRoutineBuilderModal({
           <input
             type="text"
             value={templateModalState.name || ''}
-            placeholder="Nombre de tu rutina (ej. Espalda y Bíceps)"
+            placeholder={
+              isMultiDayProgramMode
+                ? 'Nombre del programa (ej. Hipertrofia 4 días)'
+                : 'Nombre de tu rutina (ej. Espalda y Bíceps)'
+            }
             onChange={(e) =>
               setTemplateModalState((prev) =>
                 prev ? { ...prev, name: e.target.value } : prev
@@ -1295,28 +1547,60 @@ export default function SimpleRoutineBuilderModal({
             className="w-full text-sm sm:text-base font-semibold bg-white/[0.05] border border-white/12 rounded-2xl px-4 py-3 text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
           />
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-            {NAME_SUGGESTION_CHIPS.map((chip) => {
-              const activeChip =
-                String(templateModalState.name || '').trim().toLowerCase() === chip.toLowerCase();
-              return (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() =>
-                    setTemplateModalState((prev) => (prev ? { ...prev, name: chip } : prev))
-                  }
-                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
-                    activeChip
-                      ? 'bg-white text-black border-white'
-                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {chip}
-                </button>
-              );
-            })}
-          </div>
+          {isMultiDayProgramMode ? (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+              {programDaysList.map((pDay, pIdx) => {
+                const isDayActive = pIdx === activeProgramDayIdx;
+                return (
+                  <button
+                    key={pDay.id || `pday-${pIdx}`}
+                    type="button"
+                    onClick={() =>
+                      setTemplateModalState((prev) => {
+                        if (!prev || !Array.isArray(prev.programDays)) return prev;
+                        const targetDay = prev.programDays[pIdx];
+                        return {
+                          ...prev,
+                          activeProgramDayIdx: pIdx,
+                          exercises: Array.isArray(targetDay?.exercises) ? targetDay.exercises : [],
+                        };
+                      })
+                    }
+                    className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                      isDayActive
+                        ? 'border-[#EF4444] bg-[#DC2626] text-white'
+                        : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    D{pIdx + 1}: {pDay.name} ({pDay.exercises?.length || 0})
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+              {NAME_SUGGESTION_CHIPS.map((chip) => {
+                const activeChip =
+                  String(templateModalState.name || '').trim().toLowerCase() === chip.toLowerCase();
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() =>
+                      setTemplateModalState((prev) => (prev ? { ...prev, name: chip } : prev))
+                    }
+                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                      activeChip
+                        ? 'bg-white text-black border-white'
+                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Cuerpo */}
@@ -1470,12 +1754,42 @@ export default function SimpleRoutineBuilderModal({
 
         {/* Footer fijo inferior */}
         <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)] border-t border-white/[0.08] bg-[#0A0B10] space-y-2.5 shrink-0">
+          {isMultiDayProgramMode && (
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
+              {[
+                { val: false, label: 'Guardar en Programas Semanales' },
+                { val: true, label: 'Guardar y aplicar a Mi Semana' },
+              ].map((opt) => {
+                const isSelected = Boolean(templateModalState.applyToWeekOnSave) === opt.val;
+                return (
+                  <button
+                    key={String(opt.val)}
+                    type="button"
+                    onClick={() =>
+                      setTemplateModalState((prev) =>
+                        prev ? { ...prev, applyToWeekOnSave: opt.val } : prev
+                      )
+                    }
+                    className={`rounded-lg px-2 py-1.5 text-[10px] font-bold transition cursor-pointer leading-tight ${
+                      isSelected
+                        ? 'bg-[#DC2626] text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {selectedCount > 0 && (
             <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400 px-1 bh-tabular">
               <span>
-                {selectedCount} {selectedCount === 1 ? 'ejercicio' : 'ejercicios'}
+                {isMultiDayProgramMode
+                  ? `${programDaysList.length} días · ${totalProgramExercisesCount} ejercicios totales`
+                  : `${selectedCount} ${selectedCount === 1 ? 'ejercicio' : 'ejercicios'}`}
               </span>
-              <span>~{estimatedRoutineMins} min estimados</span>
+              <span>~{estimatedRoutineMins} min este día</span>
             </div>
           )}
           <div className="grid grid-cols-2 gap-2.5">
@@ -1489,11 +1803,17 @@ export default function SimpleRoutineBuilderModal({
             </button>
             <button
               type="button"
-              disabled={!canSaveTpl}
+              disabled={!canSaveModalNow}
               onClick={onSaveTemplate}
               className="rounded-2xl bg-white text-black hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed py-3 text-xs font-black bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
             >
-              {isSavingTemplate ? 'Guardando...' : 'Guardar rutina'}
+              {isSavingTemplate
+                ? 'Guardando...'
+                : isMultiDayProgramMode
+                ? templateModalState.applyToWeekOnSave
+                  ? `Guardar y aplicar (${programDaysList.length}d)`
+                  : `Guardar programa (${programDaysList.length}d)`
+                : 'Guardar rutina'}
             </button>
           </div>
         </div>

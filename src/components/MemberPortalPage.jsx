@@ -186,6 +186,7 @@ import {
 } from '../data/weeklyPlansCatalog';
 import {
   buildSmartWarmupAndStretch,
+  inferExerciseTechniqueMeta,
   normalizeSupersetGroups,
   resolveSupersetSequenceMeta,
 } from '../utils/routineAnalyzer';
@@ -2526,6 +2527,8 @@ export default function MemberPortalPage({
       Number(activeTimerState.pausedRemainingMs) > 0
   );
   const [restNowTs, setRestNowTs] = useState(() => Date.now());
+  const [holdTimerState, setHoldTimerState] = useState(null); // { key, totalSecs, endTs, done }
+  const [holdNowTs, setHoldNowTs] = useState(() => Date.now());
   const [restBarPresetMenuOpen, setRestBarPresetMenuOpen] = useState(false);
   const audioCtxRef = useRef(null);
   const lastAlertedTimerEndTsRef = useRef(null);
@@ -2540,6 +2543,25 @@ export default function MemberPortalPage({
       return true;
     }
   });
+  useEffect(() => {
+    if (!holdTimerState?.endTs || holdTimerState.done) return undefined;
+    const tick = () => {
+      const now = Date.now();
+      setHoldNowTs(now);
+      if (now >= holdTimerState.endTs) {
+        triggerTimerVibration();
+        if (!restSoundMuted) {
+          playWebAudioFallbackCue(audioCtxRef, false);
+        }
+        setHoldTimerState((prev) =>
+          prev ? { ...prev, endTs: null, done: true } : null
+        );
+      }
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [holdTimerState?.endTs, holdTimerState?.done, restSoundMuted]);
   const unlockExplicitTimerAudio = useCallback(() => {
     try {
       if (typeof navigator !== 'undefined' && navigator.audioSession) {
@@ -7922,9 +7944,130 @@ export default function MemberPortalPage({
     return await persistRoutinePreferences({ nextTemplates });
   };
 
+  const serializeBuilderExercises = (exList = []) =>
+    normalizeSupersetGroups(
+      (Array.isArray(exList) ? exList : [])
+        .filter((ex) => ex && (ex.name || ex.ejercicio))
+        .map((ex, idx) => {
+          const techMeta = inferExerciseTechniqueMeta(ex);
+          const cleanTechNote = String(
+            ex.techniqueNote ?? ex.techNote ?? ex.notas ?? ex.notes ?? techMeta.note ?? ''
+          ).trim();
+          return {
+            uid: ex.uid || `TPL-EX-${Date.now()}-${idx}`,
+            id: ex.id || undefined,
+            name: ex.name || ex.ejercicio,
+            ejercicio: ex.name || ex.ejercicio,
+            muscle_group: ex.muscle_group || 'General',
+            equipment_type: ex.equipment_type || 'Máquina',
+            animation_url: ex.animation_url || '',
+            series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
+            reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
+            restSeconds: Math.max(
+              15,
+              Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
+            ),
+            descansoSeg: Math.max(
+              15,
+              Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
+            ),
+            ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+            ...(ex.supersetId ? { supersetId: String(ex.supersetId).trim() } : {}),
+            ...(ex.tempo ? { tempo: String(ex.tempo).trim() } : {}),
+            ...(techMeta.type && techMeta.type !== 'normal' ? { techniqueType: techMeta.type } : {}),
+            ...(cleanTechNote
+              ? { techniqueNote: cleanTechNote, techNote: cleanTechNote, notas: cleanTechNote, notes: cleanTechNote }
+              : {}),
+            ...(techMeta.dropset ? { dropset: true } : {}),
+          };
+        })
+    );
+
   const handleSaveTemplateModal = async () => {
     if (!templateModalState || isSavingTemplate) return;
     const cleanName = String(templateModalState.name || '').trim();
+    const programDaysRaw = Array.isArray(templateModalState.programDays)
+      ? templateModalState.programDays
+      : [];
+
+    if (programDaysRaw.length >= 2) {
+      const normalizedDays = programDaysRaw
+        .map((d, dIdx) => {
+          const exs = serializeBuilderExercises(d?.exercises || []);
+          if (exs.length === 0) return null;
+          const wMeta = CUSTOM_WEEK_DAYS[dIdx % CUSTOM_WEEK_DAYS.length];
+          return {
+            key: String(d?.key || wMeta?.key || `d${dIdx + 1}`),
+            label: wMeta?.label || d?.label || `Día ${dIdx + 1}`,
+            name: String(d?.name || wMeta?.label || `Día ${dIdx + 1}`).trim(),
+            includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
+            exercises: exs,
+          };
+        })
+        .filter(Boolean);
+      if (!cleanName || normalizedDays.length === 0) return;
+
+      setIsSavingTemplate(true);
+      try {
+        const progId = `imp-prog-${Date.now()}`;
+        const cleanNotes = String(templateModalState.notes || '').trim();
+        const programEntry = {
+          id: progId,
+          isWeeklyProgram: true,
+          focusLabel: 'Importada',
+          daysPerWeek: normalizedDays.length,
+          name: cleanName,
+          includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
+          ...(cleanNotes ? { notes: cleanNotes } : {}),
+          updatedAt: new Date().toISOString(),
+          days: normalizedDays,
+        };
+        const nextList = [programEntry, ...customTemplates];
+        const applyToWeek = Boolean(templateModalState.applyToWeekOnSave);
+        let saveRes;
+        let cloudRes = { ok: false };
+        if (applyToWeek) {
+          const nextSchedule = buildSequentialWeekScheduleForProgram(progId, normalizedDays);
+          setActiveCustomTemplateId('');
+          applyTodayOverrideWorkout(null);
+          setEditingWeekDayKey('lun');
+          saveRes = await persistRoutinePreferences({
+            nextTemplates: nextList,
+            nextSchedule,
+            nextUseCustomWeek: true,
+          });
+          const orderedCloudDays = normalizedDays.slice(0, CUSTOM_WEEK_DAYS.length).map((d, dIdx) => {
+            const wd = CUSTOM_WEEK_DAYS[dIdx];
+            return {
+              key: wd.key,
+              label: wd.label,
+              name: d.name || wd.label,
+              exercises: d.exercises,
+            };
+          });
+          cloudRes = await syncMemberRoutineAuditToCloud({
+            replaceFullSchedule: orderedCloudDays,
+            summaryText: `Socio importó y aplicó "${cleanName}" (${normalizedDays.length} días) desde /mi-gym`,
+            planTitle: cleanName,
+          }).catch(() => ({ ok: false }));
+        } else {
+          saveRes = await persistCustomTemplates(nextList);
+        }
+        if (saveRes?.ok || cloudRes?.ok) {
+          setPlantillasToastMsg(
+            applyToWeek
+              ? `✓ "${cleanName}" (${normalizedDays.length} días) guardado y aplicado a Mi Semana`
+              : `✓ "${cleanName}" (${normalizedDays.length} días) guardado en Programas Semanales`
+          );
+          setTimeout(() => setPlantillasToastMsg(''), 4200);
+        }
+        setTemplateModalState(null);
+      } finally {
+        setIsSavingTemplate(false);
+      }
+      return;
+    }
+
     const validExercises = Array.isArray(templateModalState.exercises)
       ? templateModalState.exercises.filter((ex) => ex && (ex.name || ex.ejercicio))
       : [];
@@ -7932,31 +8075,7 @@ export default function MemberPortalPage({
 
     setIsSavingTemplate(true);
     try {
-      const normalizedExs = normalizeSupersetGroups(
-        validExercises.map((ex, idx) => ({
-          uid: ex.uid || `TPL-EX-${Date.now()}-${idx}`,
-          id: ex.id || undefined,
-          name: ex.name || ex.ejercicio,
-          ejercicio: ex.name || ex.ejercicio,
-          muscle_group: ex.muscle_group || 'General',
-          equipment_type: ex.equipment_type || 'Máquina',
-          animation_url: ex.animation_url || '',
-          series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
-          reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
-          restSeconds: Math.max(
-            15,
-            Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
-          ),
-          descansoSeg: Math.max(
-            15,
-            Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
-          ),
-          ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
-          ...(ex.supersetId ? { supersetId: String(ex.supersetId).trim() } : {}),
-          ...(ex.techNote ? { techNote: String(ex.techNote).trim() } : {}),
-          ...(ex.notas || ex.techNote ? { notas: String(ex.notas || ex.techNote).trim() } : {}),
-        }))
-      );
+      const normalizedExs = serializeBuilderExercises(validExercises);
       const tplId =
         templateModalState.mode === 'edit' && templateModalState.id
           ? templateModalState.id
@@ -8032,7 +8151,8 @@ export default function MemberPortalPage({
   const handleSaveMultipleImportedTemplates = async (
     parsedBlocksRaw = [],
     parsedNotesRaw = [],
-    mapRowToTemplateExercise
+    mapRowToTemplateExercise,
+    options = {}
   ) => {
     if (isSavingTemplate || !Array.isArray(parsedBlocksRaw) || parsedBlocksRaw.length < 2) return;
     setIsSavingTemplate(true);
@@ -8058,23 +8178,56 @@ export default function MemberPortalPage({
         .filter(Boolean);
 
       if (importedDays.length === 0) return;
+      const programTitle = String(
+        options?.programTitle || templateModalState?.name || `Programa (${importedDays.length} días)`
+      ).trim();
       const programEntry = {
         id: progId,
         isWeeklyProgram: true,
         focusLabel: 'Importada',
         daysPerWeek: importedDays.length,
-        name: String(
-          templateModalState?.name || `Programa (${importedDays.length} días)`
-        ).trim(),
+        name: programTitle,
         includeWarmupStretch: templateModalState?.includeWarmupStretch !== false,
         ...(notesText ? { notes: notesText } : {}),
         updatedAt: new Date().toISOString(),
         days: importedDays,
       };
-      const saveRes = await persistCustomTemplates([programEntry, ...customTemplates]);
-      if (saveRes?.ok) {
+      const nextList = [programEntry, ...customTemplates];
+      const applyToWeek = Boolean(options?.applyToWeek);
+      let saveRes;
+      let cloudRes = { ok: false };
+      if (applyToWeek) {
+        const nextSchedule = buildSequentialWeekScheduleForProgram(progId, importedDays);
+        setActiveCustomTemplateId('');
+        applyTodayOverrideWorkout(null);
+        setEditingWeekDayKey('lun');
+        saveRes = await persistRoutinePreferences({
+          nextTemplates: nextList,
+          nextSchedule,
+          nextUseCustomWeek: true,
+        });
+        const orderedCloudDays = importedDays.slice(0, CUSTOM_WEEK_DAYS.length).map((d, dIdx) => {
+          const wd = CUSTOM_WEEK_DAYS[dIdx];
+          return {
+            key: wd.key,
+            label: wd.label,
+            name: d.name || wd.label,
+            exercises: d.exercises,
+          };
+        });
+        cloudRes = await syncMemberRoutineAuditToCloud({
+          replaceFullSchedule: orderedCloudDays,
+          summaryText: `Socio importó y aplicó "${programTitle}" (${importedDays.length} días)`,
+          planTitle: programTitle,
+        }).catch(() => ({ ok: false }));
+      } else {
+        saveRes = await persistCustomTemplates(nextList);
+      }
+      if (saveRes?.ok || cloudRes?.ok) {
         setPlantillasToastMsg(
-          `✓ Programa "${programEntry.name}" (${importedDays.length} días) guardado en Mis Rutinas`
+          applyToWeek
+            ? `✓ Programa "${programEntry.name}" (${importedDays.length} días) guardado y aplicado a Mi Semana`
+            : `✓ Programa "${programEntry.name}" (${importedDays.length} días) guardado en Programas Semanales`
         );
         setTimeout(() => setPlantillasToastMsg(''), 3800);
       }
@@ -8127,11 +8280,20 @@ export default function MemberPortalPage({
         rest_seconds: Number(item?.restSeconds ?? item?.descansoSeg ?? item?.rest_seconds) || 90,
         rest: `${Number(item?.restSeconds ?? item?.descansoSeg ?? item?.rest_seconds) || 90}s`,
         tempo: String(item?.tempo || '').trim(),
-        dropset: Boolean(item?.dropset || item?.drop_set),
+        dropset: Boolean(item?.dropset || item?.drop_set || item?.techniqueType === 'dropset'),
+        ...(item?.techniqueType && item.techniqueType !== 'normal'
+          ? { techniqueType: String(item.techniqueType).trim() }
+          : {}),
+        ...(item?.techniqueNote || item?.techNote
+          ? {
+              techniqueNote: String(item.techniqueNote || item.techNote || '').trim(),
+              techNote: String(item.techNote || item.techniqueNote || '').trim(),
+            }
+          : {}),
         supersetGroup: item?.supersetGroup || '',
         supersetLabel: item?.supersetLabel || '',
         supersetId: item?.supersetId || '',
-        notes: item?.notas || item?.notes || '',
+        notes: item?.techniqueNote || item?.techNote || item?.notas || item?.notes || '',
       }));
 
     let nextDaysConfig = [];
@@ -14615,7 +14777,7 @@ export default function MemberPortalPage({
                                                           </span>
                                                         )}
                                                         {ssEx?.tempo && (
-                                                          <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                          <span className="rounded-full border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-red-200">
                                                             Tempo {ssEx.tempo}
                                                           </span>
                                                         )}
@@ -14737,7 +14899,7 @@ export default function MemberPortalPage({
                                                 </span>
                                               )}
                                               {ex?.tempo && (
-                                                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-red-200">
                                                   Tempo {ex.tempo}
                                                 </span>
                                               )}
@@ -14799,7 +14961,7 @@ export default function MemberPortalPage({
                                                 </span>
                                               )}
                                               {ex?.tempo && (
-                                                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-red-200">
                                                   Tempo {ex.tempo}
                                                 </span>
                                               )}
@@ -15154,7 +15316,7 @@ export default function MemberPortalPage({
                         const supersetFrameColors = [
                           'border-emerald-500/45 bg-emerald-500/10',
                           'border-[#DC2626]/45 bg-[#DC2626]/10',
-                          'border-sky-500/45 bg-sky-500/10',
+                          'border-amber-500/45 bg-amber-500/10',
                         ];
 
                         return (
@@ -15488,13 +15650,13 @@ export default function MemberPortalPage({
                                         <span>◆ {rankInfo.currentRank}</span>
                                       </button>
                                     )}
-                                    {(ex?.dropset || ex?.drop_set) && (
+                                    {(ex?.dropset || ex?.drop_set || ex?.techniqueType === 'dropset') && (
                                       <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-200">
                                         ⚡ DROPSET
                                       </span>
                                     )}
                                     {String(ex?.tempo || '').trim() && (
-                                      <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-3 py-1 font-mono text-xs font-bold text-indigo-200">
+                                      <span className="rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 font-mono text-xs font-bold text-red-200">
                                         ⏱ {String(ex.tempo).trim()}
                                       </span>
                                     )}
@@ -15504,19 +15666,101 @@ export default function MemberPortalPage({
                                       </span>
                                     )}
                                   </div>
-                                  {showCoachNote ? (
-                                    <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 max-w-full">
-                                      {rawNote}
-                                    </div>
-                                  ) : supersetSwitcherData ? (
-                                    <p className="text-[11px] font-semibold text-zinc-400 px-2">
-                                      {`Sin pausa entre A–${
-                                        supersetSwitcherData.items[
-                                          supersetSwitcherData.items.length - 1
-                                        ]?.letter || 'B'
-                                      } · Descanso ${restLabel} al completar la ronda`}
-                                    </p>
-                                  ) : null}
+                                  {(() => {
+                                    const activeTechMeta = inferExerciseTechniqueMeta({
+                                      ...ex,
+                                      notas: rawNote,
+                                      reps: activeTargetRepsText,
+                                    });
+                                    const hasDynamicCallout = Boolean(
+                                      activeTechMeta.type !== 'normal' ||
+                                        activeTechMeta.note ||
+                                        activeTechMeta.holdSeconds !== null ||
+                                        showCoachNote
+                                    );
+                                    const holdKey = `${rowStorageKey}__hold`;
+                                    const isThisHoldActive = holdTimerState?.key === holdKey;
+                                    const holdSecs = activeTechMeta.holdSeconds;
+                                    const holdRemaining =
+                                      isThisHoldActive && holdTimerState?.endTs
+                                        ? Math.max(
+                                            0,
+                                            Math.ceil((holdTimerState.endTs - holdNowTs) / 1000)
+                                          )
+                                        : holdSecs;
+                                    const isHoldDone = Boolean(
+                                      isThisHoldActive && holdTimerState?.done
+                                    );
+
+                                    if (hasDynamicCallout) {
+                                      const noteDisplay =
+                                        activeTechMeta.note ||
+                                        (showCoachNote ? rawNote : '') ||
+                                        (activeTechMeta.tempo ? `Tempo ${activeTechMeta.tempo}` : '');
+                                      return (
+                                        <div className="w-full rounded-xl border border-amber-500/35 bg-gradient-to-r from-red-500/[0.12] to-amber-500/[0.08] px-3 py-2 text-xs text-zinc-100 space-y-2 text-left">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5">
+                                              {activeTechMeta.type !== 'normal' && (
+                                                <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                                                  ⚡ {activeTechMeta.shortLabel}
+                                                </span>
+                                              )}
+                                              {noteDisplay && (
+                                                <span className="font-semibold text-amber-100 leading-snug break-words">
+                                                  {noteDisplay}
+                                                </span>
+                                              )}
+                                            </div>
+                                            {holdSecs !== null && holdSecs >= 2 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (isThisHoldActive && !isHoldDone && holdTimerState?.endTs) {
+                                                    setHoldTimerState(null);
+                                                    return;
+                                                  }
+                                                  setHoldNowTs(Date.now());
+                                                  setHoldTimerState({
+                                                    key: holdKey,
+                                                    totalSecs: holdSecs,
+                                                    endTs: Date.now() + holdSecs * 1000,
+                                                    done: false,
+                                                  });
+                                                }}
+                                                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-black bh-tabular cursor-pointer transition ${
+                                                  isHoldDone
+                                                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                                                    : isThisHoldActive
+                                                    ? 'border-red-400 bg-[#DC2626] text-white animate-pulse'
+                                                    : 'border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                                }`}
+                                              >
+                                                {isHoldDone
+                                                  ? `✓ ${holdSecs}s listo (repetir)`
+                                                  : isThisHoldActive
+                                                  ? `⏱ ${holdRemaining}s · Parar`
+                                                  : `⏱ Cronómetro pausa (${holdSecs}s)`}
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    }
+
+                                    if (supersetSwitcherData) {
+                                      return (
+                                        <p className="text-[11px] font-semibold text-zinc-400 px-2">
+                                          {`Sin pausa entre A–${
+                                            supersetSwitcherData.items[
+                                              supersetSwitcherData.items.length - 1
+                                            ]?.letter || 'B'
+                                          } · Descanso ${restLabel} al completar la ronda`}
+                                        </p>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
                                   {shortInjuryWarning && (
                                     <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
                                       {shortInjuryWarning}

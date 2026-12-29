@@ -9358,7 +9358,9 @@ function normalizeRoutineExerciseItem(
     .slice(0, 16);
   const supersetId = sanitizeRoutineText(ex?.supersetId || '', 64);
   const tempo = sanitizeRoutineText(ex?.tempo || '', 32);
-  const dropset = Boolean(ex?.dropset || ex?.drop_set);
+  const techniqueType = sanitizeRoutineText(ex?.techniqueType || '', 32);
+  const techniqueNote = sanitizeRoutineText(ex?.techniqueNote || '', 500);
+  const dropset = Boolean(ex?.dropset || ex?.drop_set || techniqueType === 'dropset');
   const animationUrl = sanitizeRoutineMediaUrl(ex?.animation_url);
   const candidateUid = sanitizeRoutineText(ex?.uid || '', 80);
   let resolvedUid = candidateUid || `EX-${dIdx + 1}-${eIdx + 1}`;
@@ -9397,6 +9399,8 @@ function normalizeRoutineExerciseItem(
     ...(supersetId ? { supersetId } : {}),
     ...(techNote ? { techNote } : {}),
     ...(tempo ? { tempo } : {}),
+    ...(techniqueType && techniqueType !== 'normal' ? { techniqueType } : {}),
+    ...(techniqueNote ? { techniqueNote } : {}),
     ...(dropset ? { dropset: true } : {}),
   };
 }

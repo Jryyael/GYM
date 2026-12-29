@@ -1,4 +1,5 @@
 import { matchesExerciseQuery, normalizeExerciseText } from '../data/weeklyPlansCatalog.js';
+import { inferExerciseTechniqueMeta } from './routineAnalyzer.js';
 
 const STOP_WORDS = new Set([
   'con',
@@ -459,20 +460,21 @@ function extractTechNotesAndClean(segment = '') {
     /\bRIR\s*\d+(?:\s*[-–]\s*\d+)?\b/gi,
     /\bRPE\s*\d+(?:\s*[-–]\s*\d+)?\b/gi,
     /\btempo\s*\d\s*[-–]\s*\d\s*[-–]\s*\d(?:\s*[-–]\s*\d)?\b/gi,
-    /\b(?:apretando|sosteniendo|manteniendo|aguantando|con\s+pausa\s+de?)\s+\d+\s*(?:s|seg|segundos?)(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
-    /\b\d+\s*(?:s|seg|segundos?)\s+(?:abajo|arriba|de\s+pausa|en\s+cada\s+rep(?:eticion)?)\b/gi,
+    /\b(?:apretando|sosteniendo|sostener|manteniendo|aguantando|aguantar|con\s+pausa\s+de?)\s+\d+\s*(?:s|seg|segundos?)(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
+    /\b\d+\s*(?:s|seg|segundos?)\s+(?:abajo|arriba|de\s+pausa|en\s+cada\s+rep(?:eticion)?|aguantando|sosteniendo)\b/gi,
+    /\b(?:bajada|excentrica|negativa)\s+lenta(?:\s+\d+\s*(?:s|seg|segundos?))?\b/gi,
     /\bapretando\s+(?:abajo|arriba)\b/gi,
     /\bpausa\s+(?:arriba|abajo)\b/gi,
     /\bdrop\s*sets?\b/gi,
-    /\brest\s*pause\b/gi,
+    /\brest\s*[- ]?\s*pause\b/gi,
     /\bunilateral\b/gi,
     /\bexc[eé]ntrica\s+lenta\b/gi,
     /\bnegativa\s+lenta\b/gi,
     /\bsin\s+bloquear(?:\s+(?:rodillas?|codos?))?\b/gi,
     /\b(?:hasta|al)\s+fallo\b/gi,
     /\bpausa\s+de?\s*\d+\s*(?:s|seg|segundos?)\b/gi,
-    /\bisometria\s*\d*\s*(?:s|seg|segundos?)?\b/gi,
-    /\b(?:en\s+)?piramide\b/gi,
+    /\bisometr(?:ia|ico|ica)\s*\d*\s*(?:s|seg|segundos?)?\b/gi,
+    /\b(?:en\s+)?piramid(?:e|al)\b/gi,
     /\bcontrolad[oa]s?\b/gi,
   ];
 
@@ -1095,6 +1097,11 @@ export function parseRoutineText(rawText = '', catalog = []) {
     const match = matchExerciseAgainstCatalog(ep.rawName, safeCatalog, blockCtx);
     const capName = ep.rawName.charAt(0).toUpperCase() + ep.rawName.slice(1);
     const partSuffix = extra.partSuffix ? `-${extra.partSuffix}` : '';
+    const resolvedTech = inferExerciseTechniqueMeta({
+      techNote: ep.techNote || '',
+      rawLine: String(rawLine || ''),
+      reps: extra.repsOverride ?? ep.reps,
+    });
     const item = {
       lineId: `parsed-${lineIdx}${partSuffix}-${normalizeExerciseText(ep.rawName).slice(0, 12).replace(/\s+/g, '-')}`,
       blockId: block.id,
@@ -1102,6 +1109,9 @@ export function parseRoutineText(rawText = '', catalog = []) {
       rawLine: String(rawLine).trim(),
       rawName: capName,
       techNote: ep.techNote || '',
+      techniqueType: resolvedTech.type || 'normal',
+      techniqueNote: resolvedTech.note || ep.techNote || '',
+      dropset: Boolean(resolvedTech.dropset),
       restSeconds: ep.restSeconds ?? null,
       series: extra.seriesOverride ?? ep.series,
       reps: extra.repsOverride ?? ep.reps,
@@ -1137,6 +1147,15 @@ export function parseRoutineText(rawText = '', catalog = []) {
       existingParts.push(finalNotePart);
       targetItem.techNote = existingParts.join(' · ');
     }
+    const refreshedTech = inferExerciseTechniqueMeta({
+      techniqueType: targetItem.techniqueType,
+      techNote: targetItem.techNote,
+      rawLine: `${targetItem.rawLine || ''} ${cleanedNoteBody}`,
+      reps: targetItem.reps,
+    });
+    targetItem.techniqueType = refreshedTech.type || targetItem.techniqueType || 'normal';
+    targetItem.techniqueNote = targetItem.techNote || refreshedTech.note || '';
+    if (refreshedTech.dropset) targetItem.dropset = true;
   };
 
   lines.forEach((rawLine, lineIdx) => {
