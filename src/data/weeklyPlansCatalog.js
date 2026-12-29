@@ -807,47 +807,227 @@ export const WEEKLY_PLANS_CATALOG = [
   },
 ];
 
-const WEEK_DAY_KEYS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
+export const WEEK_DAY_KEYS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
+
+const WEEK_DAY_LABEL_MAP = {
+  lun: 'Lunes',
+  mar: 'Martes',
+  mie: 'Miércoles',
+  jue: 'Jueves',
+  vie: 'Viernes',
+  sab: 'Sábado',
+  dom: 'Domingo',
+};
+
+/**
+ * Mapea secuencialmente los días de un programa semanal (D1→Lun, D2→Mar, D3→Mié...)
+ * y limpia los días sobrantes a 'rest' para nunca repetir días.
+ */
+export function buildSequentialWeekScheduleForProgram(programId, daysList = []) {
+  const cleanProgramId = String(programId || '').trim();
+  const nextSchedule = {};
+  WEEK_DAY_KEYS.forEach((wk) => {
+    nextSchedule[wk] = 'rest';
+  });
+  if (!cleanProgramId || !Array.isArray(daysList)) return nextSchedule;
+
+  daysList.slice(0, WEEK_DAY_KEYS.length).forEach((dayObj, idx) => {
+    const targetWeekKey = WEEK_DAY_KEYS[idx];
+    if (!dayObj || !Array.isArray(dayObj.exercises) || dayObj.exercises.length === 0) return;
+    if (dayObj.originalTemplateId) {
+      nextSchedule[targetWeekKey] = String(dayObj.originalTemplateId);
+      return;
+    }
+    const dayKey = String(dayObj.key || targetWeekKey).trim() || targetWeekKey;
+    nextSchedule[targetWeekKey] = `${cleanProgramId}::${dayKey}`;
+  });
+  return nextSchedule;
+}
+
+/**
+ * Resuelve cualquier referencia en `customWeekSchedule`:
+ * - ID directo de plantilla individual (`tpl-123` / `ready-push`)
+ * - ID compuesto de día dentro de un programa semanal (`wp-prog-fuerza4::lun` o `progId::dayKey`)
+ */
+export function resolveScheduledTemplateEntry(
+  assignedId,
+  customTemplates = [],
+  readyGymTemplates = []
+) {
+  const raw = String(assignedId || '').trim();
+  if (!raw || raw === 'rest') return null;
+  const customArr = Array.isArray(customTemplates) ? customTemplates : [];
+  const readyArr = Array.isArray(readyGymTemplates) ? readyGymTemplates : [];
+
+  if (raw.includes('::')) {
+    const sepIdx = raw.indexOf('::');
+    const progId = raw.slice(0, sepIdx);
+    const dayKey = raw.slice(sepIdx + 2);
+    const ownerProg = customArr.find((t) => t && String(t.id || '') === progId);
+    const ownerDays = Array.isArray(ownerProg?.days) ? ownerProg.days : [];
+    const dayMatch =
+      ownerDays.find((d) => d && String(d.key || '') === dayKey) ||
+      ownerDays[Number(dayKey)] ||
+      null;
+    if (dayMatch && Array.isArray(dayMatch.exercises)) {
+      return {
+        ...dayMatch,
+        id: raw,
+        parentProgramId: ownerProg.id,
+        parentProgramName: ownerProg.name || 'Programa Semanal',
+        name: String(dayMatch.name || dayMatch.label || ownerProg.name || 'Día').trim(),
+        includeWarmupStretch:
+          dayMatch.includeWarmupStretch !== undefined
+            ? dayMatch.includeWarmupStretch !== false
+            : ownerProg.includeWarmupStretch !== false,
+        exercises: dayMatch.exercises,
+      };
+    }
+  }
+
+  return (
+    customArr.find((t) => t && !t.isWeeklyProgram && String(t.id || '') === raw) ||
+    customArr.find((t) => t && String(t.id || '') === raw && Array.isArray(t.exercises)) ||
+    readyArr.find((t) => t && String(t.id || '') === raw) ||
+    null
+  );
+}
+
+/**
+ * Separa `customTemplates` en:
+ * - `programs`: programas semanales agrupados (nuevos `isWeeklyProgram: true` y agrupados legacy por `sourceWeeklyPlanId` / `sourceCloudId` / `sourceSharedId`)
+ * - `singletons`: sesiones individuales de 1 solo día
+ */
+export function splitCustomTemplatesAndPrograms(customTemplates = []) {
+  const list = Array.isArray(customTemplates) ? customTemplates : [];
+  const programs = [];
+  const singletons = [];
+  const legacyGroups = new Map();
+
+  list.forEach((tpl) => {
+    if (!tpl || typeof tpl !== 'object') return;
+    if (tpl.isWeeklyProgram && Array.isArray(tpl.days) && tpl.days.length > 0) {
+      programs.push(tpl);
+      return;
+    }
+
+    const legacySourceKey = tpl.sourceWeeklyPlanId
+      ? `wp:${tpl.sourceWeeklyPlanId}`
+      : tpl.sourceCloudId
+      ? `cl:${tpl.sourceCloudId}`
+      : tpl.sourceSharedId && String(tpl.id || '').includes('tpl-sh-')
+      ? `sh:${tpl.sourceSharedId}`
+      : '';
+
+    if (legacySourceKey) {
+      if (!legacyGroups.has(legacySourceKey)) {
+        legacyGroups.set(legacySourceKey, []);
+      }
+      legacyGroups.get(legacySourceKey).push(tpl);
+      return;
+    }
+
+    singletons.push(tpl);
+  });
+
+  legacyGroups.forEach((items, groupKey) => {
+    if (items.length <= 1 && groupKey.startsWith('sh:')) {
+      singletons.push(...items);
+      return;
+    }
+    const wpId = items[0]?.sourceWeeklyPlanId || '';
+    const catalogPlan = wpId ? WEEKLY_PLANS_CATALOG.find((p) => p.id === wpId) : null;
+    const sorted = [...items].sort((a, b) => {
+      const idxA = WEEK_DAY_KEYS.indexOf(String(a?.sourceWeeklyDayKey || ''));
+      const idxB = WEEK_DAY_KEYS.indexOf(String(b?.sourceWeeklyDayKey || ''));
+      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+    });
+    const days = sorted.map((it, idx) => {
+      const wKey = it.sourceWeeklyDayKey || WEEK_DAY_KEYS[idx % 7];
+      return {
+        key: wKey,
+        label: WEEK_DAY_LABEL_MAP[wKey] || `Día ${idx + 1}`,
+        name: it.name || WEEK_DAY_LABEL_MAP[wKey] || `Día ${idx + 1}`,
+        includeWarmupStretch: it.includeWarmupStretch !== false,
+        originalTemplateId: it.id,
+        exercises: Array.isArray(it.exercises) ? it.exercises : [],
+      };
+    });
+    programs.push({
+      id: catalogPlan ? `wp-prog-${catalogPlan.id}` : `legacy-prog-${groupKey}`,
+      isWeeklyProgram: true,
+      isLegacyGrouped: true,
+      legacyItemIds: sorted.map((it) => String(it.id)),
+      sourceWeeklyPlanId: wpId || undefined,
+      focusLabel: catalogPlan?.focusLabel || 'Programa',
+      level: catalogPlan?.level || '',
+      daysPerWeek: days.length,
+      name: catalogPlan?.title || String(sorted[0]?.name || 'Programa Semanal').split(' · ')[0],
+      updatedAt: sorted[0]?.updatedAt || new Date().toISOString(),
+      includeWarmupStretch: true,
+      days,
+    });
+  });
+
+  return { programs, singletons };
+}
 
 /**
  * Convierte un plan semanal completo (`WEEKLY_PLANS_CATALOG`) en:
- * - `dayTemplates`: lista de plantillas de día resueltas contra `gym_exercises` (compatibles con `customTemplates`)
- * - `weekSchedule`: mapa `{ lun..dom: templateId | 'rest' }` compatible con `customWeekSchedule`
+ * - `nextTemplates`: 1 programa semanal agrupado (`isWeeklyProgram: true` con `days` D1..DN) sin fragmentar en múltiples tarjetas
+ * - `nextSchedule`: asignación secuencial `D1→lun`, `D2→mar`, ... dejando días libres en `'rest'`
  */
 export function buildWeeklyPlanApplicationPayload(plan, catalog = [], existingCustomTemplates = []) {
   if (!plan || !plan.schedule) {
-    return { nextTemplates: Array.isArray(existingCustomTemplates) ? existingCustomTemplates : [], nextSchedule: {} };
+    return { nextTemplates: Array.isArray(existingCustomTemplates) ? existingCustomTemplates : [], nextSchedule: {}, programEntry: null, orderedDays: [] };
   }
   const planPrefix = `wp-${plan.id}-`;
+  const progId = `wp-prog-${plan.id}`;
   const nowIso = new Date().toISOString();
-  const nextSchedule = {};
-  const generatedTemplates = [];
+  const orderedDays = [];
 
   WEEK_DAY_KEYS.forEach((dayKey) => {
     const dayDef = plan.schedule[dayKey];
     if (!dayDef || !Array.isArray(dayDef.exercises) || dayDef.exercises.length === 0) {
-      nextSchedule[dayKey] = 'rest';
       return;
     }
-    const tplId = `${planPrefix}${dayKey}`;
-    const resolvedExercises = buildDayExercises(dayDef.exercises, catalog, tplId);
-    generatedTemplates.push({
-      id: tplId,
-      sourceWeeklyPlanId: plan.id,
-      sourceWeeklyDayKey: dayKey,
+    const resolvedExercises = buildDayExercises(dayDef.exercises, catalog, `${progId}-${dayKey}`);
+    orderedDays.push({
+      key: dayKey,
+      label: WEEK_DAY_LABEL_MAP[dayKey] || dayKey,
       name: dayDef.name || plan.title,
-      updatedAt: nowIso,
+      includeWarmupStretch: true,
       exercises: resolvedExercises,
     });
-    nextSchedule[dayKey] = tplId;
   });
 
+  const programEntry = {
+    id: progId,
+    isWeeklyProgram: true,
+    sourceWeeklyPlanId: plan.id,
+    focusLabel: plan.focusLabel || '',
+    level: plan.level || '',
+    daysPerWeek: orderedDays.length,
+    name: plan.title,
+    includeWarmupStretch: true,
+    updatedAt: nowIso,
+    days: orderedDays,
+  };
+
+  const nextSchedule = buildSequentialWeekScheduleForProgram(progId, orderedDays);
+
   const existingFiltered = (Array.isArray(existingCustomTemplates) ? existingCustomTemplates : []).filter(
-    (t) => t && !String(t.id || '').startsWith(planPrefix)
+    (t) =>
+      t &&
+      String(t.id || '') !== progId &&
+      String(t.sourceWeeklyPlanId || '') !== String(plan.id) &&
+      !String(t.id || '').startsWith(planPrefix)
   );
 
   return {
-    nextTemplates: [...generatedTemplates, ...existingFiltered],
+    nextTemplates: [programEntry, ...existingFiltered],
     nextSchedule,
+    programEntry,
+    orderedDays,
   };
 }

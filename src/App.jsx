@@ -5097,6 +5097,14 @@ export default function App() {
           const method =
             payload.method || mItem.method || mItem.paymentMethod || cartMatch?.method || 'Efectivo';
           const isNewMember = Boolean(mItem.isNewMember || cartMatch?.isNewMember);
+          const cleanStartISO = String(
+            mItem.startDate || cartMatch?.startDate || getMexicoDateString()
+          )
+            .trim()
+            .slice(0, 10);
+          const startDate = /^\d{4}-\d{2}-\d{2}$/.test(cleanStartISO)
+            ? cleanStartISO
+            : getMexicoDateString();
           const validUntil =
             String(updatedMember?.expiry_date || updatedMember?.fechaVencimiento || '')
               .trim()
@@ -5114,6 +5122,7 @@ export default function App() {
             amountPaid: amount,
             method,
             paymentMethod: method,
+            startDate,
             validUntil,
             phone: memberPhone,
             isNewMember,
@@ -5137,6 +5146,7 @@ export default function App() {
             planName: primaryMembership.planName,
             amountPaid: primaryMembership.amountPaid,
             paymentMethod: primaryMembership.paymentMethod,
+            startDate: primaryMembership.startDate,
             validUntil: primaryMembership.validUntil,
             isRenewal: primaryMembership.isRenewal,
           });
@@ -5244,6 +5254,7 @@ export default function App() {
     planName = 'Mensualidad',
     planLabel,
     durationDays = null,
+    startDate = '',
     isNewMember = false,
   }) => {
     const amt = Math.max(0, Number(amount ?? precioMXN) || 0);
@@ -5257,6 +5268,9 @@ export default function App() {
       memberPin ||
       (memberData || resolvedMemberPhone ? resolveMemberPortalPin({ ...(memberData || {}), telefono: resolvedMemberPhone }) : '');
     const resolvedPlanLabel = planLabel || planName || planId || 'Mensualidad';
+    const cleanStartDate = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || '').trim())
+      ? String(startDate).trim().slice(0, 10)
+      : getMexicoDateString();
     setPosCart((prev) => [
       ...prev,
       {
@@ -5274,6 +5288,7 @@ export default function App() {
         planName,
         planLabel: resolvedPlanLabel,
         durationDays,
+        startDate: cleanStartDate,
         nombre,
         amount: amt,
         precioMXN: amt,
@@ -5571,6 +5586,7 @@ export default function App() {
             planName: ticketPlan,
             planLabel: ticketPlan,
             durationDays: payload.durationDays || null,
+            startDate: payload.startDate || payload.fechaInicioGym || getMexicoDateString(),
             isNewMember: true,
           });
         }
@@ -6421,6 +6437,7 @@ export default function App() {
                 planName: ticketPlan,
                 planLabel: ticketPlan,
                 durationDays: payload.durationDays || matchedPlan?.duration_days || null,
+                startDate: payload.startDate || getMexicoDateString(),
               });
             }}
             onConfirmPaymentNotice={(notice) => {
@@ -7539,11 +7556,10 @@ export default function App() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#E10600]">
-                    {resolveTenantBrandName(gymState?.gymConfig?.nombreGym)} ·{' '}
                     {confirmedMembershipModal.isRenewal ? 'Renovación Confirmada' : 'Membresía Activada'}
                   </div>
                   <h2 className="text-base sm:text-lg font-black text-white truncate">
-                    ¡Cobro Confirmado y Socio Listo!
+                    {confirmedMembershipModal.memberName}
                   </h2>
                 </div>
               </div>
@@ -7558,80 +7574,67 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* a) Resumen claro de pago */}
-              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                      {confirmedMembershipModal.isNewMember
-                        ? 'Socio Nuevo'
-                        : confirmedMembershipModal.isRenewal
-                        ? 'Renovación de Socio'
-                        : 'Socio'}
-                    </div>
-                    <div className="text-lg font-black text-white truncate">
-                      {confirmedMembershipModal.memberName}
-                    </div>
-                    <div className="text-xs font-semibold text-zinc-300 mt-0.5 space-y-0.5">
-                      <div>
-                        Plan:{' '}
-                        <span className="text-white font-bold">
-                          {confirmedMembershipModal.planName || confirmedMembershipModal.planLabel}
-                        </span>
-                        {' · '}
-                        Método:{' '}
-                        <span className="text-zinc-200">
-                          {confirmedMembershipModal.paymentMethod || confirmedMembershipModal.method}
-                        </span>
-                      </div>
-                      {confirmedMembershipModal.validUntil && (
-                        <div>
-                          Vigencia hasta:{' '}
-                          <span className="font-mono font-bold text-emerald-400">
-                            {confirmedMembershipModal.validUntil}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                      Monto cobrado
-                    </div>
-                    <div className="font-mono text-xl font-black text-[#E10600]">
-                      {formatMXN(confirmedMembershipModal.amountPaid ?? confirmedMembershipModal.amount)}
-                    </div>
-                  </div>
+              {/* Resumen limpio con lo esencial */}
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 grid grid-cols-2 gap-3 text-xs">
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Socio
+                  </span>
+                  <span className="block text-sm font-black text-white truncate mt-0.5">
+                    {confirmedMembershipModal.memberName}
+                  </span>
+                </div>
+                <div className="min-w-0 text-right">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Plan
+                  </span>
+                  <span className="block text-sm font-bold text-white truncate mt-0.5">
+                    {confirmedMembershipModal.planName || confirmedMembershipModal.planLabel}
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#27272A]">
-                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                      PIN Portal (4 dígitos)
-                    </span>
-                    <span className="font-mono text-lg font-black tracking-widest text-white">
-                      {confirmedMembershipModal.pin}
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 min-w-0">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                      Enlace Portal (/mi-gym)
-                    </span>
-                    <span className="block font-mono text-xs font-bold text-zinc-200 truncate mt-1">
-                      {confirmedMembershipModal.portalUrl}
-                    </span>
-                  </div>
+                <div>
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Inicia
+                  </span>
+                  <span className="font-mono font-bold text-zinc-100 mt-0.5 block">
+                    {confirmedMembershipModal.startDate || getMexicoDateString()}
+                  </span>
                 </div>
-              </div>
+                <div className="text-right">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Nuevo vencimiento
+                  </span>
+                  <span className="font-mono font-black text-emerald-400 mt-0.5 block">
+                    {confirmedMembershipModal.validUntil || '—'}
+                  </span>
+                </div>
 
-              {/* b) Botón Enviar comprobante por WhatsApp */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                  Comprobante y acceso para WhatsApp
+                <div className="pt-2 border-t border-[#27272A]">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Total a cobrar
+                  </span>
+                  <span className="font-mono text-lg font-black text-[#E10600] mt-0.5 block">
+                    {formatMXN(confirmedMembershipModal.amountPaid ?? confirmedMembershipModal.amount)}
+                  </span>
                 </div>
-                <pre className="whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#111114] p-3 text-xs font-sans text-zinc-200 leading-relaxed max-h-36 overflow-y-auto">
-                  {confirmedMembershipModal.plainText}
-                </pre>
+                <div className="pt-2 border-t border-[#27272A] text-right">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Método de pago
+                  </span>
+                  <span className="font-bold text-white mt-0.5 block">
+                    {confirmedMembershipModal.paymentMethod || confirmedMembershipModal.method}
+                  </span>
+                </div>
+
+                <div className="col-span-2 pt-2 border-t border-[#27272A] flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <span>
+                    Portal: <strong className="font-mono text-zinc-200">{confirmedMembershipModal.portalUrl}</strong>
+                  </span>
+                  <span className="shrink-0">
+                    PIN: <strong className="font-mono text-white tracking-widest">{confirmedMembershipModal.pin}</strong>
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -7646,145 +7649,81 @@ export default function App() {
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
                 </a>
 
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                        await navigator.clipboard.writeText(confirmedMembershipModal.plainText);
-                      }
-                      setCopiedWelcomeMsg(true);
-                      showToast('Comprobante copiado.');
-                      setTimeout(() => setCopiedWelcomeMsg(false), 2500);
-                    } catch {
-                      showToast('No se pudo copiar automáticamente.');
-                    }
-                  }}
-                  className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white transition cursor-pointer"
-                >
-                  {copiedWelcomeMsg ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>{copiedWelcomeMsg ? 'Comprobante copiado ✓' : 'Copiar comprobante'}</span>
-                </button>
-              </div>
-
-              {/* c) Sección integrada Renovar rutina */}
-              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Dumbbell className="h-4 w-4 text-[#E10600] shrink-0" />
-                    <span className="text-xs font-black uppercase tracking-wider text-white">
-                      Renovar rutina
-                    </span>
-                  </div>
-                  {modalCurrentRoutine ? (
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      Rutina activa
-                    </span>
-                  ) : (
-                    <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-400">
-                      Sin rutina asignada
-                    </span>
-                  )}
-                </div>
-
-                {modalCurrentRoutine ? (
-                  <div className="rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs space-y-0.5">
-                    <div className="font-bold text-white truncate">
-                      {modalCurrentRoutine.title ||
-                        modalCurrentRoutine.methodology ||
-                        'Rutina Personalizada'}
-                    </div>
-                    <div className="text-[11px] text-zinc-400">
-                      {modalCurrentRoutine.days?.length || modalCurrentRoutine.days_per_week || 0}{' '}
-                      días
-                      {modalRoutineUpdatedStr ? ` · Actualizada ${modalRoutineUpdatedStr}` : ''}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-dashed border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-zinc-400">
-                    Sin rutina personalizada asignada
-                  </div>
-                )}
-
-                <input
-                  type="text"
-                  maxLength={160}
-                  value={routineRequestNote}
-                  onChange={(e) => setRoutineRequestNote(e.target.value)}
-                  disabled={routineRequestSentDone}
-                  placeholder="Nota opcional para el coach (ej. Pagó renovación, cambiar rutina)"
-                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
-                />
-
-                {routineRequestError && (
-                  <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-[11px] font-semibold text-red-300">
-                    {routineRequestError}
-                  </div>
-                )}
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  {(isAdmin || canReception) && (
-                    <button
-                      type="button"
-                      disabled={isSendingRoutineRequest || routineRequestSentDone}
-                      onClick={handleRequestRoutineRenewalFromModal}
-                      className={`flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black transition cursor-pointer ${
-                        routineRequestSentDone
-                          ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 cursor-default'
-                          : 'border border-zinc-600 bg-zinc-900 text-white hover:border-[#E10600] hover:bg-[#E10600]/20'
-                      } disabled:opacity-75`}
-                    >
-                      {routineRequestSentDone ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                          <span>✓ Solicitud de rutina enviada</span>
-                        </>
-                      ) : (
-                        <>
-                          <BellRing className="h-3.5 w-3.5 shrink-0 text-[#E10600]" />
-                          <span>
-                            {isSendingRoutineRequest
-                              ? 'Enviando...'
-                              : 'Solicitar renovación de rutina'}
-                          </span>
-                        </>
-                      )}
-                    </button>
-                  )}
-
-                  {(isAdmin || canEditCoach) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (modalMemberId) {
-                          setPreselectedRoutineMemberId(modalMemberId);
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                          await navigator.clipboard.writeText(confirmedMembershipModal.plainText);
                         }
-                        setConfirmedMembershipModal(null);
-                        handleSelectTab('routines');
-                      }}
-                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
-                    >
-                      <Send className="h-3.5 w-3.5 shrink-0" />
-                      <span>Cambiar rutina ahora</span>
-                    </button>
-                  )}
+                        setCopiedWelcomeMsg(true);
+                        showToast('Comprobante copiado.');
+                        setTimeout(() => setCopiedWelcomeMsg(false), 2500);
+                      } catch {
+                        showToast('No se pudo copiar automáticamente.');
+                      }
+                    }}
+                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+                  >
+                    {copiedWelcomeMsg ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copiedWelcomeMsg ? 'Copiado ✓' : 'Copiar texto'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmedMembershipModal(null);
+                      handleSelectTab('membresias');
+                    }}
+                    className="min-h-[40px] inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer"
+                  >
+                    Listo
+                  </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmedMembershipModal(null);
-                  handleSelectTab('membresias');
-                }}
-                className="w-full min-h-[42px] inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer"
-              >
-                Cerrar / Volver a Recepción
-              </button>
+              {(isAdmin || canReception || canEditCoach) && (
+                <div className="rounded-xl border border-[#27272A] bg-[#111114] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-300 font-semibold flex items-center gap-1.5">
+                    <Dumbbell className="h-3.5 w-3.5 text-[#E10600]" />
+                    {modalCurrentRoutine ? 'Rutina asignada' : 'Sin rutina personalizada'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {(isAdmin || canReception) && (
+                      <button
+                        type="button"
+                        disabled={isSendingRoutineRequest || routineRequestSentDone}
+                        onClick={handleRequestRoutineRenewalFromModal}
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:border-[#E10600] cursor-pointer disabled:opacity-60"
+                      >
+                        {routineRequestSentDone
+                          ? '✓ Solicitud enviada'
+                          : isSendingRoutineRequest
+                          ? 'Enviando...'
+                          : 'Pedir rutina'}
+                      </button>
+                    )}
+                    {(isAdmin || canEditCoach) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (modalMemberId) setPreselectedRoutineMemberId(modalMemberId);
+                          setConfirmedMembershipModal(null);
+                          handleSelectTab('routines');
+                        }}
+                        className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-black text-zinc-950 hover:bg-zinc-200 cursor-pointer"
+                      >
+                        Editar rutina
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -442,7 +442,7 @@ export function updateGymConfig(state, patch) {
 
 export function registerMemberPayment(
   state,
-  { memberId, feeType = 'Mensualidad', durationDays = null, amount, method = 'Efectivo' }
+  { memberId, feeType = 'Mensualidad', durationDays = null, startDate = null, amount, method = 'Efectivo' }
 ) {
   assertCashRegisterOpen(state);
   const member = state.members.find((m) => m.id === memberId);
@@ -480,8 +480,8 @@ export function registerMemberPayment(
       ? Math.round(Number(durationDays))
       : matchedPlan?.duration_days || resolvedDays;
 
-  const baseDate =
-    member.fechaVencimiento && member.fechaVencimiento >= today ? member.fechaVencimiento : today;
+  const cleanStartDate = String(startDate || '').trim().slice(0, 10);
+  const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(cleanStartDate) ? cleanStartDate : today;
   const expiryStr = computeMembershipExpiryISO(baseDate, resolvedFeeType, finalDays, activePlans);
   const activeUser = getActiveUser(state);
   const turno = getActiveShiftName(state);
@@ -883,11 +883,27 @@ export function saveMemberProfile(state, payload) {
     tarifaHabitual: feeType,
     plan: feeType,
     montoHabitualMXN: finalAmount,
-    fechaInicioGym: today,
-    fechaVencimiento: cobrarAhora
-      ? computeMembershipExpiryISO(today, feeType, payload.durationDays || null, state.gymConfig?.membershipPlans)
-      : customExpiryISO || addDaysISO(today, -1),
-    ...(customExpiryISO && !cobrarAhora ? { expiry_date: customExpiryISO } : {}),
+    fechaInicioGym:
+      /^\d{4}-\d{2}-\d{2}$/.test(String(payload.fechaInicioGym || payload.startDate || '').trim())
+        ? String(payload.fechaInicioGym || payload.startDate).trim().slice(0, 10)
+        : today,
+    fechaVencimiento: (() => {
+      const startISO = /^\d{4}-\d{2}-\d{2}$/.test(
+        String(payload.fechaInicioGym || payload.startDate || '').trim()
+      )
+        ? String(payload.fechaInicioGym || payload.startDate).trim().slice(0, 10)
+        : today;
+      const calcExpiry = computeMembershipExpiryISO(
+        startISO,
+        feeType,
+        payload.durationDays || null,
+        state.gymConfig?.membershipPlans
+      );
+      return cobrarAhora ? calcExpiry : customExpiryISO || calcExpiry;
+    })(),
+    ...(customExpiryISO && !cobrarAhora
+      ? { expiry_date: customExpiryISO }
+      : {}),
     ultimoPagoFecha: cobrarAhora ? today : null,
     renovacionesTotales: cobrarAhora ? 1 : 0,
     ultimaVisita: 'Recién registrado',
@@ -1434,6 +1450,9 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
         memberData: item.memberData || null,
         planName,
         durationDays,
+        startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.startDate || '').trim())
+          ? String(item.startDate).trim().slice(0, 10)
+          : '',
         amount: lineAmount,
         qty,
         nombre: item.nombre || `Membresía ${planName}`,
@@ -1511,12 +1530,10 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
       throw new Error(`Socio no encontrado para aplicar mensualidad (${mItem.nombre}).`);
     }
 
-    const currentExpiryRaw = String(
-      targetMember.fechaVencimiento || targetMember.expiry_date || ''
-    )
-      .trim()
-      .slice(0, 10);
-    const baseDate = currentExpiryRaw && currentExpiryRaw >= today ? currentExpiryRaw : today;
+    const baseDate =
+      mItem.startDate && /^\d{4}-\d{2}-\d{2}$/.test(mItem.startDate)
+        ? mItem.startDate
+        : today;
     const expiryStr = computeMembershipExpiryISO(
       baseDate,
       mItem.planName,
@@ -1532,6 +1549,7 @@ export function completePosSale(state, { items, method = 'Efectivo', txId = null
             plan: mItem.planName,
             tarifaHabitual: mItem.planName,
             montoHabitualMXN: mItem.amount,
+            fechaInicioGym: m.fechaInicioGym || baseDate,
             fechaVencimiento: expiryStr,
             expiry_date: expiryStr,
             ultimoPagoFecha: today,

@@ -1493,6 +1493,7 @@ export function getEquivalentSwapVariantsInEngine({
   machines = [],
   rejectedIds = [],
   targetPartName = '',
+  limit = 4,
 }: {
   currentExercise: any;
   currentSessionExercises?: any[];
@@ -1502,6 +1503,7 @@ export function getEquivalentSwapVariantsInEngine({
   machines?: any[];
   rejectedIds?: string[];
   targetPartName?: string;
+  limit?: number;
 }): EngineExerciseItem[] {
   if (!currentExercise) return [];
   const currentRawName = String(
@@ -1669,7 +1671,8 @@ export function getEquivalentSwapVariantsInEngine({
       remaining.push(cand);
     }
   }
-  const ordered = [...diversified, ...remaining].slice(0, 4);
+  const maxItems = Math.max(1, Math.min(60, Number(limit) || 4));
+  const ordered = [...diversified, ...remaining].slice(0, maxItems);
   const isMildInjury = Boolean(athleticProfile && athleticProfile.injurySeverity === 'mild');
 
   return ordered.map((safeCandidate) => {
@@ -1932,8 +1935,27 @@ export function resolveMemberCustomWeekRoutine(
   CANONICAL_CUSTOM_WEEK_DAYS.forEach((wd) => {
     const assignedId = schedule[wd.key];
     if (!assignedId || assignedId === 'rest') return;
-    const matchedTpl =
-      allTemplates.find((t) => t && String(t.id || '') === String(assignedId)) || null;
+    const rawAssigned = String(assignedId);
+    let matchedTpl: Record<string, any> | null = null;
+    if (rawAssigned.includes('::')) {
+      const sepIdx = rawAssigned.indexOf('::');
+      const progId = rawAssigned.slice(0, sepIdx);
+      const dayKey = rawAssigned.slice(sepIdx + 2);
+      const ownerProg = allTemplates.find((t) => t && String(t.id || '') === progId);
+      const ownerDays = Array.isArray(ownerProg?.days) ? ownerProg.days : [];
+      const dayMatch =
+        ownerDays.find((d: Record<string, any>) => d && String(d.key || '') === dayKey) || null;
+      if (dayMatch) {
+        matchedTpl = {
+          ...dayMatch,
+          id: rawAssigned,
+          name: String(dayMatch.name || dayMatch.label || ownerProg?.name || wd.label).trim(),
+        };
+      }
+    } else {
+      matchedTpl =
+        allTemplates.find((t) => t && String(t.id || '') === rawAssigned) || null;
+    }
     const exList = Array.isArray(matchedTpl?.exercises) ? matchedTpl.exercises : [];
     if (!matchedTpl || exList.length === 0) return;
     days.push({

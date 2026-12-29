@@ -69,6 +69,16 @@ function detectEquipmentFromName(normalizedName) {
   if (/\b(fondos?|dips?|nordico|pike|flexion[a-z]*.*pecho|push ?ups?)\b/.test(normalizedName)) {
     return 'bodyweight';
   }
+  if (
+    !/\b(polea|cuerda|cable|maquina|machine|barra|barbell|smith|mancuerna|dumbbell|disco|placa)\b/.test(
+      normalizedName
+    ) &&
+    /\b(abdom[a-z]*|crunch[a-z]*|sit ups?|elevacion[a-z]* de piernas|leg raises?|dead ?bug|oblicuos?|hiperextension[a-z]*|hyperextension[a-z]*|burpees?)\b/.test(
+      normalizedName
+    )
+  ) {
+    return 'bodyweight';
+  }
   return null;
 }
 
@@ -221,6 +231,29 @@ function detectArchetypeId(nName, nMuscle) {
   return 'bicep_curl';
 }
 
+const ARCHETYPE_EXECUTION_CUE = {
+  bench_press: 'Bajada controlada · Empuje firme',
+  chest_fly: 'Abre controlado · Cierra al pecho',
+  overhead_press: 'Baja controlado · Empuja vertical',
+  lateral_raise: 'Sube al hombro · Descenso suave',
+  lat_pulldown: 'Jala al pecho · Retorna controlado',
+  seated_row: 'Tracción al torso · Controla regreso',
+  bicep_curl: 'Codos fijos · Controla la bajada',
+  tricep_pushdown: 'Codos fijos · Extiende completo',
+  squat: 'Espalda neutra · Baja controlado',
+  leg_press: 'Rango completo · Sin bloquear rodillas',
+  hinge_deadlift: 'Cadera atrás · Espalda neutra',
+  hip_thrust: 'Empuje firme · Aprieta glúteo arriba',
+  glute_kickback: 'Extiende atrás · Controla el retorno',
+  leg_extension: 'Extiende firme · Baja controlado',
+  leg_curl: 'Flexiona firme · Retorna suave',
+  seated_leg_curl: 'Flexiona atrás · Controla subida',
+  hip_abduction: 'Abre controlado · Cierra suave',
+  calf_raise: 'Rango completo · Sube con control',
+  seated_calf_raise: 'Rango completo · Sube con control',
+  core_crunch: 'Exhala al contraer · Zona lumbar firme',
+};
+
 /**
  * Resuelve de forma 100% defensiva el arquetipo biomecánico 2D de cualquier ejercicio.
  * Nunca retorna undefined ni lanza excepciones ante datos nulos o incompletos.
@@ -253,10 +286,12 @@ export function resolveExerciseMotion(exercise) {
   const equipmentProp = resolveEquipmentProp(safeEx, nEquip, nName);
   const activeZone = resolveActiveZoneLabel(nMuscle, meta);
 
-  let tempoLabel = meta.defaultTempo;
-  if (archetypeId === 'core_crunch' && /\b(plancha|plank)\b/.test(nName)) {
-    tempoLabel = 'Isométrico · 30–60s';
-  }
+  const explicitTempo = String(safeEx.tempo || '').trim();
+  const baseExecutionCue =
+    archetypeId === 'core_crunch' && /\b(plancha|plank)\b/.test(nName)
+      ? 'Isométrico · Abdomen firme'
+      : ARCHETYPE_EXECUTION_CUE[meta.id] || 'Movimiento controlado · Rango completo';
+  const tempoLabel = explicitTempo ? `Tempo · ${explicitTempo}` : baseExecutionCue;
 
   const rawMediaUrl = safeEx.mediaUrl || safeEx.media_url || null;
   const mediaUrl =

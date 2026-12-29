@@ -296,6 +296,7 @@ export function buildPortalAccessWhatsApp({
   planName = '',
   amountPaid = null,
   paymentMethod = '',
+  startDate = '',
   validUntil = '',
   isRenewal = false,
 } = {}) {
@@ -318,20 +319,21 @@ export function buildPortalAccessWhatsApp({
     amountPaid !== null && amountPaid !== undefined && Number.isFinite(numericPaid)
       ? formatMXN(numericPaid)
       : '';
+  const formattedStartDate = startDate ? formatMxReceiptDate(startDate) : '';
   const formattedValidUntil = validUntil ? formatMxReceiptDate(validUntil) : '';
 
   const message = hasPaymentDetails
     ? [
-        `🧾 *Comprobante de Pago (${isRenewal ? 'Renovación' : 'Membresía'}) — ${gymName}*`,
+        `🧾 *${isRenewal ? 'Renovación de Membresía' : 'Membresía Activada'} — ${gymName}*`,
         `👤 Socio: ${memberName}`,
         planName ? `🏋️ Plan: ${planName}` : null,
-        formattedAmount ? `💵 Monto: ${formattedAmount} MXN` : null,
-        paymentMethod ? `💳 Método: ${paymentMethod}` : null,
-        formattedValidUntil ? `📅 Vigencia hasta: ${formattedValidUntil}` : null,
+        formattedStartDate ? `📆 Inicia: ${formattedStartDate}` : null,
+        formattedValidUntil ? `📅 Nuevo vencimiento: ${formattedValidUntil}` : null,
+        formattedAmount ? `💵 Total a cobrar: ${formattedAmount} MXN` : null,
+        paymentMethod ? `💳 Método de pago: ${paymentMethod}` : null,
         '',
-        `🔗 Tu Portal de Socios (/mi-gym): ${resolvedPortalUrl}`,
-        `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'}`,
-        `🔐 PIN de acceso (4 dígitos): ${cleanPin}`,
+        `🔗 Portal /mi-gym: ${resolvedPortalUrl}`,
+        `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'} · 🔐 PIN: ${cleanPin}`,
       ]
         .filter((line) => line !== null)
         .join('\n')

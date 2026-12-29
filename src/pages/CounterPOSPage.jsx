@@ -313,8 +313,15 @@ export default function CounterPOSPage({
           )
             .trim()
             .slice(0, 10);
-          const baseISO =
-            rawCurrentExpiry && rawCurrentExpiry >= todayMex ? rawCurrentExpiry : todayMex;
+          const cleanExplicitStart = String(item.startDate || '').trim().slice(0, 10);
+          const baseISO = /^\d{4}-\d{2}-\d{2}$/.test(cleanExplicitStart)
+            ? cleanExplicitStart
+            : todayMex;
+          const hasFutureCurrentExpiry = Boolean(
+            !item.isNewMember &&
+              /^\d{4}-\d{2}-\d{2}$/.test(rawCurrentExpiry) &&
+              rawCurrentExpiry > todayMex
+          );
           const estimatedExpiry = computeMembershipExpiryISO(
             baseISO,
             resolvedPlanName,
@@ -327,6 +334,7 @@ export default function CounterPOSPage({
             id: item.productId,
             type: 'membership',
             isMembership: true,
+            isNewMember: Boolean(item.isNewMember),
             pendingMembership: Boolean(item.pendingMembership ?? true),
             memberId: item.memberId || item.memberData?.id || null,
             memberName: memberLabel,
@@ -340,6 +348,9 @@ export default function CounterPOSPage({
               Boolean(item.manualPriceEdited) ||
               (isAdmin && Math.abs(unitPrice - catalogPlanPrice) >= 0.01),
             durationDays,
+            startDate: baseISO,
+            rawCurrentExpiry,
+            hasFutureCurrentExpiry,
             estimatedExpiry,
             nombre: item.nombre || `Membresía ${resolvedPlanName} - ${memberLabel}`,
             precioMXN: unitPrice,
@@ -408,6 +419,16 @@ export default function CounterPOSPage({
           nombre: `Membresía ${nextPlan.name} - ${mName}`,
         };
       })
+    );
+  };
+
+  const updateCartMembershipStartDate = (cartProductId, nextDateISO) => {
+    const cleanISO = String(nextDateISO || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanISO)) return;
+    setCart((prev) =>
+      prev.map((it) =>
+        it.productId === cartProductId ? { ...it, startDate: cleanISO } : it
+      )
     );
   };
 
@@ -481,10 +502,10 @@ export default function CounterPOSPage({
       return { firstMembership: null, socioNombre: undefined, fechaVencimiento: undefined };
     }
     const todayISO = getMexicoDateString();
-    const rawCurrentExpiry = String(
-      firstMembership.memberData?.expiry_date || firstMembership.memberData?.fechaVencimiento || ''
-    ).slice(0, 10);
-    const baseISO = rawCurrentExpiry && rawCurrentExpiry >= todayISO ? rawCurrentExpiry : todayISO;
+    const cleanExplicitStart = String(firstMembership.startDate || '').trim().slice(0, 10);
+    const baseISO = /^\d{4}-\d{2}-\d{2}$/.test(cleanExplicitStart)
+      ? cleanExplicitStart
+      : todayISO;
     const fechaVencimiento = computeMembershipExpiryISO(
       baseISO,
       firstMembership.planName || firstMembership.planId || 'Mensualidad General',
@@ -621,6 +642,7 @@ export default function CounterPOSPage({
             planName: it.planName,
             planLabel: it.planLabel || it.planName,
             durationDays: it.durationDays ?? null,
+            startDate: it.startDate || '',
             amount: it.amount,
             paymentMethod: it.paymentMethod,
             nombre: it.nombre,
@@ -1655,19 +1677,12 @@ export default function CounterPOSPage({
                       className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2.5 shadow-2xs"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-black text-zinc-950 truncate">
-                            {item.memberName || item.nombre}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                            {item.isNewMember ? 'Alta de Socio' : 'Renovación · Socio'}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-zinc-600">
-                            <span className="rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
-                              Membresía · 1x fijo
-                            </span>
-                            {item.estimatedExpiry && (
-                              <span className="font-mono font-semibold text-zinc-700">
-                                Vence est.: <strong className="text-zinc-950">{item.estimatedExpiry}</strong>
-                              </span>
-                            )}
+                          <div className="text-sm font-black text-zinc-950 truncate">
+                            {item.memberName || item.nombre}
                           </div>
                         </div>
                         <button
@@ -1683,7 +1698,7 @@ export default function CounterPOSPage({
 
                       <div className="space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                          Plan a cobrar
+                          Plan
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {activeMembershipPlans.map((plan) => {
@@ -1708,9 +1723,46 @@ export default function CounterPOSPage({
                         </div>
                       </div>
 
+                      <div className="rounded-lg border border-zinc-200 bg-slate-50/80 p-2.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[11px] font-bold text-zinc-700">
+                            {item.isNewMember ? 'Fecha de inicio:' : 'Fecha de inicio de renovación:'}
+                          </label>
+                          <input
+                            type="date"
+                            value={item.startDate || ''}
+                            onChange={(e) => updateCartMembershipStartDate(item.id, e.target.value)}
+                            className="rounded-lg border border-zinc-300 bg-white px-2 py-1 font-mono text-xs font-bold text-zinc-950 focus:border-[#E10600] focus:outline-none"
+                          />
+                        </div>
+
+                        {item.hasFutureCurrentExpiry && item.startDate !== item.rawCurrentExpiry && (
+                          <button
+                            type="button"
+                            onClick={() => updateCartMembershipStartDate(item.id, item.rawCurrentExpiry)}
+                            className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 hover:bg-zinc-50 transition cursor-pointer text-center"
+                          >
+                            Continuar desde su vencimiento actual ({item.rawCurrentExpiry})
+                          </button>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-zinc-200/80 text-[11px]">
+                          <div>
+                            <span className="text-zinc-500 block">Inicia</span>
+                            <span className="font-mono font-bold text-zinc-900">{item.startDate}</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-zinc-500 block">Nuevo vencimiento</span>
+                            <span className="font-mono font-black text-emerald-700">
+                              {item.estimatedExpiry}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-100">
                         <span className="text-[11px] font-semibold text-zinc-600">
-                          {isAdmin ? 'Monto a cobrar ($MXN):' : 'Precio del plan:'}
+                          {isAdmin ? 'Total a cobrar ($MXN):' : 'Total a cobrar:'}
                         </span>
                         {isAdmin ? (
                           <div className="flex items-center gap-1.5">
@@ -1875,7 +1927,13 @@ export default function CounterPOSPage({
                       'Caja cerrada'
                     ) : (
                       <>
-                        {cartTotal > 0
+                        {cartDetails.length > 0 &&
+                        cartDetails.every((d) => d.isMembership) &&
+                        cartDetails.some((d) => !d.isNewMember)
+                          ? cartTotal > 0
+                            ? `Confirmar renovación (${formatMXN(cartTotal)})`
+                            : 'Confirmar renovación'
+                          : cartTotal > 0
                           ? `Confirmar Cobro (${formatMXN(cartTotal)})`
                           : 'Confirmar Cobro'}
                         <span className="hidden sm:inline opacity-75 ml-1">(F2)</span>

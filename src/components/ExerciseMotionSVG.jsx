@@ -27,7 +27,7 @@ export default function ExerciseMotionSVG({
   const archetype = archetypeOverride || resolved.archetype || 'bicep_curl';
   const equipmentProp = equipmentOverride || resolved.equipmentProp || 'machine';
   const activeZone = resolved.activeZone || 'Músculo';
-  const tempoLabel = resolved.tempoLabel || 'Baja 2s · Sube 1s';
+  const tempoLabel = resolved.tempoLabel || 'Movimiento controlado';
   const rawMediaUrl = mediaUrlOverride !== undefined ? mediaUrlOverride : resolved.mediaUrl;
   const showMedia = Boolean(rawMediaUrl && rawMediaUrl !== failedMediaUrl);
   const isPaused = typeof pausedProp === 'boolean' ? pausedProp : internalPaused;
@@ -66,15 +66,21 @@ export default function ExerciseMotionSVG({
     animationPlayState: isPaused ? 'paused' : 'running',
   };
 
+  const rawEqText = String(exercise?.equipment_type || '').trim();
+  const hasRealEqText =
+    Boolean(rawEqText) &&
+    !/^(gimnasio|general|otro|maquina)$/i.test(rawEqText);
   const eqBadgeLabel =
-    equipmentProp === 'barbell'
+    equipmentProp === 'bodyweight'
+      ? 'Peso corporal'
+      : equipmentProp === 'barbell'
       ? 'Barra'
       : equipmentProp === 'dumbbell'
       ? 'Mancuernas'
       : equipmentProp === 'cable'
       ? 'Polea'
-      : equipmentProp === 'bodyweight'
-      ? 'Corporal'
+      : hasRealEqText
+      ? rawEqText
       : 'Máquina';
 
   return (

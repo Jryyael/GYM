@@ -8,7 +8,11 @@ import {
   normalizarTelefono,
   resolveMemberPortalPin,
 } from '../utils/storage';
-import { normalizeMembershipPlans } from '../utils/memberEnrich';
+import {
+  computeMembershipExpiryISO,
+  getMexicoDateString,
+  normalizeMembershipPlans,
+} from '../utils/memberEnrich';
 import ImagePickerField from './ImagePickerField';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import { deleteNativeMemberFingerprint } from '../services/hardwareBridge';
@@ -106,6 +110,11 @@ export default function MemberFormModal({
   const [estaturaCm, setEstaturaCm] = useState(
     member?.estaturaCm ? String(member.estaturaCm) : ''
   );
+  const todayMX = getMexicoDateString();
+  const [fechaInicioGym, setFechaInicioGym] = useState(() => {
+    const raw = String(member?.fechaInicioGym || member?.start_date || '').trim();
+    return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : getMexicoDateString();
+  });
   const [fechaVencimiento, setFechaVencimiento] = useState(() => {
     const raw = String(member?.expiry_date || member?.fechaVencimiento || '').trim();
     return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
@@ -119,6 +128,18 @@ export default function MemberFormModal({
   const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad General');
   const [amount, setAmount] = useState(availablePlans[0]?.price ?? prices.Mensualidad ?? 0);
   const [method, setMethod] = useState('Efectivo');
+
+  const selectedPlanObj =
+    availablePlans.find((p) => p.name === feeType) || availablePlans[0] || null;
+  const resolvedStartISO = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaInicioGym || '').trim())
+    ? String(fechaInicioGym).trim().slice(0, 10)
+    : todayMX;
+  const calculatedNewExpiry = computeMembershipExpiryISO(
+    resolvedStartISO,
+    feeType,
+    selectedPlanObj?.duration_days || 30,
+    availablePlans
+  );
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -254,6 +275,12 @@ export default function MemberFormModal({
       return;
     }
 
+    const cleanStartDate = String(fechaInicioGym || todayMX).trim().slice(0, 10);
+    if (!isEditing && !/^\d{4}-\d{2}-\d{2}$/.test(cleanStartDate)) {
+      setError('La fecha de inicio en el gym debe tener formato YYYY-MM-DD.');
+      return;
+    }
+
     const cleanExpiryDate = String(fechaVencimiento || '').trim().slice(0, 10);
     if (isEditing && cleanExpiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanExpiryDate)) {
       setError('La fecha de vencimiento debe tener formato YYYY-MM-DD.');
@@ -312,6 +339,7 @@ export default function MemberFormModal({
             : null,
         ...(isEditing
           ? {
+              fechaInicioGym: cleanStartDate,
               fechaVencimiento: cleanExpiryDate,
               expiry_date: cleanExpiryDate,
               status,
@@ -321,6 +349,10 @@ export default function MemberFormModal({
               feeType,
               durationDays:
                 availablePlans.find((p) => p.name === feeType)?.duration_days || 30,
+              fechaInicioGym: cleanStartDate,
+              startDate: cleanStartDate,
+              fechaVencimiento: calculatedNewExpiry,
+              expiry_date: calculatedNewExpiry,
               amount,
               method,
             }),
@@ -737,7 +769,54 @@ export default function MemberFormModal({
             </div>
           ) : (
             <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 space-y-3">
-              <label className="flex items-center justify-between text-xs font-semibold text-neutral-900 cursor-pointer">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                    Fecha de inicio en el gym
+                  </label>
+                  <input
+                    type="date"
+                    value={fechaInicioGym}
+                    onChange={(e) => setFechaInicioGym(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  />
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                  Inicia: <span className="font-mono">{resolvedStartISO}</span> · Vence:{' '}
+                  <span className="font-mono">{calculatedNewExpiry}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {availablePlans.map((plan) => (
+                  <button
+                    key={plan.id || plan.name}
+                    type="button"
+                    onClick={() => {
+                      setFeeType(plan.name);
+                      setAmount(plan.price);
+                    }}
+                    style={feeType === plan.name ? theme?.buttonStyle : undefined}
+                    className={`rounded-lg border px-2.5 py-2 text-left text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 ${
+                      feeType === plan.name
+                        ? 'border-transparent'
+                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {plan.name}{' '}
+                      <span className="opacity-75 font-mono text-[11px]">
+                        ({plan.duration_days}d)
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold shrink-0">
+                      {formatMXN(plan.price)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <label className="flex items-center justify-between text-xs font-semibold text-neutral-900 cursor-pointer pt-1 border-t border-neutral-200">
                 <span>Cobrar membresía inicial ahora</span>
                 <input
                   type="checkbox"
@@ -748,64 +827,33 @@ export default function MemberFormModal({
               </label>
 
               {cobrarAhora && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {availablePlans.map((plan) => (
-                      <button
-                        key={plan.id || plan.name}
-                        type="button"
-                        onClick={() => {
-                          setFeeType(plan.name);
-                          setAmount(plan.price);
-                        }}
-                        style={feeType === plan.name ? theme?.buttonStyle : undefined}
-                        className={`rounded-lg border px-2.5 py-2 text-left text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 ${
-                          feeType === plan.name
-                            ? 'border-transparent'
-                            : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {plan.name}{' '}
-                          <span className="opacity-75 font-mono text-[11px]">
-                            ({plan.duration_days}d)
-                          </span>
-                        </span>
-                        <span className="font-mono font-bold shrink-0">
-                          {formatMXN(plan.price)}
-                        </span>
-                      </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <select
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value)}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-950 focus:outline-none"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
                     ))}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <select
-                      value={method}
-                      onChange={(e) => setMethod(e.target.value)}
-                      className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-950 focus:outline-none"
-                    >
-                      {PAYMENT_METHODS.map((pm) => (
-                        <option key={pm} value={pm}>
-                          {pm}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      disabled={!isAdmin}
-                      value={
-                        isAdmin
-                          ? amount
-                          : availablePlans.find((p) => p.name === feeType)?.price ??
-                            prices[feeType] ??
-                            amount
-                      }
-                      onChange={(e) => isAdmin && setAmount(e.target.value)}
-                      className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-100 disabled:text-neutral-600 focus:outline-none"
-                    />
-                  </div>
-                </>
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    disabled={!isAdmin}
+                    value={
+                      isAdmin
+                        ? amount
+                        : availablePlans.find((p) => p.name === feeType)?.price ??
+                          prices[feeType] ??
+                          amount
+                    }
+                    onChange={(e) => isAdmin && setAmount(e.target.value)}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-100 disabled:text-neutral-600 focus:outline-none"
+                  />
+                </div>
               )}
             </div>
           )}

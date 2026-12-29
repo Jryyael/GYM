@@ -854,6 +854,7 @@ export default function CashAndMembersPage({
       memberId: member.id,
       feeType: nextType,
       durationDays: matchedPlan?.duration_days || null,
+      startDate: getMexicoDateString(),
       amount: resolvedAmount,
       method: payMethod || 'Efectivo',
     });
@@ -863,10 +864,7 @@ export default function CashAndMembersPage({
     const matchedPlan = activeMembershipPlans.find(
       (p) => p.name.toLowerCase() === String(planLabel || 'Mensualidad').toLowerCase()
     );
-    const baseISO =
-      member?.fechaVencimiento && member.fechaVencimiento >= toISODate()
-        ? member.fechaVencimiento
-        : toISODate();
+    const baseISO = toISODate();
     const nextExpiry = computeMembershipExpiryISO(
       baseISO,
       planLabel || 'Mensualidad',
@@ -925,6 +923,7 @@ export default function CashAndMembersPage({
           memberId,
           feeType,
           durationDays: matchedPlan?.duration_days || null,
+          startDate: getMexicoDateString(),
           amount: finalAmt,
           method: payMethod,
         });
