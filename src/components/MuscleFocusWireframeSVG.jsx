@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 function normalizeWireframeText(str = '') {
   return String(str || '')
@@ -8,7 +8,7 @@ function normalizeWireframeText(str = '') {
 }
 
 /**
- * Determina el enfoque visual wireframe a partir del título del día y los ejercicios activos.
+ * Determina el enfoque visual 3D isométrico a partir del título del día y los ejercicios activos.
  */
 export function resolveMuscleFocusFromPlan(focusTitle = '', exercises = [], isRestState = false) {
   if (isRestState) return 'rest';
@@ -53,179 +53,263 @@ export function resolveMuscleFocusFromPlan(focusTitle = '', exercises = [], isRe
 }
 
 /**
- * Ilustración wireframe minimalista pintada dinámicamente con los tokens CSS de la skin activa.
+ * Ilustración wireframe 3D isométrica con plano de piso cuadriculado y brillo neón en color de la skin activa.
  */
 export default function MuscleFocusWireframeSVG({ focusKey = 'full_cardio', className = '' }) {
+  const uid = useId().replace(/:/g, '');
+  const neonFilterId = `bh-iso-neon-${uid}`;
+  const floorGlowId = `bh-iso-floor-${uid}`;
+
   const accent = 'var(--bh-accent, #DC2626)';
   const accentBright = 'var(--bh-accent-bright, #EF4444)';
-  const accentGlow = 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.16)';
-  const frameStroke = 'rgba(255, 255, 255, 0.34)';
-  const frameMuted = 'rgba(255, 255, 255, 0.14)';
+  const accentSoft = 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.16)';
+  const accentDeep = 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.08)';
+  const frameMain = 'rgba(255, 255, 255, 0.56)';
+  const frameSide = 'rgba(255, 255, 255, 0.26)';
+  const gridStroke = 'rgba(255, 255, 255, 0.09)';
 
   return (
     <div
       aria-hidden="true"
-      className={`relative mx-auto flex items-center justify-center w-[164px] h-[74px] select-none ${className}`}
+      className={`relative select-none flex items-center justify-center w-[140px] h-[126px] sm:w-[154px] sm:h-[136px] ${className}`}
     >
-      <div
-        className="pointer-events-none absolute inset-x-4 inset-y-2 rounded-full blur-xl opacity-80"
-        style={{ background: accentGlow }}
-      />
       <svg
-        viewBox="0 0 180 84"
+        viewBox="0 0 180 160"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="relative w-full h-full overflow-visible"
+        className="w-full h-full overflow-visible"
       >
-        {/* Piso base */}
-        <line
-          x1="18"
-          y1="74"
-          x2="162"
-          y2="74"
-          stroke={frameMuted}
-          strokeWidth="1.5"
-          strokeLinecap="round"
-        />
-
-        {focusKey === 'lower' && (
-          <g>
-            {/* Rack de Sentadilla / Hip Thrust con barra y discos */}
-            <path
-              d="M44 74V16M136 74V16M44 16H136M34 74H54M126 74H146"
-              stroke={frameStroke}
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+        <defs>
+          <filter id={neonFilterId} x="-35%" y="-35%" width="170%" height="170%">
+            <feDropShadow
+              dx="0"
+              dy="0"
+              stdDeviation="2.6"
+              floodColor={accentBright}
+              floodOpacity="0.72"
             />
-            {/* Soportes J-Cup */}
-            <path d="M44 36H49M136 36H131" stroke={accentBright} strokeWidth="2.2" strokeLinecap="round" />
-            {/* Barra olímpica horizontal */}
-            <line x1="20" y1="36" x2="160" y2="36" stroke={accentBright} strokeWidth="2.5" strokeLinecap="round" />
-            {/* Discos laterales destacados con skin */}
-            <rect x="26" y="21" width="7" height="30" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <rect x="35" y="25" width="5" height="22" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
-            <rect x="147" y="21" width="7" height="30" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <rect x="140" y="25" width="5" height="22" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
-            {/* Banco bajo / plataforma Hip Thrust */}
-            <rect x="70" y="54" width="40" height="7" rx="3" stroke={frameStroke} strokeWidth="1.6" fill="rgba(255,255,255,0.03)" />
-            <line x1="78" y1="61" x2="75" y2="74" stroke={frameMuted} strokeWidth="1.6" strokeLinecap="round" />
-            <line x1="102" y1="61" x2="105" y2="74" stroke={frameMuted} strokeWidth="1.6" strokeLinecap="round" />
-          </g>
-        )}
+          </filter>
+          <radialGradient id={floorGlowId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={accentBright} stopOpacity="0.32" />
+            <stop offset="70%" stopColor={accent} stopOpacity="0.09" />
+            <stop offset="100%" stopColor={accent} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        {/* Piso isométrico 3D cuadriculado en perspectiva */}
+        <g>
+          <ellipse cx="90" cy="124" rx="58" ry="20" fill={`url(#${floorGlowId})`} />
+          <path
+            d="M90 96 L158 123 L90 150 L22 123 Z"
+            fill="rgba(255,255,255,0.015)"
+            stroke="rgba(var(--bh-accent-rgb, 220, 38, 38), 0.26)"
+            strokeWidth="1"
+          />
+          {/* Líneas de cuadrícula paralelas X/Y en perspectiva 30° */}
+          <line x1="39" y1="116.25" x2="107" y2="143.25" stroke={gridStroke} strokeWidth="0.9" />
+          <line x1="56" y1="109.5" x2="124" y2="136.5" stroke={gridStroke} strokeWidth="0.9" />
+          <line x1="73" y1="102.75" x2="141" y2="129.75" stroke={gridStroke} strokeWidth="0.9" />
+          <line x1="141" y1="116.25" x2="73" y2="143.25" stroke={gridStroke} strokeWidth="0.9" />
+          <line x1="124" y1="109.5" x2="56" y2="136.5" stroke={gridStroke} strokeWidth="0.9" />
+          <line x1="107" y1="102.75" x2="39" y2="129.75" stroke={gridStroke} strokeWidth="0.9" />
+        </g>
 
         {focusKey === 'chest' && (
           <g>
-            {/* Banco Press Banca horizontal con postes */}
-            <path
-              d="M52 74V26M128 74V26M42 74H62M118 74H138"
-              stroke={frameStroke}
-              strokeWidth="2"
-              strokeLinecap="round"
+            {/* Base del banco y soportes traseros en 3D isométrico */}
+            <path d="M54 128 L124 100" stroke={frameSide} strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M62 126 V108 M112 106 V88" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+            {/* Torres verticales J-Cup */}
+            <path d="M98 112 V54 M126 101 V44" stroke={frameMain} strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M94 59 H102 M122 49 H130" stroke={accentBright} strokeWidth="2.2" strokeLinecap="round" />
+            {/* Colchón del banco con extrusión 3D */}
+            <polygon
+              points="46,105 112,79 124,84 58,110"
+              fill={accentDeep}
+              stroke={frameMain}
+              strokeWidth="1.7"
+              strokeLinejoin="round"
             />
-            {/* Colchón del banco */}
-            <rect
-              x="56"
-              y="52"
-              width="68"
-              height="9"
-              rx="4"
+            <polygon
+              points="46,105 58,110 58,117 46,112"
+              fill="rgba(255,255,255,0.06)"
+              stroke={frameSide}
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="58,110 124,84 124,91 58,117"
               fill="rgba(255,255,255,0.04)"
-              stroke={frameStroke}
-              strokeWidth="1.8"
+              stroke={frameSide}
+              strokeWidth="1.4"
+              strokeLinejoin="round"
             />
-            <line x1="74" y1="61" x2="74" y2="74" stroke={frameStroke} strokeWidth="1.8" strokeLinecap="round" />
-            <line x1="106" y1="61" x2="106" y2="74" stroke={frameStroke} strokeWidth="1.8" strokeLinecap="round" />
-            {/* Barra sobre el banco */}
-            <line x1="22" y1="28" x2="158" y2="28" stroke={accentBright} strokeWidth="2.5" strokeLinecap="round" />
-            {/* Discos */}
-            <rect x="28" y="13" width="7" height="30" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <rect x="37" y="17" width="5" height="22" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
-            <rect x="145" y="13" width="7" height="30" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <rect x="138" y="17" width="5" height="22" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
+            {/* Barra olímpica en perspectiva + Discos 3D con relieve */}
+            <g filter={`url(#${neonFilterId})`}>
+              <line x1="42" y1="77" x2="148" y2="35" stroke={accentBright} strokeWidth="2.6" strokeLinecap="round" />
+              {/* Disco izquierdo 3D */}
+              <ellipse cx="48" cy="74" rx="8" ry="15" transform="rotate(-14 48 74)" fill={accentSoft} stroke={accent} strokeWidth="1.8" />
+              <ellipse cx="53" cy="72" rx="8" ry="15" transform="rotate(-14 53 72)" fill="rgba(11,12,16,0.72)" stroke={accentBright} strokeWidth="2" />
+              <ellipse cx="53" cy="72" rx="2.5" ry="4.5" transform="rotate(-14 53 72)" stroke={frameMain} strokeWidth="1.3" />
+              {/* Disco derecho 3D */}
+              <ellipse cx="142" cy="37" rx="8" ry="15" transform="rotate(-14 142 37)" fill={accentSoft} stroke={accent} strokeWidth="1.8" />
+              <ellipse cx="137" cy="39" rx="8" ry="15" transform="rotate(-14 137 39)" fill="rgba(11,12,16,0.72)" stroke={accentBright} strokeWidth="2" />
+              <ellipse cx="137" cy="39" rx="2.5" ry="4.5" transform="rotate(-14 137 39)" stroke={frameMain} strokeWidth="1.3" />
+            </g>
+          </g>
+        )}
+
+        {focusKey === 'lower' && (
+          <g>
+            {/* Estructura 3D isométrica de Prensa Inclinada 45° / Hip Thrust */}
+            <path
+              d="M44 121 L118 92 L134 99 L60 128 Z"
+              fill="rgba(255,255,255,0.03)"
+              stroke={frameSide}
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            {/* Rieles inclinados 45° en perspectiva */}
+            <line x1="60" y1="112" x2="118" y2="42" stroke={frameMain} strokeWidth="2.1" strokeLinecap="round" />
+            <line x1="76" y1="118" x2="134" y2="48" stroke={frameMain} strokeWidth="2.1" strokeLinecap="round" />
+            {/* Respaldo angulado 3D */}
+            <polygon
+              points="45,108 62,82 78,89 61,115"
+              fill={accentDeep}
+              stroke={frameMain}
+              strokeWidth="1.7"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="61,115 78,89 78,96 61,122"
+              fill="rgba(255,255,255,0.04)"
+              stroke={frameSide}
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+            {/* Plataforma inclinada + Discos laterales con neón */}
+            <g filter={`url(#${neonFilterId})`}>
+              <polygon
+                points="100,40 138,55 126,75 88,60"
+                fill={accentSoft}
+                stroke={accentBright}
+                strokeWidth="2.1"
+                strokeLinejoin="round"
+              />
+              <line x1="99" y1="53" x2="127" y2="64" stroke={accentBright} strokeWidth="1.4" strokeOpacity="0.7" />
+              {/* Cuerno de carga y discos 3D */}
+              <line x1="86" y1="74" x2="138" y2="54" stroke={accentBright} strokeWidth="2" strokeLinecap="round" />
+              <ellipse cx="83" cy="75" rx="7" ry="13" transform="rotate(-15 83 75)" fill={accentSoft} stroke={accentBright} strokeWidth="2" />
+              <ellipse cx="141" cy="53" rx="7" ry="13" transform="rotate(-15 141 53)" fill={accentSoft} stroke={accentBright} strokeWidth="2" />
+            </g>
           </g>
         )}
 
         {focusKey === 'back' && (
           <g>
-            {/* Torre Lat Pulldown */}
-            <path
-              d="M58 74V14H120M52 74H126"
-              stroke={frameStroke}
-              strokeWidth="2"
-              strokeLinecap="round"
+            {/* Torre Lat Pulldown 3D isométrica */}
+            <path d="M54 124 L54 34 L106 54 L106 38" stroke={frameMain} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M68 118 L68 28 L120 48" stroke={frameSide} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="54" y1="34" x2="68" y2="28" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+            <line x1="106" y1="54" x2="120" y2="48" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+
+            {/* Columna de placas 3D extruida */}
+            <polygon points="48,66 64,72 64,118 48,112" fill="rgba(255,255,255,0.04)" stroke={frameMain} strokeWidth="1.6" strokeLinejoin="round" />
+            <polygon points="64,72 76,66 76,112 64,118" fill="rgba(255,255,255,0.02)" stroke={frameSide} strokeWidth="1.5" strokeLinejoin="round" />
+            <polygon points="48,66 60,60 76,66 64,72" fill={accentDeep} stroke={frameMain} strokeWidth="1.5" strokeLinejoin="round" />
+            {/* Pin selector en color skin */}
+            <line x1="50" y1="90" x2="62" y2="95" stroke={accentBright} strokeWidth="2.2" strokeLinecap="round" />
+
+            {/* Asiento isométrico y soporte */}
+            <line x1="112" y1="126" x2="112" y2="102" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+            <polygon
+              points="96,101 114,93 130,99 112,107"
+              fill={accentDeep}
+              stroke={frameMain}
+              strokeWidth="1.7"
               strokeLinejoin="round"
             />
-            {/* Stack de placas de peso */}
-            <rect x="44" y="34" width="24" height="32" rx="3" fill="rgba(255,255,255,0.03)" stroke={frameStroke} strokeWidth="1.6" />
-            <line x1="48" y1="42" x2="64" y2="42" stroke={frameMuted} strokeWidth="1.4" />
-            <line x1="48" y1="49" x2="64" y2="49" stroke={accent} strokeWidth="1.8" />
-            <line x1="48" y1="56" x2="64" y2="56" stroke={frameMuted} strokeWidth="1.4" />
-            {/* Polea superior */}
-            <circle cx="116" cy="18" r="4.5" stroke={accentBright} strokeWidth="1.8" fill={accentGlow} />
-            {/* Cable y agarre ancho jalón al pecho */}
-            <line x1="116" y1="22.5" x2="116" y2="35" stroke={accentBright} strokeWidth="1.8" strokeDasharray="2 2" />
-            <path d="M90 40L100 35H132L142 40" stroke={accentBright} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            {/* Asiento y rodillo de rodillas */}
-            <rect x="102" y="55" width="28" height="7" rx="3" stroke={frameStroke} strokeWidth="1.8" fill="rgba(255,255,255,0.04)" />
-            <line x1="116" y1="62" x2="116" y2="74" stroke={frameStroke} strokeWidth="1.8" strokeLinecap="round" />
-            <circle cx="127" cy="48" r="3.5" stroke={frameStroke} strokeWidth="1.6" />
+            <polygon
+              points="96,101 112,107 112,113 96,107"
+              fill="rgba(255,255,255,0.04)"
+              stroke={frameSide}
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+
+            {/* Polea superior, cable y agarre ancho neón */}
+            <g filter={`url(#${neonFilterId})`}>
+              <ellipse cx="113" cy="52" rx="5.5" ry="6.5" fill={accentSoft} stroke={accentBright} strokeWidth="1.9" />
+              <line x1="113" y1="58" x2="113" y2="73" stroke={accentBright} strokeWidth="1.9" strokeDasharray="2.5 2" />
+              <path d="M88 83 L98 73 L128 73 L138 83" stroke={accentBright} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
           </g>
         )}
 
         {focusKey === 'arms_shoulders' && (
           <g>
-            {/* Banco Scott / Predicador + Mancuernas */}
-            <path
-              d="M42 74L54 44L78 30M58 74V46M82 74H40"
-              stroke={frameStroke}
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            {/* Almohadilla angulada del banco Scott */}
-            <path d="M51 44L76 28L82 34L57 50Z" fill={accentGlow} stroke={accentBright} strokeWidth="1.8" strokeLinejoin="round" />
+            {/* Banco Scott 3D isométrico */}
+            <path d="M44 122 L62 114 L62 84 M82 112 L82 68" stroke={frameMain} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="56" y1="128" x2="88" y2="114" stroke={frameSide} strokeWidth="1.9" strokeLinecap="round" />
             {/* Asiento */}
-            <rect x="34" y="54" width="22" height="6" rx="3" stroke={frameStroke} strokeWidth="1.6" />
-            {/* Mancuerna hexagonal estilizada a la derecha */}
-            <g>
-              <line x1="110" y1="50" x2="146" y2="50" stroke={accentBright} strokeWidth="3" strokeLinecap="round" />
-              <rect x="103" y="39" width="8" height="22" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-              <rect x="145" y="39" width="8" height="22" rx="2.5" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-              {/* Segunda mancuerna inclinada */}
-              <line x1="116" y1="65" x2="140" y2="65" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
-              <rect x="111" y="58" width="6" height="14" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
-              <rect x="139" y="58" width="6" height="14" rx="2" fill={accentGlow} stroke={accent} strokeWidth="1.8" />
+            <polygon points="38,94 56,86 70,92 52,100" fill="rgba(255,255,255,0.04)" stroke={frameMain} strokeWidth="1.6" strokeLinejoin="round" />
+            {/* Almohadilla angulada Scott con brillo */}
+            <g filter={`url(#${neonFilterId})`}>
+              <polygon points="62,64 90,50 100,66 72,80" fill={accentSoft} stroke={accentBright} strokeWidth="2" strokeLinejoin="round" />
+              <polygon points="72,80 100,66 105,69 77,83" fill={accentDeep} stroke={accent} strokeWidth="1.4" strokeLinejoin="round" />
+            </g>
+            {/* Par de mancuernas hexagonales 3D sobre el piso */}
+            <g filter={`url(#${neonFilterId})`}>
+              <line x1="100" y1="108" x2="132" y2="95" stroke={accentBright} strokeWidth="2.8" strokeLinecap="round" />
+              <polygon points="94,104 102,100 106,108 102,116 94,116 90,109" fill={accentSoft} stroke={accentBright} strokeWidth="1.8" strokeLinejoin="round" />
+              <polygon points="128,90 136,86 140,94 136,102 128,102 124,95" fill={accentSoft} stroke={accentBright} strokeWidth="1.8" strokeLinejoin="round" />
+
+              <line x1="112" y1="122" x2="142" y2="110" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+              <polygon points="107,118 114,115 117,122 114,128 107,128 104,122" fill={accentDeep} stroke={accent} strokeWidth="1.6" strokeLinejoin="round" />
+              <polygon points="138,105 145,102 148,109 145,115 138,115 135,109" fill={accentDeep} stroke={accent} strokeWidth="1.6" strokeLinejoin="round" />
             </g>
           </g>
         )}
 
         {focusKey === 'full_cardio' && (
           <g>
-            {/* Barra olímpica con discos + Kettlebell */}
-            <line x1="20" y1="54" x2="112" y2="54" stroke={accentBright} strokeWidth="2.5" strokeLinecap="round" />
-            <circle cx="38" cy="54" r="16" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <circle cx="38" cy="54" r="5" stroke={frameStroke} strokeWidth="1.6" />
-            <circle cx="94" cy="54" r="16" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <circle cx="94" cy="54" r="5" stroke={frameStroke} strokeWidth="1.6" />
-            {/* Kettlebell */}
-            <path d="M132 42C132 34 148 34 148 42" stroke={accentBright} strokeWidth="2.2" strokeLinecap="round" />
-            <circle cx="140" cy="56" r="13" fill={accentGlow} stroke={accentBright} strokeWidth="2" />
-            <line x1="133" y1="69" x2="147" y2="69" stroke={frameStroke} strokeWidth="2" strokeLinecap="round" />
+            {/* Power Rack 3D isométrico */}
+            <path d="M52 118 V44 L98 25 V99" stroke={frameSide} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M78 129 V55 L124 36 V110" stroke={frameMain} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="52" y1="44" x2="78" y2="55" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+            <line x1="98" y1="25" x2="124" y2="36" stroke={frameMain} strokeWidth="2" strokeLinecap="round" />
+            {/* Barra olímpica cargada + Kettlebell 3D neón */}
+            <g filter={`url(#${neonFilterId})`}>
+              <line x1="40" y1="84" x2="138" y2="44" stroke={accentBright} strokeWidth="2.4" strokeLinecap="round" />
+              <ellipse cx="46" cy="81" rx="7" ry="13" transform="rotate(-14 46 81)" fill={accentSoft} stroke={accentBright} strokeWidth="1.9" />
+              <ellipse cx="132" cy="47" rx="7" ry="13" transform="rotate(-14 132 47)" fill={accentSoft} stroke={accentBright} strokeWidth="1.9" />
+              {/* Kettlebell */}
+              <path d="M116 99 C116 91 128 91 128 99" stroke={accentBright} strokeWidth="2.1" strokeLinecap="round" />
+              <ellipse cx="122" cy="111" rx="11" ry="11" fill={accentSoft} stroke={accentBright} strokeWidth="2" />
+            </g>
           </g>
         )}
 
         {focusKey === 'rest' && (
           <g>
-            {/* Pulso sereno de recuperación */}
-            <circle cx="90" cy="40" r="22" fill={accentGlow} stroke={accentBright} strokeWidth="1.8" strokeDasharray="4 4" />
-            <path
-              d="M52 44H74L81 30L89 52L96 36L102 44H128"
-              stroke={accentBright}
-              strokeWidth="2.2"
-              strokeLinecap="round"
+            {/* Plataforma de descanso + pulso luminoso 3D */}
+            <polygon
+              points="90,82 126,96 90,111 54,96"
+              fill={accentDeep}
+              stroke={frameMain}
+              strokeWidth="1.6"
               strokeLinejoin="round"
             />
+            <g filter={`url(#${neonFilterId})`}>
+              <ellipse cx="90" cy="64" rx="26" ry="18" fill={accentSoft} stroke={accentBright} strokeWidth="1.8" strokeDasharray="4 3" />
+              <path
+                d="M58 66 H75 L82 52 L90 76 L98 58 L104 66 H122"
+                stroke={accentBright}
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
           </g>
         )}
       </svg>
