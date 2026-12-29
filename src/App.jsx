@@ -1905,6 +1905,11 @@ export default function App() {
                   nextMembers.push(m);
                 }
               }
+              mirrorMembersAndFingerprintsToIndexedDB(
+                activeGymId,
+                nextMembers,
+                Array.isArray(prev.memberFingerprints) ? prev.memberFingerprints : []
+              ).catch(() => {});
               return { ...prev, members: nextMembers };
             });
           }

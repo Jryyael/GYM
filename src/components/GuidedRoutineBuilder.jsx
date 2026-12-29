@@ -87,6 +87,8 @@ function cloneDays(days = []) {
             rest_seconds: restSecs,
             descansoSeg: restSecs,
             supersetGroup: ex?.supersetGroup ?? null,
+            tempo: String(ex?.tempo || '').trim(),
+            dropset: Boolean(ex?.dropset || ex?.drop_set),
             notes: noteStr,
             notas: noteStr,
             ordenOriginal: Number(ex?.ordenOriginal) || eIdx + 1,
@@ -132,6 +134,8 @@ function mapAiDaysToBuilderDays(aiDays = []) {
             rest_seconds: restSecs,
             descansoSeg: restSecs,
             supersetGroup: ex?.supersetGroup ?? null,
+            tempo: String(ex?.tempo || '').trim(),
+            dropset: Boolean(ex?.dropset || ex?.drop_set),
             notes: noteStr,
             notas: noteStr,
             ordenOriginal: Number(ex?.ordenOriginal) || eIdx + 1,
@@ -766,6 +770,8 @@ export default function GuidedRoutineBuilder({
             rest_seconds: restSecs,
             descansoSeg: restSecs,
             rest: `${restSecs}s`,
+            tempo: String(ex?.tempo || '').trim(),
+            dropset: Boolean(ex?.dropset || ex?.drop_set),
           };
         });
         return {
@@ -2088,6 +2094,39 @@ export default function GuidedRoutineBuilder({
                                 </button>
                               ))}
                             </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
+                              <span className="text-[11px] font-bold uppercase text-zinc-400 shrink-0">
+                                Tempo
+                              </span>
+                              <input
+                                type="text"
+                                value={ex.tempo || ''}
+                                maxLength={32}
+                                onChange={(e) =>
+                                  handleUpdateExercise(ex.uid, { tempo: e.target.value })
+                                }
+                                placeholder="ej. 3-1-1-0 (opcional)"
+                                className="flex-1 min-w-0 rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 font-mono text-xs text-white placeholder-zinc-500 focus:border-white/30 focus:outline-none"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateExercise(ex.uid, {
+                                  dropset: !Boolean(ex.dropset || ex.drop_set),
+                                })
+                              }
+                              className={`rounded-xl border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider transition cursor-pointer shrink-0 ${
+                                ex.dropset || ex.drop_set
+                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                  : 'border-white/10 bg-black/40 text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              ⚡ Dropset {ex.dropset || ex.drop_set ? 'ON' : ''}
+                            </button>
                           </div>
 
                           <input

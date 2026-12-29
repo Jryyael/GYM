@@ -123,7 +123,11 @@ function detectArchetypeId(nName, nMuscle) {
   }
 
   // 2. Abdomen / Core
-  if (/\b(crunches|crunch|abdom[a-z]*|planchas?|planks?|rueda|ab wheel|rollouts?|escalador[a-z]*|mountain climbers?|rotacion[a-z]* rusa|lenador[a-z]*|flexion lateral|elevacion[a-z]* de piernas|oblicuos?|abs|sit ups?|leg raises?)\b/.test(nName)) {
+  if (
+    /\b(crunches|crunch|abdom[a-z]*|planchas?|planks?|rueda|ab wheel|rollouts?|escalador[a-z]*|mountain climbers?|rotacion[a-z]* rusa|lenador[a-z]*|flexion lateral|elevacion[a-z]* de piernas|oblicuos?|abs|sit ups?|leg raises?)\b/.test(nName) ||
+    /\bencogimiento[a-z]*\b.*\b(cuerda|polea|maquina|abdom|core)\b/.test(nName) ||
+    (/\belevacion[a-z]* de pierna\b/.test(nName) && !/\bbanco\b/.test(nName) && !/gluteo/.test(nMuscle))
+  ) {
     return 'core_crunch';
   }
 
@@ -144,7 +148,7 @@ function detectArchetypeId(nName, nMuscle) {
   }
 
   // 5. Extensión de cuádriceps & Curl femoral (sentado vs acostado)
-  if (/\b(extension[a-z]*.*cuadriceps?|extension de piernas?|leg extensions?)\b/.test(nName)) {
+  if (/\b(extension[a-z]*.*cuadriceps?|extension de piernas?|extension[a-z]* a [12] piernas?|leg extensions?)\b/.test(nName)) {
     return 'leg_extension';
   }
   if (/\b(curl femoral|femoral.*nordico|leg curls?)\b/.test(nName) ||
@@ -163,8 +167,9 @@ function detectArchetypeId(nName, nMuscle) {
     return 'squat';
   }
 
-  // 7. Tríceps (extensiones, pushdown, copa, press francés, patada tríceps, fondos, close-grip)
-  if (/\b(triceps?|pushdowns?|copa|press frances|frances|skullcrushers?|rompecraneos|fondos?|dips|patada.*tricep[a-z]*|tras nuca)\b/.test(nName) ||
+  // 7. Tríceps (extensiones, pushdown, copa, press francés, patada tríceps, fondos, press/agarre cerrado)
+  if (/\b(triceps?|pushdowns?|copa|press frances|frances|skullcrushers?|rompecraneos|fondos?|dips|patada.*tricep[a-z]*|tras nuca|press cerrado)\b/.test(nName) ||
+      (/\bextension[a-z]*\b.*\b(cuerda|triangulo|a (?:1|una) mano)\b/.test(nName) && !/pierna|cuadricep/.test(`${nName} ${nMuscle}`)) ||
       (/agarre cerrado/.test(nName) && /tricep/.test(nMuscle))) {
     return 'tricep_pushdown';
   }
@@ -197,7 +202,7 @@ function detectArchetypeId(nName, nMuscle) {
   if (/\b(aperturas?|pec deck|peck deck|pec fly|mariposa|contractor|cruces?.*polea[a-z]*|crossovers?|fly|flies)\b/.test(nName)) {
     return 'chest_fly';
   }
-  if (/\b(press.*banca|press plano|press inclinado|press declinado|press.*pecho|bench press|chest press|lagartijas?|flexion[a-z]*.*pecho|push ups?|pushups?)\b/.test(nName)) {
+  if (/\b(press.*banca|press plano|press inclinado|press declinado|press.*horizontal|press.*inclinado|press.*declinado|press.*pecho|press tipo hammer|bench press|chest press|lagartijas?|flexion[a-z]*.*pecho|push ups?|pushups?)\b/.test(nName)) {
     return 'bench_press';
   }
 

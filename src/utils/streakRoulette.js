@@ -74,6 +74,7 @@ export function computeSeasonTop100Ranking({
   members = [],
   accessLogs = [],
   diasApertura = DEFAULT_OPENING_DAYS,
+  announcements = [],
   currentMemberId = '',
 } = {}) {
   const safeMembers = Array.isArray(members)
@@ -86,6 +87,7 @@ export function computeSeasonTop100Ranking({
     members: safeMembers,
     accessLogs,
     diasApertura,
+    announcements,
     currentMemberId,
     scope: 'mes',
   });

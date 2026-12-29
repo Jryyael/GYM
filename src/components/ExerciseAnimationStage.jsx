@@ -7,14 +7,14 @@ function resolveMuscleHighlightFlags(muscleGroup = '', exerciseName = '') {
   const isChest = /pecho|pector|chest|press plano|press inclinado|aperturas|cruces|empuje/.test(raw);
   const isBack = /espalda|dorsal|back|remo|jalon|dominada|lumbar|trapecio|jale/.test(raw);
   const isShoulder = /hombro|deltoid|shoulder|elevaciones laterales|press militar|face pull/.test(raw);
-  const isBiceps = /bicep|curl/.test(raw);
+  const isBiceps = /bicep/.test(raw) || (/curl/.test(raw) && !/femoral|isquio|pierna|hamstring/.test(raw));
   const isLegContext = /pierna|cuadricep|femoral|gluteo|rodilla|cadera|pantorrilla|gemelo/.test(raw);
   const isTriceps =
-    /tricep|fondo|copa|rompecraneos/.test(raw) || (/extension/.test(raw) && !isLegContext);
-  const isQuads = /cuadricep|sentadilla|prensa|extension de pierna|zancada|bulgara|quad/.test(raw);
+    /tricep|fondo|copa|rompecraneos|press cerrado/.test(raw) || (/extension/.test(raw) && !isLegContext);
+  const isQuads = /cuadricep|sentadilla|prensa|extension de pierna|extension a [12] pierna|zancada|bulgara|quad/.test(raw);
   const isPosteriorLeg = /femoral|isquio|gluteo|hip thrust|peso muerto|pantorrilla|gemelo|abductor/.test(raw);
   const isGenericLeg = /pierna|leg|lower/.test(raw) && !isQuads && !isPosteriorLeg;
-  const isCore = /abdomen|abs|core|plancha|crunch|oblicuo/.test(raw);
+  const isCore = /abdomen|abs|core|plancha|crunch|oblicuo/.test(raw) || /encogimiento.*(cuerda|polea|maquina|abdom)/.test(raw);
 
   return {
     chest: isChest,

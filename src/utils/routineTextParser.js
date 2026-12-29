@@ -282,10 +282,13 @@ function extractMovementPattern(normText = '', blockContext = null) {
   if (/\bcurl\b/.test(t)) {
     return 'curl_biceps';
   }
-  if (/\b(extension(?:es)?\s+(?:de\s+|a\s+\d+\s+)?(?:piernas?|cuadriceps?|rodilla)|leg\s+extension)\b/.test(t)) {
+  if (/\b(extension(?:es)?\s+(?:de\s+|a\s+\d+\s+)?(?:piernas?|cuadriceps?|rodilla)|extension(?:es)?\s+a\s+(?:1|2|una|dos)\s+piernas?|leg\s+extension)\b/.test(t)) {
     return 'extension_cuadriceps';
   }
-  if (/\b(extension(?:es)?\s+(?:de\s+)?(?:triceps?|cuerda|polea|trasnuca|sobre\s+cabeza)|copa\s+(?:a\s+una\s+mano|dos\s+manos|con\s+mancuerna|triceps?)|patada\s+(?:de\s+)?triceps?)\b/.test(t)) {
+  if (
+    /\b(jalon(?:es)?\s+(?:de\s+|para\s+)?triceps?|extension(?:es)?\s+(?:de\s+)?(?:triceps?|cuerda|polea|triangulo|a\s+(?:1|una)\s+mano|trasnuca|sobre\s+cabeza)|copa\s+(?:a\s+una\s+mano|dos\s+manos|con\s+mancuerna|triceps?)|patada\s+(?:de\s+|para\s+)?triceps?|press\s+cerrado)\b/.test(t) ||
+    (/\bpatada\b/.test(t) && !/\bgluteo\b/.test(t) && (blockContext?.muscleSet?.has('triceps') || blockContext?.groupPolarity === 'upper'))
+  ) {
     return 'extension_triceps';
   }
   if (/\bextension(?:es)?\b/.test(t) && blockContext?.muscleSet) {
@@ -305,6 +308,9 @@ function extractMovementPattern(normText = '', blockContext = null) {
   if (/\b(pull\s*over|pullover)\b/.test(t)) {
     return 'pullover';
   }
+  if (/\bencogimientos?\b.*\b(cuerda|polea|maquina|abdom|core)\b/.test(t)) {
+    return 'core_abs';
+  }
   if (/\b(encogimientos?|shrugs?)\b/.test(t)) {
     return 'encogimiento';
   }
@@ -323,7 +329,7 @@ function extractMovementPattern(normText = '', blockContext = null) {
   if (/\b(desplantes?|zancadas?|lunges?)\b/.test(t)) {
     return 'desplante';
   }
-  if (/\b(patada(?:\s+(?:de|para)\s+gluteo|\s+en\s+polea|\s+trasera)?|kickback)\b/.test(t)) {
+  if (/\b(patada(?:\s+(?:de|para)\s+gluteos?|\s+en\s+polea|\s+trasera)?|kickback)\b/.test(t)) {
     return 'patada_gluteo';
   }
   if (/\b(abductor(?:es)?|abduccion(?:es)?)\b/.test(t)) {
@@ -335,7 +341,10 @@ function extractMovementPattern(normText = '', blockContext = null) {
   if (/\b(pantorrillas?|gemelos?|soleo|calf\s+raise|elevacion(?:es)?\s+de\s+talon(?:es)?)\b/.test(t)) {
     return 'pantorrilla';
   }
-  if (/\b(crunch|plancha|rueda\s+abdominal|elevacion(?:es)?\s+de\s+piernas|oblicuos?)\b/.test(t)) {
+  if (
+    /\b(crunch|plancha|rueda\s+abdominal|oblicuos?|bicicleta\s+para\s+abdomen|hipopresivos?)\b/.test(t) ||
+    (/\belevacion(?:es)?\s+de\s+piernas?\b/.test(t) && !/\bbanco\b/.test(t))
+  ) {
     return 'core_abs';
   }
   if (/\bpress\b/.test(t)) {

@@ -1246,7 +1246,18 @@ function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
       avoid: 'Dar tirones con la zona lumbar o encoger los trapecios hacia las orejas.',
     };
   }
-  if (/(militar|lateral|frontal|posterior|pajaro|encogimiento|trapecio|hombro)/.test(nNorm)) {
+  if (/(encogimiento.*(?:cuerda|polea|maquina|abdom|core))/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén la zona media contraída llevando las costillas hacia la pelvis sin jalar con los brazos o el cuello.',
+        'Controla el movimiento exhalando al flexionar el tronco e inhalando al regresar.',
+        'Haz una pausa breve de 1 segundo en la contracción máxima abdominal en cada repetición.',
+      ],
+      breath: 'Exhala al contraer el abdomen e inhala lento al regresar.',
+      avoid: 'Tirar con los hombros o balancear la cadera por usar demasiado peso.',
+    };
+  }
+  if (/(militar|lateral|frontal|posterior|pajaro|trapecio|hombro)/.test(nNorm) || (/encogimiento/.test(nNorm) && !/(cuerda|polea|maquina|abdom|core)/.test(nNorm))) {
     return {
       cues: [
         'Estabiliza el tronco apretando glúteos y abdomen para evitar balanceos al levantar.',
@@ -1589,6 +1600,7 @@ export default function MemberPortalPage({
   const [isUpdatingSkin, setIsUpdatingSkin] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarUploadMsg, setAvatarUploadMsg] = useState('');
+  const [avatarUploadError, setAvatarUploadError] = useState(false);
   const avatarFileInputRef = useRef(null);
   const [avatarCropper, setAvatarCropper] = useState(null);
   const [avatarCropZoom, setAvatarCropZoom] = useState(1);
@@ -3514,6 +3526,13 @@ export default function MemberPortalPage({
             if (freshMe) {
               const sanitized = sanitizeMemberForClientPortal(enrichMember(freshMe));
               setRemoteMember(sanitized);
+              if (
+                activeSession &&
+                String(freshMe.photo_url || freshMe.fotoUrl || '') !==
+                  String(activeSession?.memberSnapshot?.photo_url || activeSession?.memberSnapshot?.fotoUrl || '')
+              ) {
+                savePortalSession({ ...activeSession, memberSnapshot: sanitized });
+              }
             }
           } else {
             setCloudRoutinesLoaded(true);
@@ -5837,6 +5856,8 @@ export default function MemberPortalPage({
             notas: unifiedNote,
             notes: unifiedNote,
             techNote: String(ex?.techNote || '').trim(),
+            tempo: String(ex?.tempo || '').trim(),
+            dropset: Boolean(ex?.dropset || ex?.drop_set),
             enMantenimiento,
             machine: {
               ...(matchedMachine || {}),
@@ -6381,9 +6402,10 @@ export default function MemberPortalPage({
       members: membersPool,
       accessLogs: effectiveAccessLogsList,
       diasApertura: effectiveOpeningDays,
+      announcements: remoteAnnouncements,
       currentMemberId: member?.id || '',
     });
-  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays]);
+  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays, remoteAnnouncements]);
 
   const rouletteEligibleParticipants = seasonTop100.top100Participants;
 
@@ -10378,12 +10400,14 @@ export default function MemberPortalPage({
   const handleSelectAvatarFile = async (file) => {
     if (!file || !member?.id || isUploadingAvatar) return;
     setAvatarUploadMsg('');
+    setAvatarUploadError(false);
     try {
       const prepared = await prepareAvatarEditorSource(file);
       setAvatarCropper(prepared);
       setAvatarCropZoom(1);
       setAvatarCropOffset({ x: 0, y: 0 });
     } catch (err) {
+      setAvatarUploadError(true);
       setAvatarUploadMsg(err?.message || 'No se pudo abrir la imagen seleccionada.');
     }
   };
@@ -10393,6 +10417,7 @@ export default function MemberPortalPage({
     const { previewUrl, imgWidth, imgHeight } = avatarCropper;
     setIsUploadingAvatar(true);
     setAvatarUploadMsg('');
+    setAvatarUploadError(false);
     try {
       const imgEl =
         avatarCropImgRef.current && avatarCropImgRef.current.complete
@@ -10442,7 +10467,10 @@ export default function MemberPortalPage({
         gymId,
       });
       if (!res?.ok || !res.photoUrl) {
-        setAvatarUploadMsg(res?.message || 'No se pudo subir la foto.');
+        setAvatarUploadError(true);
+        setAvatarUploadMsg(
+          res?.message || 'No se pudo guardar tu foto en la nube. Intenta de nuevo.'
+        );
         return;
       }
       const nextMember = sanitizeMemberForClientPortal({
@@ -10459,9 +10487,14 @@ export default function MemberPortalPage({
       if (portalSession) {
         savePortalSession({ ...portalSession, memberSnapshot: nextMember });
       }
+      setAvatarUploadError(false);
       setAvatarUploadMsg('Foto de perfil actualizada ✓');
-      setTimeout(() => setAvatarUploadMsg(''), 3000);
+      setTimeout(() => {
+        setAvatarUploadMsg('');
+        setAvatarUploadError(false);
+      }, 3000);
     } catch (err) {
+      setAvatarUploadError(true);
       setAvatarUploadMsg(err?.message || 'Error procesando avatar.');
     } finally {
       closeAvatarCropper();
@@ -11620,7 +11653,16 @@ export default function MemberPortalPage({
             </button>
             <div className="min-w-0 space-y-1">
               {avatarUploadMsg && (
-                <div className="text-[10px] font-semibold text-zinc-300 truncate">{avatarUploadMsg}</div>
+                <div
+                  role={avatarUploadError ? 'alert' : 'status'}
+                  className={`text-[11px] font-semibold leading-snug ${
+                    avatarUploadError
+                      ? 'rounded-lg border border-red-500/40 bg-red-950/70 px-2 py-1 text-red-200'
+                      : 'text-emerald-300 truncate'
+                  }`}
+                >
+                  {avatarUploadMsg}
+                </div>
               )}
               <span
                 className={`text-sm font-black tracking-tight truncate block leading-tight ${
@@ -13650,6 +13692,20 @@ export default function MemberPortalPage({
                                                     <div className="text-xs sm:text-sm font-bold text-white leading-snug truncate">
                                                       {ssName}
                                                     </div>
+                                                    {(ssEx?.tempo || ssEx?.dropset || ssEx?.drop_set) && (
+                                                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                                        {(ssEx?.dropset || ssEx?.drop_set) && (
+                                                          <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                                            ⚡ DROPSET
+                                                          </span>
+                                                        )}
+                                                        {ssEx?.tempo && (
+                                                          <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                            Tempo {ssEx.tempo}
+                                                          </span>
+                                                        )}
+                                                      </div>
+                                                    )}
                                                     {ssNote && (
                                                       <div className="text-[11px] text-zinc-400 truncate mt-0.5">
                                                         {ssNote}
@@ -13758,6 +13814,20 @@ export default function MemberPortalPage({
                                               </span>
                                             </div>
                                           ))}
+                                          {(ex?.tempo || ex?.dropset || ex?.drop_set) && (
+                                            <div className="px-3.5 pt-1.5 pb-1 flex flex-wrap items-center gap-1.5">
+                                              {(ex?.dropset || ex?.drop_set) && (
+                                                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                                  ⚡ DROPSET
+                                                </span>
+                                              )}
+                                              {ex?.tempo && (
+                                                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                  Tempo {ex.tempo}
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
                                           {comboNote && (
                                             <div className="px-3.5 py-2 text-[11px] text-zinc-400 truncate">
                                               {comboNote}
@@ -13806,6 +13876,20 @@ export default function MemberPortalPage({
                                           <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
                                             {reps}
                                           </div>
+                                          {(ex?.tempo || ex?.dropset || ex?.drop_set) && (
+                                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                              {(ex?.dropset || ex?.drop_set) && (
+                                                <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                                  ⚡ DROPSET
+                                                </span>
+                                              )}
+                                              {ex?.tempo && (
+                                                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-indigo-200">
+                                                  Tempo {ex.tempo}
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
                                           {singleNote && (
                                             <div className="text-[11px] text-zinc-400 truncate mt-0.5">
                                               {singleNote}
@@ -14494,6 +14578,16 @@ export default function MemberPortalPage({
                                     {shortEquipment && !/^gimnasio$/i.test(shortEquipment) && (
                                       <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
                                         {shortEquipment}
+                                      </span>
+                                    )}
+                                    {(ex?.dropset || ex?.drop_set) && (
+                                      <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-200">
+                                        ⚡ DROPSET
+                                      </span>
+                                    )}
+                                    {String(ex?.tempo || '').trim() && (
+                                      <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-3 py-1 font-mono text-xs font-bold text-indigo-200">
+                                        ⏱ Tempo {String(ex.tempo).trim()}
                                       </span>
                                     )}
                                     {isDone && (
@@ -18868,7 +18962,14 @@ export default function MemberPortalPage({
                     </button>
 
                     {avatarUploadMsg && (
-                      <div className="mt-2 text-[11px] font-semibold text-red-200">
+                      <div
+                        role={avatarUploadError ? 'alert' : 'status'}
+                        className={`mt-2 rounded-xl border px-3 py-1.5 text-[11px] font-semibold ${
+                          avatarUploadError
+                            ? 'border-red-500/45 bg-red-950/70 text-red-200'
+                            : 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+                        }`}
+                      >
                         {avatarUploadMsg}
                       </div>
                     )}

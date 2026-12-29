@@ -5,6 +5,7 @@ import {
   BellRing,
   Check,
   ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Copy,
   Dumbbell,
@@ -21,6 +22,11 @@ import {
   X,
 } from 'lucide-react';
 import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
+import {
+  normalizeSupersetGroups,
+  resolveSupersetSequenceMeta,
+  toggleLinkNextSuperset,
+} from '../utils/routineAnalyzer';
 import {
   EXERCISE_EQUIPMENT_TYPES,
   EXERCISE_GROUPS,
@@ -80,6 +86,8 @@ function cloneRoutineDays(days = []) {
     exercises: (Array.isArray(d?.exercises) ? d.exercises : []).map((ex, eIdx) => ({
       ...ex,
       uid: ex?.uid || `EX-${dIdx + 1}-${eIdx + 1}-${Date.now().toString(36)}`,
+      tempo: String(ex?.tempo || '').trim(),
+      dropset: Boolean(ex?.dropset || ex?.drop_set),
     })),
   }));
 }
@@ -588,6 +596,8 @@ export default function RoutinesPage({
       setEditingValue(String(ex.reps || '12'));
     } else if (field === 'rest') {
       setEditingValue(String(parseRestSeconds(ex)));
+    } else if (field === 'tempo') {
+      setEditingValue(String(ex.tempo || ''));
     }
   };
 
@@ -619,6 +629,9 @@ export default function RoutinesPage({
               );
               return { ...ex, rest_seconds: secs, descansoSeg: secs, rest: `${secs}s` };
             }
+            if (field === 'tempo') {
+              return { ...ex, tempo: raw.slice(0, 32) };
+            }
             return ex;
           }),
         };
@@ -626,6 +639,44 @@ export default function RoutinesPage({
     );
     setEditingCell(null);
     setEditingValue('');
+  };
+
+  const handleToggleExerciseDropset = (uid) => {
+    updateDraftDays((days) =>
+      days.map((d, dIdx) =>
+        dIdx !== selectedDayIdx
+          ? d
+          : {
+              ...d,
+              exercises: (d.exercises || []).map((ex) =>
+                ex.uid === uid ? { ...ex, dropset: !Boolean(ex.dropset || ex.drop_set) } : ex
+              ),
+            }
+      )
+    );
+  };
+
+  const handleMoveExerciseOrder = (exIdx, direction) => {
+    updateDraftDays((days) =>
+      days.map((d, dIdx) => {
+        if (dIdx !== selectedDayIdx) return d;
+        const list = [...(d.exercises || [])];
+        const targetIdx = exIdx + direction;
+        if (targetIdx < 0 || targetIdx >= list.length) return d;
+        [list[exIdx], list[targetIdx]] = [list[targetIdx], list[exIdx]];
+        return { ...d, exercises: normalizeSupersetGroups(list) };
+      })
+    );
+  };
+
+  const handleToggleSupersetWithNext = (exIdx) => {
+    updateDraftDays((days) =>
+      days.map((d, dIdx) =>
+        dIdx !== selectedDayIdx
+          ? d
+          : { ...d, exercises: toggleLinkNextSuperset(d.exercises || [], exIdx) }
+      )
+    );
   };
 
   const handleSaveExerciseNote = (uid) => {
@@ -653,7 +704,7 @@ export default function RoutinesPage({
           ? d
           : {
               ...d,
-              exercises: (d.exercises || []).filter((ex) => ex.uid !== uid),
+              exercises: normalizeSupersetGroups((d.exercises || []).filter((ex) => ex.uid !== uid)),
             }
       )
     );
@@ -699,24 +750,26 @@ export default function RoutinesPage({
             ? d
             : {
                 ...d,
-                exercises: (d.exercises || []).map((ex) => {
-                  if (ex.uid !== quickPickerMode.uid) return ex;
-                  return {
-                    ...ex,
-                    id: String(item.id || item.machineId || ex.id || ''),
-                    machineId: item.machineId || null,
-                    category: muscle,
-                    muscle_group: muscle,
-                    grupoMuscular: muscle,
-                    equipment_type: equip,
-                    machine_name: String(item.machine_name || '').trim(),
-                    name: item.name,
-                    ejercicio: item.name,
-                    exercise_name: item.name,
-                    methodBadge: '',
-                    supersetGroup: null,
-                  };
-                }),
+                exercises: normalizeSupersetGroups(
+                  (d.exercises || []).map((ex) => {
+                    if (ex.uid !== quickPickerMode.uid) return ex;
+                    return {
+                      ...ex,
+                      id: String(item.id || item.machineId || ex.id || ''),
+                      machineId: item.machineId || null,
+                      category: muscle,
+                      muscle_group: muscle,
+                      grupoMuscular: muscle,
+                      equipment_type: equip,
+                      machine_name: String(item.machine_name || '').trim(),
+                      name: item.name,
+                      ejercicio: item.name,
+                      exercise_name: item.name,
+                      methodBadge: '',
+                      supersetGroup: null,
+                    };
+                  })
+                ),
               }
         )
       );
@@ -829,13 +882,15 @@ export default function RoutinesPage({
         dayIndex: idx + 1,
         label: d?.label || `Día ${idx + 1}`,
         focus: d?.focus || '',
-        exercises: (d?.exercises || []).map((ex, eIdx) => {
+        exercises: normalizeSupersetGroups(d?.exercises || []).map((ex, eIdx) => {
           const restSeconds = parseRestSeconds(ex);
           return {
             ...ex,
             uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}`,
             rest_seconds: restSeconds,
             rest: `${restSeconds}s`,
+            tempo: String(ex?.tempo || '').trim(),
+            dropset: Boolean(ex?.dropset || ex?.drop_set),
           };
         }),
       }));
@@ -1490,212 +1545,366 @@ export default function RoutinesPage({
                 No hay ejercicios en {currentDayPlan.label}. Agrega ejercicios abajo o carga una plantilla.
               </div>
             ) : (
-              currentDayPlan.exercises.map((ex, idx) => {
-                const exName = ex.name || ex.ejercicio || ex.exercise_name || `Ejercicio ${idx + 1}`;
-                const isVs = /\s+VS\s+/i.test(exName) || /BISERIE|TRISERIE/i.test(String(ex.methodBadge || ex.supersetGroup || ''));
-                const restSecs = parseRestSeconds(ex);
-                const linkedMachine = ex.machineId ? machineActiveMap.get(String(ex.machineId)) : null;
-                const inMaintenance =
-                  linkedMachine &&
-                  (linkedMachine.is_active === false || linkedMachine.estado === 'mantenimiento');
-                const noteText = String(ex.notes ?? ex.notas ?? '').trim();
+              (() => {
+                const dayExList = currentDayPlan.exercises || [];
+                const daySsMeta = resolveSupersetSequenceMeta(dayExList);
+                const units = [];
+                dayExList.forEach((ex, idx) => {
+                  const ss = daySsMeta[idx] || null;
+                  const prevU = units[units.length - 1];
+                  if (ss && prevU && prevU.supersetGroup && prevU.supersetGroup === ss.group) {
+                    prevU.items.push({ ex, idx, ss });
+                  } else {
+                    units.push({
+                      supersetGroup: ss ? ss.group : null,
+                      supersetLabel: ss ? ss.label : null,
+                      items: [{ ex, idx, ss }],
+                    });
+                  }
+                });
 
-                const isEditingSeries = editingCell?.uid === ex.uid && editingCell?.field === 'series';
-                const isEditingReps = editingCell?.uid === ex.uid && editingCell?.field === 'reps';
-                const isEditingRest = editingCell?.uid === ex.uid && editingCell?.field === 'rest';
-                const isEditingNote = editingNoteUid === ex.uid;
+                const renderAutoExerciseCard = (ex, idx, ss) => {
+                  const exName = ex.name || ex.ejercicio || ex.exercise_name || `Ejercicio ${idx + 1}`;
+                  const isVs =
+                    /\s+VS\s+/i.test(exName) ||
+                    /BISERIE|TRISERIE/i.test(String(ex.methodBadge || ex.supersetGroup || ''));
+                  const restSecs = parseRestSeconds(ex);
+                  const linkedMachine = ex.machineId ? machineActiveMap.get(String(ex.machineId)) : null;
+                  const inMaintenance =
+                    linkedMachine &&
+                    (linkedMachine.is_active === false || linkedMachine.estado === 'mantenimiento');
+                  const noteText = String(ex.notes ?? ex.notas ?? '').trim();
+                  const tempoText = String(ex.tempo || '').trim();
+                  const isDropset = Boolean(ex.dropset || ex.drop_set);
+
+                  const isEditingSeries = editingCell?.uid === ex.uid && editingCell?.field === 'series';
+                  const isEditingReps = editingCell?.uid === ex.uid && editingCell?.field === 'reps';
+                  const isEditingRest = editingCell?.uid === ex.uid && editingCell?.field === 'rest';
+                  const isEditingTempo = editingCell?.uid === ex.uid && editingCell?.field === 'tempo';
+                  const isEditingNote = editingNoteUid === ex.uid;
+
+                  const nextEx = dayExList[idx + 1];
+                  const isLinkedWithNext = Boolean(
+                    ex?.supersetGroup &&
+                      nextEx?.supersetGroup &&
+                      String(ex.supersetGroup) === String(nextEx.supersetGroup)
+                  );
+                  const badgeText = ss
+                    ? `${ss.label} ${ss.group}${ss.position}`
+                    : ex.methodBadge || ex.supersetGroup || 'SUPERSERIE VS';
+
+                  return (
+                    <div key={ex.uid || `${exName}-${idx}`} className="space-y-2">
+                      <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 shadow-2xs space-y-2.5">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border font-mono text-xs font-black ${
+                                ss
+                                  ? 'bg-red-50 border-red-200 text-[#E10600]'
+                                  : 'bg-slate-100 border-zinc-200 text-zinc-800'
+                              }`}
+                            >
+                              {ss ? `${ss.group}${ss.position}` : idx + 1}
+                            </span>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-sm sm:text-base font-black text-zinc-950 break-words">
+                                  {exName}
+                                </span>
+                                {(isVs || ss) && (
+                                  <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-black uppercase text-[#E10600]">
+                                    ⚡ {badgeText}
+                                  </span>
+                                )}
+                                {isDropset && (
+                                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-black uppercase text-amber-800">
+                                    ⚡ DROPSET
+                                  </span>
+                                )}
+                                {tempoText && !isEditingTempo && (
+                                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-800">
+                                    Tempo {tempoText}
+                                  </span>
+                                )}
+                                {inMaintenance && (
+                                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                                    En mantenimiento
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] font-semibold text-zinc-500">
+                                {ex.muscle_group || ex.category || EXERCISE_GROUP_CALISTHENICS}
+                                {ex.equipment_type ? ` · ${ex.equipment_type}` : ''}
+                                {ex.machine_name &&
+                                String(ex.machine_name).trim().toLowerCase() !==
+                                  String(exName).trim().toLowerCase()
+                                  ? ` · ${ex.machine_name}`
+                                  : ''}
+                              </div>
+                              {noteText && !isEditingNote && (
+                                <p className="text-xs text-zinc-600 italic">&ldquo;{noteText}&rdquo;</p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Pills editables en línea + tempo/dropset + reordenar/acciones */}
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {isEditingSeries ? (
+                              <input
+                                type="number"
+                                min={1}
+                                max={12}
+                                autoFocus
+                                value={editingValue}
+                                onChange={(e) => setEditingValue(e.target.value)}
+                                onBlur={handleCommitEditCell}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitEditCell();
+                                  if (e.key === 'Escape') setEditingCell(null);
+                                }}
+                                className="w-24 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canEditCoach}
+                                onClick={() => canEditCoach && handleStartEditCell(ex, 'series')}
+                                className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-400 hover:bg-white transition cursor-pointer disabled:cursor-default"
+                                title="Clic para editar series"
+                              >
+                                {ex.series ?? 4} series
+                              </button>
+                            )}
+
+                            {isEditingReps ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingValue}
+                                onChange={(e) => setEditingValue(e.target.value)}
+                                onBlur={handleCommitEditCell}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitEditCell();
+                                  if (e.key === 'Escape') setEditingCell(null);
+                                }}
+                                className="w-28 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canEditCoach}
+                                onClick={() => canEditCoach && handleStartEditCell(ex, 'reps')}
+                                className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-[#E10600] hover:border-[#E10600] hover:bg-red-50 transition cursor-pointer disabled:cursor-default"
+                                title="Clic para editar repeticiones"
+                              >
+                                {ex.reps || '12'} reps
+                              </button>
+                            )}
+
+                            {isEditingRest ? (
+                              <input
+                                type="number"
+                                min={0}
+                                max={300}
+                                step={5}
+                                autoFocus
+                                value={editingValue}
+                                onChange={(e) => setEditingValue(e.target.value)}
+                                onBlur={handleCommitEditCell}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitEditCell();
+                                  if (e.key === 'Escape') setEditingCell(null);
+                                }}
+                                className="w-24 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canEditCoach}
+                                onClick={() => canEditCoach && handleStartEditCell(ex, 'rest')}
+                                className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-zinc-700 hover:border-zinc-400 hover:bg-white transition cursor-pointer disabled:cursor-default"
+                                title="Clic para editar descanso en segundos"
+                              >
+                                {restSecs}s
+                              </button>
+                            )}
+
+                            {isEditingTempo ? (
+                              <input
+                                type="text"
+                                maxLength={32}
+                                autoFocus
+                                placeholder="3-1-1-0"
+                                value={editingValue}
+                                onChange={(e) => setEditingValue(e.target.value)}
+                                onBlur={handleCommitEditCell}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitEditCell();
+                                  if (e.key === 'Escape') setEditingCell(null);
+                                }}
+                                className="w-24 rounded-xl border-2 border-indigo-600 bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canEditCoach}
+                                onClick={() => canEditCoach && handleStartEditCell(ex, 'tempo')}
+                                className={`rounded-xl border px-2.5 py-1.5 font-mono text-xs font-bold transition cursor-pointer disabled:cursor-default ${
+                                  tempoText
+                                    ? 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:border-indigo-400'
+                                    : 'border-zinc-200 bg-slate-50 text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
+                                }`}
+                                title="Clic para definir tempo (ej. 3-1-1-0)"
+                              >
+                                {tempoText ? `Tempo ${tempoText}` : '+ Tempo'}
+                              </button>
+                            )}
+
+                            {canEditCoach && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleExerciseDropset(ex.uid)}
+                                className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-black uppercase transition cursor-pointer ${
+                                  isDropset
+                                    ? 'border-amber-400 bg-amber-100 text-amber-900'
+                                    : 'border-zinc-200 bg-slate-50 text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
+                                }`}
+                                title="Activar o desactivar Dropset"
+                              >
+                                ⚡ Dropset
+                              </button>
+                            )}
+
+                            {canEditCoach && (
+                              <div className="flex items-center gap-0.5 pl-1 border-l border-zinc-200">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveExerciseOrder(idx, -1)}
+                                  title="Subir ejercicio"
+                                  aria-label="Subir ejercicio"
+                                  className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ChevronUp className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx >= dayExList.length - 1}
+                                  onClick={() => handleMoveExerciseOrder(idx, 1)}
+                                  title="Bajar ejercicio"
+                                  aria-label="Bajar ejercicio"
+                                  className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ChevronDown className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditingNote) {
+                                      setEditingNoteUid(null);
+                                    } else {
+                                      setEditingNoteUid(ex.uid);
+                                      setEditingNoteValue(noteText);
+                                    }
+                                  }}
+                                  title="Editar nota del ejercicio"
+                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
+                                >
+                                  <MessageSquare className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickPickerSearch('');
+                                    setQuickPickerMuscle('Todos');
+                                    setQuickPickerMode({ type: 'swap', uid: ex.uid });
+                                  }}
+                                  title="Cambiar ejercicio"
+                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
+                                >
+                                  <ArrowLeftRight className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveExerciseFromDay(ex.uid)}
+                                  title="Quitar ejercicio"
+                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-[#E10600] cursor-pointer"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditingNote && (
+                          <div className="flex items-center gap-2 pt-1 border-t border-zinc-100">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingNoteValue}
+                              onChange={(e) => setEditingNoteValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveExerciseNote(ex.uid);
+                                if (e.key === 'Escape') setEditingNoteUid(null);
+                              }}
+                              placeholder="Indicación técnica o progresión..."
+                              className="flex-1 rounded-xl border border-zinc-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-zinc-900 focus:bg-white focus:border-[#E10600] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveExerciseNote(ex.uid)}
+                              className="rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-[#E10600] cursor-pointer"
+                            >
+                              Listo
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {canEditCoach && idx < dayExList.length - 1 && (
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSupersetWithNext(idx)}
+                            className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                              isLinkedWithNext
+                                ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                                : 'border-zinc-200 bg-white text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
+                            }`}
+                          >
+                            {isLinkedWithNext
+                              ? `Separar ${ss?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${ss?.group}`
+                              : '🔗 Biserie / Triserie con el siguiente'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
 
                 return (
-                  <div
-                    key={ex.uid || `${exName}-${idx}`}
-                    className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 shadow-2xs space-y-2.5"
-                  >
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 border border-zinc-200 font-mono text-xs font-black text-zinc-800">
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm sm:text-base font-black text-zinc-950 break-words">
-                              {exName}
-                            </span>
-                            {isVs && (
-                              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-black uppercase text-indigo-700">
-                                {ex.methodBadge || ex.supersetGroup || 'SUPERSERIE VS'}
-                              </span>
-                            )}
-                            {inMaintenance && (
-                              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
-                                En mantenimiento
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-semibold text-zinc-500">
-                            {ex.muscle_group || ex.category || EXERCISE_GROUP_CALISTHENICS}
-                            {ex.equipment_type ? ` · ${ex.equipment_type}` : ''}
-                            {ex.machine_name &&
-                            String(ex.machine_name).trim().toLowerCase() !==
-                              String(exName).trim().toLowerCase()
-                              ? ` · ${ex.machine_name}`
-                              : ''}
-                          </div>
-                          {noteText && !isEditingNote && (
-                            <p className="text-xs text-zinc-600 italic">&ldquo;{noteText}&rdquo;</p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 3 pills grandes editables en línea + acciones */}
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {isEditingSeries ? (
-                          <input
-                            type="number"
-                            min={1}
-                            max={12}
-                            autoFocus
-                            value={editingValue}
-                            onChange={(e) => setEditingValue(e.target.value)}
-                            onBlur={handleCommitEditCell}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleCommitEditCell();
-                              if (e.key === 'Escape') setEditingCell(null);
-                            }}
-                            className="w-24 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canEditCoach}
-                            onClick={() => canEditCoach && handleStartEditCell(ex, 'series')}
-                            className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-400 hover:bg-white transition cursor-pointer disabled:cursor-default"
-                            title="Clic para editar series"
-                          >
-                            {ex.series ?? 4} series
-                          </button>
-                        )}
-
-                        {isEditingReps ? (
-                          <input
-                            type="text"
-                            autoFocus
-                            value={editingValue}
-                            onChange={(e) => setEditingValue(e.target.value)}
-                            onBlur={handleCommitEditCell}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleCommitEditCell();
-                              if (e.key === 'Escape') setEditingCell(null);
-                            }}
-                            className="w-28 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canEditCoach}
-                            onClick={() => canEditCoach && handleStartEditCell(ex, 'reps')}
-                            className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-[#E10600] hover:border-[#E10600] hover:bg-red-50 transition cursor-pointer disabled:cursor-default"
-                            title="Clic para editar repeticiones"
-                          >
-                            {ex.reps || '12'} reps
-                          </button>
-                        )}
-
-                        {isEditingRest ? (
-                          <input
-                            type="number"
-                            min={0}
-                            max={300}
-                            step={5}
-                            autoFocus
-                            value={editingValue}
-                            onChange={(e) => setEditingValue(e.target.value)}
-                            onBlur={handleCommitEditCell}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleCommitEditCell();
-                              if (e.key === 'Escape') setEditingCell(null);
-                            }}
-                            className="w-24 rounded-xl border-2 border-[#E10600] bg-white px-2.5 py-1.5 text-center font-mono text-xs font-black text-zinc-950 focus:outline-none"
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canEditCoach}
-                            onClick={() => canEditCoach && handleStartEditCell(ex, 'rest')}
-                            className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 font-mono text-xs sm:text-sm font-black text-zinc-700 hover:border-zinc-400 hover:bg-white transition cursor-pointer disabled:cursor-default"
-                            title="Clic para editar descanso en segundos"
-                          >
-                            {restSecs}s
-                          </button>
-                        )}
-
-                        {canEditCoach && (
-                          <div className="flex items-center gap-1 pl-1 border-l border-zinc-200">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isEditingNote) {
-                                  setEditingNoteUid(null);
-                                } else {
-                                  setEditingNoteUid(ex.uid);
-                                  setEditingNoteValue(noteText);
-                                }
-                              }}
-                              title="Editar nota del ejercicio"
-                              className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
-                            >
-                              <MessageSquare className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuickPickerSearch('');
-                                setQuickPickerMuscle('Todos');
-                                setQuickPickerMode({ type: 'swap', uid: ex.uid });
-                              }}
-                              title="Cambiar ejercicio"
-                              className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
-                            >
-                              <ArrowLeftRight className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveExerciseFromDay(ex.uid)}
-                              title="Quitar ejercicio"
-                              className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-[#E10600] cursor-pointer"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {isEditingNote && (
-                      <div className="flex items-center gap-2 pt-1 border-t border-zinc-100">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={editingNoteValue}
-                          onChange={(e) => setEditingNoteValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveExerciseNote(ex.uid);
-                            if (e.key === 'Escape') setEditingNoteUid(null);
-                          }}
-                          placeholder="Indicación técnica o progresión..."
-                          className="flex-1 rounded-xl border border-zinc-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-zinc-900 focus:bg-white focus:border-[#E10600] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleSaveExerciseNote(ex.uid)}
-                          className="rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-[#E10600] cursor-pointer"
+                  <div className="space-y-3">
+                    {units.map((u, uIdx) =>
+                      u.items.length >= 2 && u.supersetGroup ? (
+                        <div
+                          key={`auto-ss-${u.supersetGroup}-${uIdx}`}
+                          className="rounded-3xl border border-red-200 border-l-4 border-l-[#E10600] bg-red-50/35 p-3 space-y-2.5"
                         >
-                          Listo
-                        </button>
-                      </div>
+                          <div className="text-[11px] font-black uppercase tracking-wider text-[#E10600] px-1">
+                            ⚡ {u.supersetLabel || 'BISERIE'} {u.supersetGroup} ·{' '}
+                            {u.items.map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C')).join(' + ')}
+                          </div>
+                          {u.items.map(({ ex, idx, ss }) => renderAutoExerciseCard(ex, idx, ss))}
+                        </div>
+                      ) : (
+                        u.items.map(({ ex, idx, ss }) => renderAutoExerciseCard(ex, idx, ss))
+                      )
                     )}
                   </div>
                 );
-              })
+              })()
             )}
 
             {canEditCoach && (

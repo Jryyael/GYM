@@ -2463,19 +2463,35 @@ export async function uploadMemberAvatarToStorageAndCloud({
     }
 
     const { data: urlData } = client.storage.from('member-photos').getPublicUrl(storagePath);
-    const photoUrl = String(urlData?.publicUrl || '').trim();
-    if (!photoUrl) {
+    const rawPublicUrl = String(urlData?.publicUrl || '').trim();
+    if (!rawPublicUrl) {
       return { ok: false, message: 'No se obtuvo la URL pública del avatar.' };
     }
+    const cacheSep = rawPublicUrl.includes('?') ? '&' : '?';
+    const photoUrl = `${rawPublicUrl}${cacheSep}t=${Date.now()}`;
 
-    const { error: updateErr } = await client
+    const { data: updatedRows, error: updateErr } = await client
       .from('members')
       .update({ photo_url: photoUrl, updated_at: new Date().toISOString() })
       .eq('id', memberId)
-      .eq('gym_id', effectiveGymId);
+      .eq('gym_id', effectiveGymId)
+      .select('id, photo_url');
 
     if (updateErr) {
-      return { ok: false, photoUrl, message: `Foto subida pero error actualizando socio: ${updateErr.message}` };
+      void client.storage.from('member-photos').remove([storagePath]).catch(() => {});
+      return {
+        ok: false,
+        message: `Error guardando tu foto en la nube: ${updateErr.message}`,
+      };
+    }
+
+    if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+      void client.storage.from('member-photos').remove([storagePath]).catch(() => {});
+      return {
+        ok: false,
+        message:
+          'No se pudo actualizar tu foto en tu perfil (permiso de sesión o RLS). Cierra sesión e inicia de nuevo.',
+      };
     }
 
     if (previousPhotoUrl && previousPhotoUrl !== photoUrl) {
@@ -9156,6 +9172,8 @@ function normalizeRoutineExerciseItem(ex: any, dIdx: number, eIdx: number) {
     .trim()
     .slice(0, 16);
   const supersetId = sanitizeRoutineText(ex?.supersetId || '', 64);
+  const tempo = sanitizeRoutineText(ex?.tempo || '', 32);
+  const dropset = Boolean(ex?.dropset || ex?.drop_set);
   const animationUrl = sanitizeRoutineMediaUrl(ex?.animation_url);
   return {
     uid: sanitizeRoutineText(ex?.uid || `EX-${dIdx + 1}-${eIdx + 1}`, 80) || `EX-${dIdx + 1}-${eIdx + 1}`,
@@ -9179,6 +9197,8 @@ function normalizeRoutineExerciseItem(ex: any, dIdx: number, eIdx: number) {
     ...(supersetGroup ? { supersetGroup } : {}),
     ...(supersetId ? { supersetId } : {}),
     ...(techNote ? { techNote } : {}),
+    ...(tempo ? { tempo } : {}),
+    ...(dropset ? { dropset: true } : {}),
   };
 }
 

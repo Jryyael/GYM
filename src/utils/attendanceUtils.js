@@ -522,6 +522,8 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       txt.includes('extension de cuadricep') ||
       txt.includes('extensiones de pierna') ||
       txt.includes('extension a 1 pierna') ||
+      txt.includes('extension a 2 pierna') ||
+      /\bextension(?:es)?\b.*\b(?:pierna|cuadricep)\b/.test(txt) ||
       txt.includes('sentadilla') ||
       txt.includes('hack') ||
       txt.includes('prensa') ||
@@ -551,7 +553,9 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       txt.includes('press horizontal') ||
       txt.includes('press declinado') ||
       txt.includes('press hammer') ||
+      txt.includes('press tipo hammer') ||
       txt.includes('press banca') ||
+      (/\bpress\b/.test(txt) && /\b(horizontal|inclinado|declinado|banca|pecho)\b/.test(txt)) ||
       txt.includes('peck') ||
       txt.includes('pec fly') ||
       txt.includes('crossover') ||
@@ -560,6 +564,22 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       txt.includes('lagartija')
     ) {
       return 'Pecho';
+    }
+    if (
+      (txt.includes('jalon') && txt.includes('tricep')) ||
+      txt.includes('tricep') ||
+      txt.includes('copa') ||
+      txt.includes('frances') ||
+      txt.includes('fondo') ||
+      txt.includes('press cerrado') ||
+      txt.includes('patada de tricep') ||
+      txt.includes('patada para tricep') ||
+      txt.includes('extension de cuerda') ||
+      txt.includes('extension con cuerda') ||
+      txt.includes('extension con triangulo') ||
+      /\bextension(?:es)?\b.*\b(cuerda|triangulo|1 mano|una mano)\b/.test(txt)
+    ) {
+      return 'Tríceps';
     }
     if (
       txt.includes('espalda') ||
@@ -573,13 +593,22 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       return 'Espalda';
     }
     if (
+      txt.includes('abdom') ||
+      txt.includes('crunch') ||
+      txt.includes('plancha') ||
+      txt.includes('core') ||
+      /\bencogimiento(?:s)?\b.*\b(cuerda|polea|maquina|abdom|core)\b/.test(txt)
+    ) {
+      return 'Core';
+    }
+    if (
       txt.includes('hombro') ||
       txt.includes('militar') ||
       txt.includes('lateral') ||
       txt.includes('frontal') ||
       txt.includes('posterior') ||
       txt.includes('pajaro') ||
-      txt.includes('encogimiento') ||
+      (txt.includes('encogimiento') && !/\b(cuerda|polea|maquina|abdom|core)\b/.test(txt)) ||
       txt.includes('trapecio') ||
       txt.includes('deltoide')
     ) {
@@ -588,29 +617,24 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
     if (txt.includes('bicep') || txt.includes('curl') || txt.includes('predicador') || txt.includes('martillo')) {
       return 'Bíceps';
     }
-    if (
-      txt.includes('tricep') ||
-      txt.includes('copa') ||
-      txt.includes('frances') ||
-      txt.includes('fondo') ||
-      txt.includes('patada de tricep') ||
-      txt.includes('patada para tricep') ||
-      txt.includes('extension de cuerda') ||
-      txt.includes('extension con cuerda')
-    ) {
-      return 'Tríceps';
-    }
-    if (txt.includes('abdom') || txt.includes('crunch') || txt.includes('plancha') || txt.includes('core')) {
-      return 'Core';
-    }
     return '';
   };
+
+  const cleanGroup = norm(rawGroup);
+  const isExplicitCatalogGroup =
+    Boolean(cleanGroup) &&
+    !/^(general|entrenamiento|todos|pierna)$/.test(cleanGroup) &&
+    !/\by\b|[,/+|]/.test(cleanGroup);
+
+  if (isExplicitCatalogGroup) {
+    const fromExplicitGroup = matchMuscle(cleanGroup);
+    if (fromExplicitGroup) return fromExplicitGroup;
+  }
 
   const cleanEx = norm(exerciseName);
   const fromExercise = matchMuscle(cleanEx);
   if (fromExercise) return fromExercise;
 
-  const cleanGroup = norm(rawGroup);
   if (cleanGroup.includes('pierna')) return 'Pierna';
   const fromGroup = matchMuscle(cleanGroup);
   if (fromGroup) return fromGroup;
