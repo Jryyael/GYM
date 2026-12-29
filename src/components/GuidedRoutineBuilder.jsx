@@ -149,11 +149,13 @@ function mapAiDaysToBuilderDays(aiDays = []) {
 function formatCoachOptionLabel(name = '') {
   const clean = String(name || '').trim();
   if (!clean) return 'Coach';
-  return /^coach\s/i.test(clean) ? clean : `Coach ${clean}`;
+  if (/^(?:coach\b|admin\b|administrador\b)/i.test(clean)) return clean;
+  return `Coach ${clean}`;
 }
 
 export default function GuidedRoutineBuilder({
   mode = 'admin', // 'admin' | 'coach'
+  embeddedInAdmin = false,
   members = [],
   machines = [],
   gymExercises = [],
@@ -169,6 +171,7 @@ export default function GuidedRoutineBuilder({
   onSaveMemberRoutine,
 }) {
   const isCoachPanel = mode === 'coach';
+  const isLight = Boolean(embeddedInAdmin && !isCoachPanel);
 
   const exerciseCatalog = useMemo(
     () => buildGroupedExerciseCatalog(machines, gymExercises),
@@ -307,8 +310,11 @@ export default function GuidedRoutineBuilder({
     if (initialMemberId) {
       setTargetType('member');
       setSelectedMemberId(initialMemberId);
+    } else if (isLight) {
+      setTargetType('general');
+      setSelectedMemberId('');
     }
-  }, [initialMemberId]);
+  }, [initialMemberId, isLight]);
 
   useEffect(() => {
     if (isCoachPanel) {
@@ -923,6 +929,9 @@ export default function GuidedRoutineBuilder({
     (sum, d) => sum + (Array.isArray(d.exercises) ? d.exercises.length : 0),
     0
   );
+  const nonEmptyDaysCount = days.filter(
+    (d) => Array.isArray(d?.exercises) && d.exercises.length > 0
+  ).length;
 
   const handleAnalyzeBuilderImport = () => {
     const raw = String(importRawText || '').trim();
@@ -1074,49 +1083,98 @@ export default function GuidedRoutineBuilder({
     });
   };
 
+  const cardShellCls = isLight
+    ? 'rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4 shadow-xs'
+    : 'rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl';
+  const subBoxCls = isLight
+    ? 'rounded-2xl border border-zinc-200 bg-slate-50/80'
+    : 'rounded-2xl border border-white/10 bg-white/[0.02]';
+  const darkInsetCls = isLight
+    ? 'rounded-2xl border border-zinc-200 bg-slate-50'
+    : 'rounded-2xl border border-white/10 bg-black/40';
+  const fieldInputCls = isLight
+    ? 'border border-zinc-300 bg-white text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none'
+    : 'border border-white/12 bg-black/50 text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none';
+  const labelCapCls = isLight
+    ? 'block text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1'
+    : 'block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1';
+  const inactiveChipCls = isLight
+    ? 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
+    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white';
+  const activeHighContrastCls = isLight
+    ? 'border-zinc-900 bg-zinc-900 text-white font-black'
+    : 'border-white bg-white text-black font-black';
+  const mutedTextCls = isLight ? 'text-zinc-500' : 'text-zinc-400';
+  const headingTextCls = isLight ? 'text-zinc-950' : 'text-white';
+
   return (
-    <div className="space-y-4 text-zinc-100">
-      <CoachWarmupBanner
-        coachName={resolvedAssignee.role === 'Coach' ? resolvedAssignee.name : ''}
-      />
+    <div className={isLight ? 'space-y-4 text-zinc-900' : 'space-y-4 text-zinc-100'}>
+      {!isLight && (
+        <CoachWarmupBanner
+          coachName={resolvedAssignee.role === 'Coach' ? resolvedAssignee.name : ''}
+        />
+      )}
 
       {/* Tarjeta superior: Destino, Socio, Meta y Nombre */}
-      <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+      <section className={cardShellCls}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-              <Dumbbell className="h-5 w-5 text-[var(--bh-accent,#ef4444)] shrink-0" />
+            <h2 className={`text-base sm:text-lg font-black flex items-center gap-2 ${headingTextCls}`}>
+              <Dumbbell className="h-5 w-5 text-[#E10600] shrink-0" />
               <span className="truncate">Constructor de Rutinas</span>
             </h2>
-            <p className="text-[11px] text-zinc-400">
+            <p className={`text-[11px] ${mutedTextCls}`}>
               Arma desde catálogo, importa texto de WhatsApp o usa el Copiloto IA.
             </p>
           </div>
-          <span className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] font-bold text-zinc-300 shrink-0">
-            {totalExercisesCount} ej. · {days.length}d
+          <span
+            className={`rounded-xl border px-2.5 py-1 font-mono text-[11px] font-bold shrink-0 ${
+              isLight
+                ? 'border-zinc-200 bg-slate-50 text-zinc-700'
+                : 'border-white/10 bg-white/[0.04] text-zinc-300'
+            }`}
+          >
+            {totalExercisesCount} ej. · {nonEmptyDaysCount}d
           </span>
         </div>
 
         {/* Switch Destino: Socio Específico vs Rutina General */}
-        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-black/40 p-1">
+        <div
+          className={`grid grid-cols-2 gap-1.5 rounded-2xl border p-1 ${
+            isLight ? 'border-zinc-200 bg-slate-100' : 'border-white/10 bg-black/40'
+          }`}
+        >
           <button
             type="button"
-            onClick={() => setTargetType('member')}
+            onClick={() => {
+              setTargetType('member');
+              if (isLight && !selectedMemberId && members?.[0]?.id) {
+                setSelectedMemberId(members[0].id);
+              }
+            }}
             className={`rounded-xl py-2.5 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
               targetType === 'member'
-                ? 'bg-[var(--bh-accent,#ef4444)] text-white shadow-sm'
+                ? 'bg-[#E10600] text-white shadow-sm'
+                : isLight
+                ? 'text-zinc-600 hover:text-zinc-950'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
             <UserCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>Socio específico</span>
+            <span className="truncate">
+              {isLight && selectedMember
+                ? `Socio: ${selectedMember.nombre || selectedMember.name}`
+                : 'Socio específico'}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => setTargetType('general')}
             className={`rounded-xl py-2.5 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
               targetType === 'general'
-                ? 'bg-[var(--bh-accent,#ef4444)] text-white shadow-sm'
+                ? 'bg-[#E10600] text-white shadow-sm'
+                : isLight
+                ? 'text-zinc-600 hover:text-zinc-950'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -1125,115 +1183,164 @@ export default function GuidedRoutineBuilder({
           </button>
         </div>
 
-        {/* Selector de Socio (si aplica) */}
+        {/* Selector de Socio (oculto en Admin embebido porque ya viene sincronizado desde arriba) */}
         {targetType === 'member' && (
-          <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-            <div className="relative">
-              <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Buscar alumno por nombre o teléfono..."
-                className="w-full rounded-xl border border-white/10 bg-black/50 pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-              {filteredMembers.length === 0 ? (
-                <span className="text-xs text-zinc-500">Sin socios que coincidan.</span>
-              ) : (
-                filteredMembers.map((m) => {
-                  const isSel = m.id === selectedMemberId;
-                  const hasCustom = (memberRoutines || []).some(
-                    (r) => !r?.is_general && String(r?.member_id || '') === String(m.id)
-                  );
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSelectedMemberId(m.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
-                        isSel
-                          ? 'border-white bg-white text-black font-black'
-                          : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                      }`}
-                    >
-                      <span>{m.nombre || m.name}</span>
-                      {hasCustom && (
-                        <span
-                          className={`rounded px-1 text-[9px] font-black ${
-                            isSel ? 'bg-black/15 text-black' : 'bg-emerald-500/20 text-emerald-300'
-                          }`}
-                        >
-                          Personal
-                        </span>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
-                <span className="text-[11px] font-bold text-zinc-400">
-                  Slots ({existingMemberRoutines.length}/{memberMaxRoutines}):
-                </span>
-                {existingMemberRoutines.map((r, rIdx) => (
-                  <button
-                    key={r.id || rIdx}
-                    type="button"
-                    onClick={() => setSelectedRoutineSlotId(r.id)}
-                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                      selectedRoutineSlotId === r.id
-                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
-                        : 'border-white/10 bg-white/[0.04] text-zinc-300'
-                    }`}
-                  >
-                    #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
-                  </button>
-                ))}
-                {existingMemberRoutines.length < memberMaxRoutines && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRoutineSlotId('__new__')}
-                    className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                      selectedRoutineSlotId === '__new__'
-                        ? 'border-[var(--bh-accent,#ef4444)] bg-red-500/20 text-red-200'
-                        : 'border-white/20 text-zinc-300'
-                    }`}
-                  >
-                    + Nuevo slot
-                  </button>
+          isLight ? (
+            <div className={`${subBoxCls} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2`}>
+              <div className="text-xs font-bold text-zinc-700">
+                {selectedMember ? (
+                  <>
+                    Editando rutina para{' '}
+                    <span className="font-black text-zinc-950">
+                      {selectedMember.nombre || selectedMember.name}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-zinc-500">
+                    Selecciona un socio en la barra superior o usa &ldquo;General del gym&rdquo;.
+                  </span>
                 )}
               </div>
-            )}
-          </div>
+              {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-zinc-500">
+                    Slots ({existingMemberRoutines.length}/{memberMaxRoutines}):
+                  </span>
+                  {existingMemberRoutines.map((r, rIdx) => (
+                    <button
+                      key={r.id || rIdx}
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId(r.id)}
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === r.id
+                          ? 'border-[#E10600] bg-[#E10600] text-white'
+                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                      }`}
+                    >
+                      #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
+                    </button>
+                  ))}
+                  {existingMemberRoutines.length < memberMaxRoutines && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId('__new__')}
+                      className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === '__new__'
+                          ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                          : 'border-zinc-300 text-zinc-700 hover:border-zinc-500'
+                      }`}
+                    >
+                      + Nuevo slot
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="relative">
+                <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Buscar alumno por nombre o teléfono..."
+                  className="w-full rounded-xl border border-white/10 bg-black/50 pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {filteredMembers.length === 0 ? (
+                  <span className="text-xs text-zinc-500">Sin socios que coincidan.</span>
+                ) : (
+                  filteredMembers.map((m) => {
+                    const isSel = m.id === selectedMemberId;
+                    const hasCustom = (memberRoutines || []).some(
+                      (r) => !r?.is_general && String(r?.member_id || '') === String(m.id)
+                    );
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedMemberId(m.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                          isSel
+                            ? 'border-white bg-white text-black font-black'
+                            : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <span>{m.nombre || m.name}</span>
+                        {hasCustom && (
+                          <span
+                            className={`rounded px-1 text-[9px] font-black ${
+                              isSel ? 'bg-black/15 text-black' : 'bg-emerald-500/20 text-emerald-300'
+                            }`}
+                          >
+                            Personal
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                  <span className="text-[11px] font-bold text-zinc-400">
+                    Slots ({existingMemberRoutines.length}/{memberMaxRoutines}):
+                  </span>
+                  {existingMemberRoutines.map((r, rIdx) => (
+                    <button
+                      key={r.id || rIdx}
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId(r.id)}
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === r.id
+                          ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
+                          : 'border-white/10 bg-white/[0.04] text-zinc-300'
+                      }`}
+                    >
+                      #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
+                    </button>
+                  ))}
+                  {existingMemberRoutines.length < memberMaxRoutines && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId('__new__')}
+                      className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === '__new__'
+                          ? 'border-[var(--bh-accent,#ef4444)] bg-red-500/20 text-red-200'
+                          : 'border-white/20 text-zinc-300'
+                      }`}
+                    >
+                      + Nuevo slot
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )
         )}
 
         {/* Meta compacta: Nombre, Objetivo, Firma */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           <div className="sm:col-span-5">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
-              Nombre del plan
-            </label>
+            <label className={labelCapCls}>Nombre del plan</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ej. Push / Pull / Legs 5 días"
-              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+              className={`w-full rounded-xl px-3 py-2 text-xs font-semibold ${fieldInputCls}`}
             />
           </div>
           <div className="sm:col-span-4">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
-              Objetivo
-            </label>
+            <label className={labelCapCls}>Objetivo</label>
             <select
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+              className={`w-full rounded-xl px-3 py-2 text-xs font-bold ${fieldInputCls}`}
             >
               {GOALS.map((g) => (
                 <option key={g} value={g}>
@@ -1243,11 +1350,15 @@ export default function GuidedRoutineBuilder({
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
-              Coach
-            </label>
+            <label className={labelCapCls}>Coach</label>
             {isCoachPanel ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-black text-white truncate">
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs font-black truncate ${
+                  isLight
+                    ? 'border-zinc-200 bg-slate-50 text-zinc-900'
+                    : 'border-white/10 bg-white/[0.04] text-white'
+                }`}
+              >
                 {resolvedAssignee.name}
               </div>
             ) : (
@@ -1255,7 +1366,7 @@ export default function GuidedRoutineBuilder({
                 value={assigneeChoice}
                 onChange={(e) => setAssigneeChoice(e.target.value)}
                 aria-label="Quién asigna la rutina"
-                className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+                className={`w-full rounded-xl px-3 py-2 text-xs font-bold ${fieldInputCls}`}
               >
                 {activeCoaches.map((c) => (
                   <option key={c.id} value={`coach:${c.id}`}>
@@ -1270,10 +1381,16 @@ export default function GuidedRoutineBuilder({
 
         {/* Selector rápido de Plantillas del gym */}
         {generalTemplates.length > 0 && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
+              isLight ? 'border-zinc-200 bg-slate-50' : 'border-white/10 bg-white/[0.03]'
+            }`}
+          >
             <label
               htmlFor="builder-load-general-template"
-              className="text-[11px] font-black uppercase tracking-wider text-zinc-300 shrink-0"
+              className={`text-[11px] font-black uppercase tracking-wider shrink-0 ${
+                isLight ? 'text-zinc-700' : 'text-zinc-300'
+              }`}
             >
               Cargar plantilla del gym ({generalTemplates.length})
             </label>
@@ -1281,17 +1398,21 @@ export default function GuidedRoutineBuilder({
               id="builder-load-general-template"
               value={selectedGeneralTemplateId}
               onChange={(e) => handleLoadGeneralTemplate(e.target.value)}
-              className="w-full sm:w-auto sm:min-w-[260px] rounded-xl border border-white/15 bg-black/60 px-3 py-1.5 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none cursor-pointer"
+              className={`w-full sm:w-auto sm:min-w-[260px] rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer ${fieldInputCls}`}
             >
               <option value="">Selecciona una plantilla del gym...</option>
               {generalTemplates.map((tpl) => {
-                const exCount = (Array.isArray(tpl.days) ? tpl.days : []).reduce(
+                const daysList = Array.isArray(tpl.days) ? tpl.days : [];
+                const activeTplDaysCount =
+                  daysList.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+                    .length || daysList.length;
+                const exCount = daysList.reduce(
                   (sum, d) => sum + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
                   0
                 );
                 return (
                   <option key={tpl.id || tpl.title} value={String(tpl.id || '')}>
-                    {tpl.title || tpl.methodology || 'Plantilla General'} · {tpl.days.length}d ({exCount} ej.)
+                    {tpl.title || tpl.methodology || 'Plantilla General'} · {activeTplDaysCount}d ({exCount} ej.)
                   </option>
                 );
               })}
@@ -1304,27 +1425,39 @@ export default function GuidedRoutineBuilder({
           <button
             type="button"
             onClick={() => setAiExpanded((v) => !v)}
-            className="w-full rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-black text-white transition cursor-pointer"
+            className={`w-full rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-black transition cursor-pointer ${
+              isLight
+                ? 'border-zinc-200 bg-slate-50 hover:bg-slate-100 text-zinc-900'
+                : 'border-white/12 bg-white/[0.04] hover:bg-white/[0.08] text-white'
+            }`}
           >
             <span className="inline-flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[var(--bh-accent,#ef4444)]" />
+              <Sparkles className="h-4 w-4 text-[#E10600]" />
               <span>✨ Generar borrador con IA</span>
               {aiMethodologyName && (
-                <span className="rounded-full bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] px-2 py-0.5 text-[10px] font-bold text-red-200">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    isLight
+                      ? 'bg-red-50 text-[#E10600] border border-red-200'
+                      : 'bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] text-red-200'
+                  }`}
+                >
                   {aiMethodologyName}
                 </span>
               )}
             </span>
             <ChevronDown
-              className={`h-4 w-4 text-zinc-400 transition-transform ${
-                aiExpanded ? 'rotate-180 text-white' : ''
+              className={`h-4 w-4 transition-transform ${
+                aiExpanded
+                  ? `rotate-180 ${headingTextCls}`
+                  : mutedTextCls
               }`}
             />
           </button>
 
           {aiExpanded && (
-            <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 space-y-3 animate-bh-pop">
-              <p className="text-[11px] text-zinc-400">
+            <div className={`${darkInsetCls} p-3.5 space-y-3 animate-bh-pop`}>
+              <p className={`text-[11px] ${mutedTextCls}`}>
                 {targetType === 'member' && selectedMember
                   ? `Generará un borrador editable con perfil, lesiones e historial de ${selectedMember.nombre || selectedMember.name}.`
                   : 'Selecciona "Socio específico" arriba para generar un borrador con IA personalizado.'}
@@ -1332,14 +1465,14 @@ export default function GuidedRoutineBuilder({
 
               <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
                 <div className="sm:col-span-3">
-                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                  <label className={`block text-[10px] font-bold mb-1 ${mutedTextCls}`}>
                     Días / sem
                   </label>
                   <select
                     value={aiDaysPerWeek}
                     onChange={(e) => setAiDaysPerWeek(Number(e.target.value) || 4)}
                     disabled={isGeneratingAi}
-                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                    className={`w-full rounded-xl px-2.5 py-2 text-xs font-bold ${fieldInputCls}`}
                   >
                     {[3, 4, 5, 6].map((dNum) => (
                       <option key={dNum} value={dNum}>
@@ -1350,14 +1483,14 @@ export default function GuidedRoutineBuilder({
                 </div>
 
                 <div className="sm:col-span-3">
-                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                  <label className={`block text-[10px] font-bold mb-1 ${mutedTextCls}`}>
                     Sesión
                   </label>
                   <select
                     value={aiSessionMinutes}
                     onChange={(e) => setAiSessionMinutes(Number(e.target.value) || 60)}
                     disabled={isGeneratingAi}
-                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                    className={`w-full rounded-xl px-2.5 py-2 text-xs font-bold ${fieldInputCls}`}
                   >
                     {[45, 60, 75, 90].map((mins) => (
                       <option key={mins} value={mins}>
@@ -1368,7 +1501,7 @@ export default function GuidedRoutineBuilder({
                 </div>
 
                 <div className="col-span-2 sm:col-span-6">
-                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                  <label className={`block text-[10px] font-bold mb-1 ${mutedTextCls}`}>
                     Indicaciones (opcional)
                   </label>
                   <input
@@ -1377,7 +1510,7 @@ export default function GuidedRoutineBuilder({
                     onChange={(e) => setAiPrompt(e.target.value)}
                     disabled={isGeneratingAi}
                     placeholder="Ej. Priorizar espalda y glúteo, evitar press militar"
-                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:outline-none"
+                    className={`w-full rounded-xl px-3 py-2 text-xs font-semibold ${fieldInputCls}`}
                   />
                 </div>
               </div>
@@ -1386,7 +1519,7 @@ export default function GuidedRoutineBuilder({
                 type="button"
                 disabled={isGeneratingAi}
                 onClick={handleGenerateAiDraft}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--bh-accent,#ef4444)] px-4 py-2.5 text-xs font-black text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-4 py-2.5 text-xs font-black text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
               >
                 {isGeneratingAi ? (
                   <>
@@ -1404,7 +1537,11 @@ export default function GuidedRoutineBuilder({
               {aiError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-200 flex items-start gap-2"
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold flex items-start gap-2 ${
+                    isLight
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-red-500/40 bg-red-500/15 text-red-200'
+                  }`}
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>{aiError}</span>
@@ -1414,7 +1551,11 @@ export default function GuidedRoutineBuilder({
               {aiDraftBanner && (
                 <div
                   role="status"
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 flex items-start gap-2"
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold flex items-start gap-2 ${
+                    isLight
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  }`}
                 >
                   <Check className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>{aiDraftBanner}</span>
@@ -1426,7 +1567,13 @@ export default function GuidedRoutineBuilder({
       </section>
 
       {/* 3 Pestañas claras: Catálogo | Pegar texto | Plan semanal */}
-      <div className="grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-[#0e0f14] p-1">
+      <div
+        className={`grid grid-cols-3 gap-1 rounded-2xl border p-1 ${
+          isLight
+            ? 'border-zinc-200 bg-white shadow-2xs'
+            : 'border-white/10 bg-[#0e0f14]'
+        }`}
+      >
         {[
           { id: 'catalog', label: 'Catálogo' },
           { id: 'import', label: '📋 Pegar texto' },
@@ -1439,7 +1586,13 @@ export default function GuidedRoutineBuilder({
               type="button"
               onClick={() => setBuilderTab(tb.id)}
               className={`rounded-xl py-2.5 px-2 text-xs font-black transition truncate cursor-pointer ${
-                active ? 'bg-white text-black shadow-sm' : 'text-zinc-400 hover:text-white'
+                active
+                  ? isLight
+                    ? 'bg-zinc-950 text-white shadow-sm'
+                    : 'bg-white text-black shadow-sm'
+                  : isLight
+                  ? 'text-zinc-600 hover:text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
               {tb.label}
@@ -1449,10 +1602,14 @@ export default function GuidedRoutineBuilder({
       </div>
 
       {/* Contenido según pestaña */}
-      <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+      <section className={cardShellCls}>
         {/* Selector compacto de día activo (visible en Catálogo y Plan semanal) */}
         {builderTab !== 'import' && (
-          <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-white/10">
+          <div
+            className={`flex flex-wrap items-center gap-1.5 pb-3 border-b ${
+              isLight ? 'border-zinc-200' : 'border-white/10'
+            }`}
+          >
             {days.map((day, idx) => {
               const isCurrent = idx === activeDayIdx;
               const count = day.exercises?.length || 0;
@@ -1463,8 +1620,8 @@ export default function GuidedRoutineBuilder({
                     onClick={() => setActiveDayIdx(idx)}
                     className={`rounded-xl border px-3 py-1.5 text-xs font-black transition cursor-pointer ${
                       isCurrent
-                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
-                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : inactiveChipCls
                     }`}
                   >
                     {day.label} ({count})
@@ -1473,8 +1630,19 @@ export default function GuidedRoutineBuilder({
                     <button
                       type="button"
                       title={`Quitar ${day.label}`}
-                      onClick={() => handleRemoveDay(idx)}
-                      className="ml-0.5 rounded-lg p-1 text-zinc-500 hover:text-red-400 cursor-pointer"
+                      onClick={() => {
+                        if (
+                          typeof window === 'undefined' ||
+                          window.confirm(`¿Eliminar ${day.label} de este plan?`)
+                        ) {
+                          handleRemoveDay(idx);
+                        }
+                      }}
+                      className={`ml-0.5 rounded-lg p-1 cursor-pointer ${
+                        isLight
+                          ? 'text-zinc-400 hover:text-[#E10600]'
+                          : 'text-zinc-500 hover:text-red-400'
+                      }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1485,7 +1653,11 @@ export default function GuidedRoutineBuilder({
             <button
               type="button"
               onClick={handleAddDay}
-              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+              className={`inline-flex items-center gap-1 rounded-xl border border-dashed px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                isLight
+                  ? 'border-zinc-300 bg-slate-50 text-zinc-700 hover:border-[#E10600] hover:text-[#E10600]'
+                  : 'border-white/20 bg-white/[0.03] text-zinc-300 hover:text-white'
+              }`}
             >
               <Plus className="h-3.5 w-3.5" /> Día
             </button>
@@ -1495,13 +1667,13 @@ export default function GuidedRoutineBuilder({
         {builderTab === 'catalog' && (
           <div className="space-y-3">
             <div className="relative">
-              <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className={`h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 ${mutedTextCls}`} />
               <input
                 type="text"
                 value={exerciseSearch}
                 onChange={(e) => setExerciseSearch(e.target.value)}
                 placeholder={`Buscar ejercicio para agregar a ${activeDay.label}...`}
-                className="w-full rounded-2xl border border-white/12 bg-black/50 pl-9 pr-3 py-2.5 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+                className={`w-full rounded-2xl pl-9 pr-3 py-2.5 text-xs font-semibold ${fieldInputCls}`}
               />
             </div>
 
@@ -1515,9 +1687,7 @@ export default function GuidedRoutineBuilder({
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
                     className={`shrink-0 inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                      active
-                        ? 'border-white bg-white text-black font-black'
-                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                      active ? activeHighContrastCls : inactiveChipCls
                     }`}
                   >
                     {isCal && <Flame className="h-3 w-3" />}
@@ -1537,8 +1707,8 @@ export default function GuidedRoutineBuilder({
                     onClick={() => setSelectedMuscleFilter(mg)}
                     className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                       active
-                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
-                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : inactiveChipCls
                     }`}
                   >
                     {mg}
@@ -1558,7 +1728,7 @@ export default function GuidedRoutineBuilder({
                     className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                       active
                         ? 'border-amber-400 bg-amber-400 text-black font-black'
-                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                        : inactiveChipCls
                     }`}
                   >
                     {eq}
@@ -1568,7 +1738,13 @@ export default function GuidedRoutineBuilder({
             </div>
 
             {visibleCatalogItems.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-6 text-center text-xs text-zinc-400">
+              <div
+                className={`rounded-2xl border border-dashed p-6 text-center text-xs ${
+                  isLight
+                    ? 'border-zinc-300 bg-slate-50 text-zinc-500'
+                    : 'border-white/15 bg-white/[0.02] text-zinc-400'
+                }`}
+              >
                 Sin ejercicios con esos filtros.
               </div>
             ) : (
@@ -1581,17 +1757,27 @@ export default function GuidedRoutineBuilder({
                       key={item.key}
                       type="button"
                       onClick={() => handleAddCatalogItem(item)}
-                      className="text-left rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] p-3 flex items-center justify-between gap-2.5 transition cursor-pointer active:scale-[0.98]"
+                      className={`text-left rounded-2xl border p-3 flex items-center justify-between gap-2.5 transition cursor-pointer active:scale-[0.98] ${
+                        isLight
+                          ? 'border-zinc-200 bg-slate-50/70 hover:bg-slate-100 hover:border-zinc-300'
+                          : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08]'
+                      }`}
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="text-xs font-extrabold text-white truncate">
+                        <div className={`text-xs font-extrabold truncate ${headingTextCls}`}>
                           {item.name}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-bold text-[var(--bh-accent,#ef4444)]">
+                          <span className="text-[10px] font-bold text-[#E10600]">
                             {item.muscle_group || item.muscle || item.category}
                           </span>
-                          <span className="rounded-md border border-white/10 bg-black/40 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-400 truncate max-w-[155px]">
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold truncate max-w-[155px] ${
+                              isLight
+                                ? 'border-zinc-200 bg-white text-zinc-600'
+                                : 'border-white/10 bg-black/40 text-zinc-400'
+                            }`}
+                          >
                             {item.machine_name || item.equipment_type || item.category}
                           </span>
                         </div>
@@ -1600,6 +1786,8 @@ export default function GuidedRoutineBuilder({
                         className={`shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-xl text-xs font-black transition ${
                           justAdded
                             ? 'bg-emerald-500 text-black'
+                            : isLight
+                            ? 'bg-zinc-200 text-zinc-800'
                             : 'bg-white/10 text-white'
                         }`}
                       >
@@ -1615,7 +1803,11 @@ export default function GuidedRoutineBuilder({
               <button
                 type="button"
                 onClick={() => setBuilderTab('plan')}
-                className="w-full rounded-2xl border border-emerald-500/35 bg-emerald-500/15 py-2.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/25 transition cursor-pointer"
+                className={`w-full rounded-2xl border py-2.5 text-xs font-black transition cursor-pointer ${
+                  isLight
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                }`}
               >
                 Revisar Plan semanal ({totalExercisesCount} ejercicios) →
               </button>
@@ -1627,11 +1819,11 @@ export default function GuidedRoutineBuilder({
           <div className="space-y-3">
             {!importBlocks ? (
               <>
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1">
-                  <div className="text-xs font-black text-white">
+                <div className={`${subBoxCls} p-3.5 space-y-1`}>
+                  <div className={`text-xs font-black ${headingTextCls}`}>
                     Pegar rutina de WhatsApp o Notas
                   </div>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  <p className={`text-[11px] leading-relaxed ${mutedTextCls}`}>
                     Soporta múltiples días juntos, notas técnicas automáticas y biseries (vs / 🆚 / +).
                   </p>
                 </div>
@@ -1644,13 +1836,17 @@ export default function GuidedRoutineBuilder({
                     if (importError) setImportError('');
                   }}
                   placeholder={`Ejemplo:\nCuádriceps y Aductor\n1.- Sentadilla Smith 4x10\n2.- Extensión de cuádriceps vs Aductor en máquina 4x12\nHombro y Brazos\n1.- Elevaciones laterales con mancuerna 🆚 Press militar con mancuerna 4x15`}
-                  className="w-full rounded-2xl border border-white/12 bg-black/50 px-3.5 py-3 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none resize-none leading-relaxed"
+                  className={`w-full rounded-2xl px-3.5 py-3 text-xs resize-none leading-relaxed ${fieldInputCls}`}
                 />
 
                 {importError && (
                   <div
                     role="alert"
-                    className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200"
+                    className={`rounded-2xl border px-3.5 py-2 text-xs font-bold ${
+                      isLight
+                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                        : 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                    }`}
                   >
                     ⚠️ {importError}
                   </div>
@@ -1659,7 +1855,7 @@ export default function GuidedRoutineBuilder({
                 <button
                   type="button"
                   onClick={handleAnalyzeBuilderImport}
-                  className="w-full rounded-2xl bg-[var(--bh-accent,#ef4444)] py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-2 hover:brightness-110 transition cursor-pointer"
+                  className="w-full rounded-2xl bg-[#E10600] py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-2 hover:brightness-110 transition cursor-pointer"
                 >
                   <Sparkles className="h-4 w-4 shrink-0" />
                   <span>Analizar rutina</span>
@@ -1675,22 +1871,40 @@ export default function GuidedRoutineBuilder({
                       setImportNotes([]);
                       setImportError('');
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
+                    className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                      isLight
+                        ? 'border-zinc-200 bg-white text-zinc-700 hover:bg-slate-50'
+                        : 'border-white/15 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]'
+                    }`}
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     <span>Editar texto</span>
                   </button>
-                  <span className="text-[11px] font-bold text-zinc-400">
+                  <span className={`text-[11px] font-bold ${mutedTextCls}`}>
                     {importBlocks.length} {importBlocks.length === 1 ? 'bloque' : 'días detectados'}
                   </span>
                 </div>
 
                 {importNotes.length > 0 && (
-                  <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.07] p-3 space-y-1">
-                    <div className="text-[11px] font-black text-amber-200">
+                  <div
+                    className={`rounded-2xl border p-3 space-y-1 ${
+                      isLight
+                        ? 'border-amber-200 bg-amber-50'
+                        : 'border-amber-400/25 bg-amber-500/[0.07]'
+                    }`}
+                  >
+                    <div
+                      className={`text-[11px] font-black ${
+                        isLight ? 'text-amber-800' : 'text-amber-200'
+                      }`}
+                    >
                       📝 Notas del coach ({importNotes.length})
                     </div>
-                    <ul className="space-y-0.5 text-[11px] text-zinc-200">
+                    <ul
+                      className={`space-y-0.5 text-[11px] ${
+                        isLight ? 'text-zinc-700' : 'text-zinc-200'
+                      }`}
+                    >
                       {importNotes.map((n, nIdx) => (
                         <li key={`bld-note-${nIdx}`}>• {n}</li>
                       ))}
@@ -1725,11 +1939,19 @@ export default function GuidedRoutineBuilder({
                         key={row.lineId}
                         className={`rounded-2xl border p-3 space-y-2 ${
                           !row.included
-                            ? 'border-white/5 bg-white/[0.01] opacity-55'
+                            ? isLight
+                              ? 'border-zinc-200 bg-slate-50 opacity-55'
+                              : 'border-white/5 bg-white/[0.01] opacity-55'
                             : isExact
-                            ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                            ? isLight
+                              ? 'border-emerald-200 bg-emerald-50/70'
+                              : 'border-emerald-500/35 bg-emerald-500/[0.06]'
                             : isAmb
-                            ? 'border-amber-500/40 bg-amber-500/[0.07]'
+                            ? isLight
+                              ? 'border-amber-200 bg-amber-50/80'
+                              : 'border-amber-500/40 bg-amber-500/[0.07]'
+                            : isLight
+                            ? 'border-sky-200 bg-sky-50/70'
                             : 'border-sky-400/30 bg-sky-500/[0.06]'
                         }`}
                       >
@@ -1741,16 +1963,24 @@ export default function GuidedRoutineBuilder({
                               onChange={(e) =>
                                 updateBuilderImportRow(row.lineId, { included: e.target.checked })
                               }
-                              className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent,#ef4444)]"
+                              className="mt-1 h-4 w-4 rounded accent-[#E10600]"
                             />
                             <div className="min-w-0 space-y-0.5">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 {row.groupLabel && (
-                                  <span className="rounded bg-white text-black px-1.5 py-0.5 font-mono text-[9px] font-black">
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-black ${
+                                      isLight ? 'bg-zinc-900 text-white' : 'bg-white text-black'
+                                    }`}
+                                  >
                                     {row.groupLabel}
                                   </span>
                                 )}
-                                <span className="text-[10px] font-black uppercase text-zinc-300">
+                                <span
+                                  className={`text-[10px] font-black uppercase ${
+                                    isLight ? 'text-zinc-600' : 'text-zinc-300'
+                                  }`}
+                                >
                                   {isExact
                                     ? '✓ Exacto'
                                     : isAmb
@@ -1758,19 +1988,25 @@ export default function GuidedRoutineBuilder({
                                     : '✨ Nuevo'}
                                 </span>
                                 {row.techNote && (
-                                  <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2 py-0.5 text-[9px] font-bold text-purple-200">
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${
+                                      isLight
+                                        ? 'border-purple-200 bg-purple-50 text-purple-800'
+                                        : 'border-purple-400/35 bg-purple-500/15 text-purple-200'
+                                    }`}
+                                  >
                                     📝 {row.techNote}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs font-black text-white">
+                              <div className={`text-xs font-black ${headingTextCls}`}>
                                 {row.choiceMode === 'custom'
                                   ? `${row.rawName} (Personalizado)`
                                   : row.selectedChoice?.name || row.rawName}
                               </div>
                             </div>
                           </label>
-                          <div className="flex items-center gap-1 shrink-0 font-mono text-xs text-white">
+                          <div className={`flex items-center gap-1 shrink-0 font-mono text-xs ${headingTextCls}`}>
                             <input
                               type="number"
                               min={1}
@@ -1781,16 +2017,16 @@ export default function GuidedRoutineBuilder({
                                   series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
                                 })
                               }
-                              className="w-10 rounded-lg border border-white/15 bg-black/50 py-1 text-center font-bold"
+                              className={`w-10 rounded-lg py-1 text-center font-bold ${fieldInputCls}`}
                             />
-                            <span className="text-zinc-500">×</span>
+                            <span className={mutedTextCls}>×</span>
                             <input
                               type="text"
                               value={row.reps}
                               onChange={(e) =>
                                 updateBuilderImportRow(row.lineId, { reps: e.target.value })
                               }
-                              className="w-14 rounded-lg border border-white/15 bg-black/50 py-1 text-center font-bold"
+                              className={`w-14 rounded-lg py-1 text-center font-bold ${fieldInputCls}`}
                             />
                           </div>
                         </div>
@@ -1810,8 +2046,8 @@ export default function GuidedRoutineBuilder({
                                 className={`rounded-lg border px-2 py-1 text-[10px] font-bold cursor-pointer ${
                                   row.choiceMode === 'catalog' &&
                                   row.selectedChoice?.name === sug.name
-                                    ? 'border-white bg-white text-black'
-                                    : 'border-white/15 bg-white/[0.05] text-zinc-200'
+                                    ? activeHighContrastCls
+                                    : inactiveChipCls
                                 }`}
                               >
                                 {sug.name}
@@ -1824,15 +2060,12 @@ export default function GuidedRoutineBuilder({
                   };
 
                   return (
-                    <div
-                      key={blk.id || bIdx}
-                      className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2.5"
-                    >
+                    <div key={blk.id || bIdx} className={`${darkInsetCls} p-3 space-y-2.5`}>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-black text-white">
+                        <span className={`text-xs font-black ${headingTextCls}`}>
                           Día {bIdx + 1}: {blk.title}
                         </span>
-                        <span className="text-[10px] font-bold text-zinc-400">
+                        <span className={`text-[10px] font-bold ${mutedTextCls}`}>
                           {blk.items?.length || 0} ej.
                         </span>
                       </div>
@@ -1842,9 +2075,15 @@ export default function GuidedRoutineBuilder({
                           grp.supersetId && grp.items.length >= 2 ? (
                             <div
                               key={`bld-ss-${grp.supersetId}-${gIdx}`}
-                              className="rounded-2xl border border-white/10 border-l-4 border-l-[var(--bh-accent,#ef4444)] bg-white/[0.02] p-2 space-y-2"
+                              className={`rounded-2xl border border-l-4 border-l-[#E10600] p-2 space-y-2 ${
+                                isLight ? 'border-red-200 bg-red-50/40' : 'border-white/10 bg-white/[0.02]'
+                              }`}
                             >
-                              <div className="text-[10px] font-black uppercase tracking-wider text-white px-1">
+                              <div
+                                className={`text-[10px] font-black uppercase tracking-wider px-1 ${
+                                  isLight ? 'text-[#E10600]' : 'text-white'
+                                }`}
+                              >
                                 ⚡ {grp.items.length >= 3 ? 'TRISERIE' : 'BISERIE'} · A + B
                               </div>
                               {grp.items.map(renderRow)}
@@ -1884,7 +2123,7 @@ export default function GuidedRoutineBuilder({
                   )
                 }
                 placeholder={`Enfoque ${activeDay.label} (ej. Pecho y Tríceps)`}
-                className="flex-1 rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+                className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold ${fieldInputCls}`}
               />
               <div className="flex gap-2">
                 <button
@@ -1893,6 +2132,8 @@ export default function GuidedRoutineBuilder({
                   className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition cursor-pointer ${
                     isListeningVoice
                       ? 'bg-red-600 text-white animate-pulse'
+                      : isLight
+                      ? 'border border-zinc-200 bg-white text-zinc-800 hover:bg-slate-50'
                       : 'border border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12]'
                   }`}
                 >
@@ -1903,7 +2144,7 @@ export default function GuidedRoutineBuilder({
                     </>
                   ) : (
                     <>
-                      <Mic className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+                      <Mic className="h-3.5 w-3.5 text-[#E10600]" />
                       <span>Dictar</span>
                     </>
                   )}
@@ -1911,19 +2152,27 @@ export default function GuidedRoutineBuilder({
                 <button
                   type="button"
                   onClick={() => setShowManualVoiceBox((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-2 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                    isLight
+                      ? 'border-zinc-200 bg-white text-zinc-700 hover:text-zinc-950 hover:bg-slate-50'
+                      : 'border-white/15 bg-white/[0.05] text-zinc-200 hover:text-white'
+                  }`}
                 >
-                  <Wand2 className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+                  <Wand2 className="h-3.5 w-3.5 text-[#E10600]" />
                   <span>Rápido</span>
                 </button>
               </div>
             </div>
 
             {(voiceStatus || voiceTranscript || showManualVoiceBox) && (
-              <div className="rounded-2xl border border-white/10 bg-black/40 p-3 space-y-2">
+              <div className={`${darkInsetCls} p-3 space-y-2`}>
                 {voiceStatus && (
-                  <div className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
-                    <Mic className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)] shrink-0" />
+                  <div
+                    className={`text-xs font-semibold flex items-center gap-2 ${
+                      isLight ? 'text-zinc-700' : 'text-zinc-200'
+                    }`}
+                  >
+                    <Mic className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
                     <span>{voiceStatus}</span>
                   </div>
                 )}
@@ -1934,12 +2183,12 @@ export default function GuidedRoutineBuilder({
                       value={voiceTranscript}
                       onChange={(e) => setVoiceTranscript(e.target.value)}
                       placeholder="Ej: Press inclinado con mancuernas 4 de 10, fondos 3 de 12"
-                      className="flex-1 rounded-xl border border-white/12 bg-[#0e0f14] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none"
+                      className={`flex-1 rounded-xl px-3 py-2 text-xs ${fieldInputCls}`}
                     />
                     <button
                       type="button"
                       onClick={() => appendParsedVoiceExercises(voiceTranscript)}
-                      className="rounded-xl bg-[var(--bh-accent,#ef4444)] px-3.5 py-2 text-xs font-black text-white cursor-pointer"
+                      className="rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-black text-white cursor-pointer"
                     >
                       + Convertir
                     </button>
@@ -1950,7 +2199,7 @@ export default function GuidedRoutineBuilder({
 
             {/* Metodologías base opcionales (tira horizontal limpia) */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 shrink-0 mr-1">
+              <span className={`text-[10px] font-black uppercase tracking-wider shrink-0 mr-1 ${mutedTextCls}`}>
                 Base:
               </span>
               {ROUTINE_METHODOLOGIES.map((tpl) => (
@@ -1959,9 +2208,7 @@ export default function GuidedRoutineBuilder({
                   type="button"
                   onClick={() => handleApplyMethodologyTemplate(tpl)}
                   className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                    methodologyId === tpl.id
-                      ? 'border-white bg-white text-black font-black'
-                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                    methodologyId === tpl.id ? activeHighContrastCls : inactiveChipCls
                   }`}
                 >
                   {tpl.name}
@@ -1971,22 +2218,34 @@ export default function GuidedRoutineBuilder({
 
             {/* Lista de ejercicios con soporte visual de biseries */}
             {!activeDay.exercises || activeDay.exercises.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-6 text-center space-y-2.5">
-                <p className="text-xs text-zinc-400">
+              <div
+                className={`rounded-2xl border border-dashed p-6 text-center space-y-2.5 ${
+                  isLight
+                    ? 'border-zinc-300 bg-slate-50'
+                    : 'border-white/15 bg-white/[0.02]'
+                }`}
+              >
+                <p className={`text-xs ${mutedTextCls}`}>
                   {activeDay.label} aún no tiene ejercicios.
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => setBuilderTab('catalog')}
-                    className="rounded-full bg-white text-black px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-black cursor-pointer ${
+                      isLight ? 'bg-zinc-950 text-white' : 'bg-white text-black'
+                    }`}
                   >
                     + Ir al Catálogo
                   </button>
                   <button
                     type="button"
                     onClick={() => setBuilderTab('import')}
-                    className="rounded-full border border-white/15 bg-white/[0.05] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+                      isLight
+                        ? 'border-zinc-300 bg-white text-zinc-800 hover:bg-slate-100'
+                        : 'border-white/15 bg-white/[0.05] text-white'
+                    }`}
                   >
                     📋 Pegar texto
                   </button>
@@ -2018,12 +2277,37 @@ export default function GuidedRoutineBuilder({
                       nextEx?.supersetGroup &&
                       String(ex.supersetGroup) === String(nextEx.supersetGroup)
                   );
+                  const currentIsCompound = /\s+VS\s+/i.test(String(ex?.name || ''));
+                  const nextIsCompound = /\s+VS\s+/i.test(String(nextEx?.name || ''));
+                  const currentGroupCount = ss
+                    ? daySsMeta.filter((m) => m && m.group === ss.group).length
+                    : 1;
+                  const canOfferLinkNext =
+                    isLinkedWithNext ||
+                    (!currentIsCompound && !nextIsCompound && currentGroupCount < 3);
+
                   return (
                     <div key={ex.uid} className="space-y-1.5">
-                      <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 space-y-3">
+                      <div
+                        className={`rounded-2xl border p-3.5 space-y-3 ${
+                          isLight
+                            ? 'border-zinc-200 bg-white shadow-2xs'
+                            : 'border-white/10 bg-white/[0.04]'
+                        }`}
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <span className="h-7 w-7 rounded-xl bg-white/10 font-mono text-xs font-black text-white flex items-center justify-center shrink-0">
+                            <span
+                              className={`h-7 w-7 rounded-xl font-mono text-xs font-black flex items-center justify-center shrink-0 ${
+                                ss
+                                  ? isLight
+                                    ? 'bg-red-50 text-[#E10600] border border-red-200'
+                                    : 'bg-white/10 text-white'
+                                  : isLight
+                                  ? 'bg-slate-100 text-zinc-800 border border-zinc-200'
+                                  : 'bg-white/10 text-white'
+                              }`}
+                            >
                               {ss
                                 ? ss.position === 1
                                   ? 'A'
@@ -2037,9 +2321,13 @@ export default function GuidedRoutineBuilder({
                                 type="text"
                                 value={ex.name}
                                 onChange={(e) => handleUpdateExercise(ex.uid, { name: e.target.value })}
-                                className="w-full rounded-lg border border-transparent focus:border-white/25 bg-transparent focus:bg-black/40 px-1.5 py-0.5 text-sm font-black text-white focus:outline-none"
+                                className={`w-full rounded-lg border border-transparent px-1.5 py-0.5 text-sm font-black focus:outline-none ${
+                                  isLight
+                                    ? 'bg-transparent text-zinc-950 focus:border-zinc-300 focus:bg-slate-50'
+                                    : 'bg-transparent text-white focus:border-white/25 focus:bg-black/40'
+                                }`}
                               />
-                              <div className="text-[10px] text-zinc-400 px-1.5">
+                              <div className={`text-[10px] px-1.5 ${mutedTextCls}`}>
                                 {ex.muscle_group || ex.category || 'General'}
                               </div>
                             </div>
@@ -2058,7 +2346,11 @@ export default function GuidedRoutineBuilder({
                                   })
                                 )
                               }
-                              className="h-8 w-8 rounded-xl border border-white/10 bg-black/40 flex items-center justify-center text-zinc-300 disabled:opacity-30 cursor-pointer"
+                              className={`h-8 w-8 rounded-xl border flex items-center justify-center disabled:opacity-30 cursor-pointer ${
+                                isLight
+                                  ? 'border-zinc-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-zinc-950'
+                                  : 'border-white/10 bg-black/40 text-zinc-300'
+                              }`}
                             >
                               <ChevronUp className="h-3.5 w-3.5" />
                             </button>
@@ -2077,7 +2369,11 @@ export default function GuidedRoutineBuilder({
                                   })
                                 )
                               }
-                              className="h-8 w-8 rounded-xl border border-white/10 bg-black/40 flex items-center justify-center text-zinc-300 disabled:opacity-30 cursor-pointer"
+                              className={`h-8 w-8 rounded-xl border flex items-center justify-center disabled:opacity-30 cursor-pointer ${
+                                isLight
+                                  ? 'border-zinc-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-zinc-950'
+                                  : 'border-white/10 bg-black/40 text-zinc-300'
+                              }`}
                             >
                               <ChevronDown className="h-3.5 w-3.5" />
                             </button>
@@ -2085,7 +2381,11 @@ export default function GuidedRoutineBuilder({
                               type="button"
                               onClick={() => handleRemoveExercise(ex.uid)}
                               aria-label="Quitar ejercicio"
-                              className="h-8 w-8 rounded-xl border border-red-500/30 bg-red-500/15 flex items-center justify-center text-red-300 hover:bg-red-500/25 cursor-pointer"
+                              className={`h-8 w-8 rounded-xl border flex items-center justify-center cursor-pointer ${
+                                isLight
+                                  ? 'border-red-200 bg-red-50 text-[#E10600] hover:bg-red-100'
+                                  : 'border-red-500/30 bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                              }`}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -2093,9 +2393,13 @@ export default function GuidedRoutineBuilder({
                         </div>
 
                         {/* Filas limpias y táctiles (sin columnas apretadas) */}
-                        <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                        <div
+                          className={`space-y-2 pt-2 border-t ${
+                            isLight ? 'border-zinc-100' : 'border-white/[0.06]'
+                          }`}
+                        >
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                            <span className={`text-[11px] font-bold uppercase ${mutedTextCls}`}>
                               Series
                             </span>
                             <div className="flex items-center gap-1.5">
@@ -2106,7 +2410,9 @@ export default function GuidedRoutineBuilder({
                                   onClick={() => handleUpdateExercise(ex.uid, { series: sVal })}
                                   className={`rounded-xl border px-3 py-1.5 font-mono text-xs font-black cursor-pointer ${
                                     String(ex.series) === sVal
-                                      ? 'border-white bg-white text-black'
+                                      ? activeHighContrastCls
+                                      : isLight
+                                      ? 'border-zinc-200 bg-slate-50 text-zinc-800 hover:border-zinc-400'
                                       : 'border-white/10 bg-black/40 text-zinc-200'
                                   }`}
                                 >
@@ -2118,13 +2424,13 @@ export default function GuidedRoutineBuilder({
                                 aria-label="Series personalizadas"
                                 value={ex.series}
                                 onChange={(e) => handleUpdateExercise(ex.uid, { series: e.target.value })}
-                                className="w-12 rounded-xl border border-white/12 bg-black/50 py-1.5 text-center font-mono text-xs font-bold text-white focus:outline-none"
+                                className={`w-12 rounded-xl py-1.5 text-center font-mono text-xs font-bold ${fieldInputCls}`}
                               />
                             </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                            <span className={`text-[11px] font-bold uppercase ${mutedTextCls}`}>
                               Reps
                             </span>
                             <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -2135,7 +2441,9 @@ export default function GuidedRoutineBuilder({
                                   onClick={() => handleUpdateExercise(ex.uid, { reps: rVal })}
                                   className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
                                     String(ex.reps) === rVal
-                                      ? 'border-white bg-white text-black font-black'
+                                      ? activeHighContrastCls
+                                      : isLight
+                                      ? 'border-zinc-200 bg-slate-50 text-zinc-800 hover:border-zinc-400'
                                       : 'border-white/10 bg-black/40 text-zinc-200'
                                   }`}
                                 >
@@ -2147,13 +2455,13 @@ export default function GuidedRoutineBuilder({
                                 aria-label="Repeticiones personalizadas"
                                 value={ex.reps}
                                 onChange={(e) => handleUpdateExercise(ex.uid, { reps: e.target.value })}
-                                className="w-16 rounded-xl border border-white/12 bg-black/50 py-1.5 text-center font-mono text-xs font-bold text-white focus:outline-none"
+                                className={`w-16 rounded-xl py-1.5 text-center font-mono text-xs font-bold ${fieldInputCls}`}
                               />
                             </div>
                           </div>
 
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                            <span className={`text-[11px] font-bold uppercase ${mutedTextCls}`}>
                               Descanso
                             </span>
                             <div className="flex items-center gap-1.5">
@@ -2170,7 +2478,9 @@ export default function GuidedRoutineBuilder({
                                   }
                                   className={`rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold cursor-pointer ${
                                     String(ex.rest || '60s') === restVal
-                                      ? 'border-white bg-white text-black font-black'
+                                      ? activeHighContrastCls
+                                      : isLight
+                                      ? 'border-zinc-200 bg-slate-50 text-zinc-800 hover:border-zinc-400'
                                       : 'border-white/10 bg-black/40 text-zinc-200'
                                   }`}
                                 >
@@ -2182,7 +2492,7 @@ export default function GuidedRoutineBuilder({
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                             <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
-                              <span className="text-[11px] font-bold uppercase text-zinc-400 shrink-0">
+                              <span className={`text-[11px] font-bold uppercase shrink-0 ${mutedTextCls}`}>
                                 Tempo
                               </span>
                               <input
@@ -2193,7 +2503,7 @@ export default function GuidedRoutineBuilder({
                                   handleUpdateExercise(ex.uid, { tempo: e.target.value })
                                 }
                                 placeholder="ej. 3-1-1-0 (opcional)"
-                                className="flex-1 min-w-0 rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 font-mono text-xs text-white placeholder-zinc-500 focus:border-white/30 focus:outline-none"
+                                className={`flex-1 min-w-0 rounded-xl px-2.5 py-1.5 font-mono text-xs ${fieldInputCls}`}
                               />
                             </div>
                             <button
@@ -2205,7 +2515,11 @@ export default function GuidedRoutineBuilder({
                               }
                               className={`rounded-xl border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider transition cursor-pointer shrink-0 ${
                                 ex.dropset || ex.drop_set
-                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                  ? isLight
+                                    ? 'border-amber-400 bg-amber-100 text-amber-900'
+                                    : 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                  : isLight
+                                  ? 'border-zinc-200 bg-slate-50 text-zinc-600 hover:text-zinc-950'
                                   : 'border-white/10 bg-black/40 text-zinc-400 hover:text-white'
                               }`}
                             >
@@ -2223,12 +2537,12 @@ export default function GuidedRoutineBuilder({
                               })
                             }
                             placeholder="Nota técnica opcional (ej. 2 pesos 8 y 8, drop set...)"
-                            className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-white/30 focus:outline-none"
+                            className={`w-full rounded-xl px-3 py-2 text-xs ${fieldInputCls}`}
                           />
                         </div>
                       </div>
 
-                      {exIdx < dayExList.length - 1 && (
+                      {exIdx < dayExList.length - 1 && canOfferLinkNext && (
                         <div className="flex justify-center">
                           <button
                             type="button"
@@ -2246,7 +2560,11 @@ export default function GuidedRoutineBuilder({
                             }
                             className={`rounded-full border px-3 py-1 text-[10px] font-bold transition cursor-pointer ${
                               isLinkedWithNext
-                                ? 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] text-white'
+                                ? isLight
+                                  ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                                  : 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] text-white'
+                                : isLight
+                                ? 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
                                 : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
                             }`}
                           >
@@ -2266,9 +2584,15 @@ export default function GuidedRoutineBuilder({
                       u.items.length >= 2 && u.supersetGroup ? (
                         <div
                           key={`day-ss-${u.supersetGroup}-${uIdx}`}
-                          className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent,#ef4444)] bg-white/[0.02] p-2.5 space-y-2"
+                          className={`rounded-3xl border border-l-4 border-l-[#E10600] p-2.5 space-y-2 ${
+                            isLight ? 'border-red-200 bg-red-50/35' : 'border-white/10 bg-white/[0.02]'
+                          }`}
                         >
-                          <div className="text-[10px] font-black uppercase tracking-wider text-white px-1">
+                          <div
+                            className={`text-[10px] font-black uppercase tracking-wider px-1 ${
+                              isLight ? 'text-[#E10600]' : 'text-white'
+                            }`}
+                          >
                             ⚡ {u.supersetLabel || 'BISERIE'} ·{' '}
                             {u.items.map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C')).join(' + ')}
                           </div>
@@ -2286,34 +2610,42 @@ export default function GuidedRoutineBuilder({
         )}
 
         {/* Notas generales del plan + Solicitud abierta + Botón Guardar */}
-        <div className="space-y-3 pt-3 border-t border-white/10">
+        <div className={`space-y-3 pt-3 border-t ${isLight ? 'border-zinc-200' : 'border-white/10'}`}>
           <div className="space-y-1">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-              Notas generales del plan
-            </label>
+            <label className={labelCapCls}>Notas generales del plan</label>
             <textarea
               rows={2}
               value={routineNotes}
               onChange={(e) => setRoutineNotes(e.target.value)}
               placeholder="Indicaciones generales de progresión, RIR o cuidados..."
-              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none resize-y"
+              className={`w-full rounded-xl px-3 py-2 text-xs resize-y ${fieldInputCls}`}
             />
           </div>
 
           {openRequestsForSelectedMember.length > 0 && (
-            <label className="flex items-start gap-2.5 rounded-2xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs font-bold text-amber-200 cursor-pointer">
+            <label
+              className={`flex items-start gap-2.5 rounded-2xl border p-3 text-xs font-bold cursor-pointer ${
+                isLight
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={resolveOpenRequests}
                 onChange={(e) => setResolveOpenRequests(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-[var(--bh-accent,#ef4444)]"
+                className="mt-0.5 h-4 w-4 accent-[#E10600]"
               />
               <div>
                 <div className="flex items-center gap-1.5">
                   <BellRing className="h-3.5 w-3.5 shrink-0" />
                   <span>Marcar solicitud abierta del socio como &ldquo;Atendida&rdquo;</span>
                 </div>
-                <div className="text-[11px] font-normal text-amber-100/80 mt-0.5">
+                <div
+                  className={`text-[11px] font-normal mt-0.5 ${
+                    isLight ? 'text-amber-700' : 'text-amber-100/80'
+                  }`}
+                >
                   {openRequestsForSelectedMember
                     .map((r) => r.request_type || r.requestType || 'Solicitud al coach')
                     .join(' · ')}
@@ -2327,7 +2659,11 @@ export default function GuidedRoutineBuilder({
               role={feedback.ok ? 'status' : 'alert'}
               className={`rounded-2xl border px-4 py-2.5 text-xs font-bold flex items-center gap-2 ${
                 feedback.ok
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  ? isLight
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  : isLight
+                  ? 'border-red-200 bg-red-50 text-red-700'
                   : 'border-red-500/40 bg-red-500/15 text-red-200'
               }`}
             >
@@ -2340,7 +2676,7 @@ export default function GuidedRoutineBuilder({
             type="button"
             disabled={isSaving}
             onClick={handleSave}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--bh-accent,#ef4444)] px-5 py-3.5 text-sm font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-lg transition"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#E10600] px-5 py-3.5 text-sm font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-lg transition"
           >
             <Check className="h-4 w-4" />
             <span>

@@ -129,7 +129,6 @@ export default function RoutinesPage({
   const [goalDraft, setGoalDraft] = useState('Hipertrofia');
   const [daysPerWeekDraft, setDaysPerWeekDraft] = useState(5);
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
-  const [catalogGroupFilter, setCatalogGroupFilter] = useState('Todos');
   const [catalogMuscleFilter, setCatalogMuscleFilter] = useState('Todos');
   const [catalogEquipmentFilter, setCatalogEquipmentFilter] = useState('Todos');
 
@@ -325,6 +324,24 @@ export default function RoutinesPage({
     daysPerWeekDraft,
     exerciseCatalog,
   ]);
+
+  const nonEmptyDaysCount = useMemo(
+    () =>
+      activeDays.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0).length,
+    [activeDays]
+  );
+
+  useEffect(() => {
+    setPdfNotice('');
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (!pdfNotice) return undefined;
+    const timer = setTimeout(() => {
+      setPdfNotice('');
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [pdfNotice]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) return true;
@@ -765,6 +782,14 @@ export default function RoutinesPage({
     });
     setDaysPerWeekDraft(nextLen);
     setSelectedDayIdx((curr) => Math.max(0, Math.min(curr, nextLen - 1)));
+  };
+
+  const handleEmptyDraftDay = (idxToEmpty) => {
+    updateDraftDays((days) =>
+      days.map((d, idx) => (idx === idxToEmpty ? { ...d, exercises: [] } : d))
+    );
+    setEditingCell(null);
+    setEditingNoteUid(null);
   };
 
   const handleStartEditCell = (ex, field) => {
@@ -1312,10 +1337,7 @@ export default function RoutinesPage({
   }, [machines]);
 
   const filteredCatalogList = useMemo(() => {
-    const baseList =
-      catalogGroupFilter === 'Todos'
-        ? exerciseCatalog.all
-        : exerciseCatalog.byGroup[catalogGroupFilter] || [];
+    const baseList = exerciseCatalog.all || [];
     return baseList.filter((item) => {
       if (catalogMuscleFilter !== 'Todos' && item.muscle_group !== catalogMuscleFilter) {
         return false;
@@ -1325,7 +1347,7 @@ export default function RoutinesPage({
       }
       return true;
     });
-  }, [exerciseCatalog, catalogGroupFilter, catalogMuscleFilter, catalogEquipmentFilter]);
+  }, [exerciseCatalog, catalogMuscleFilter, catalogEquipmentFilter]);
 
   const memberInjuryLabel =
     selectedMember?.injury_zone && selectedMember.injury_zone !== 'none'
@@ -1523,8 +1545,8 @@ export default function RoutinesPage({
                 )}
 
                 <span className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-600">
-                  {resolvedMethodologyName} · {activeDays.length}{' '}
-                  {activeDays.length === 1 ? 'día' : 'días'}
+                  {resolvedMethodologyName} · {nonEmptyDaysCount}{' '}
+                  {nonEmptyDaysCount === 1 ? 'día' : 'días'}
                 </span>
 
                 {memberInjuryLabel && (
@@ -1569,7 +1591,7 @@ export default function RoutinesPage({
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Crear con IA</span>
+                <span>Constructor</span>
               </button>
             )}
 
@@ -1577,10 +1599,11 @@ export default function RoutinesPage({
               <button
                 type="button"
                 onClick={handleDownloadPdf}
+                title={`Descargar PDF ${pdfScopeMode === 'weekly' ? 'semanal' : 'mensual'}`}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold text-zinc-800 hover:bg-slate-50 transition cursor-pointer"
               >
                 <FileDown className="h-3.5 w-3.5" />
-                <span>PDF</span>
+                <span>{pdfScopeMode === 'weekly' ? 'PDF Semana' : 'PDF Mes'}</span>
               </button>
               <button
                 type="button"
@@ -1589,10 +1612,10 @@ export default function RoutinesPage({
                   setPdfScopeMode(next);
                   setWaPreviewMode(next);
                 }}
-                title="Alternar PDF/WhatsApp Semanal o Mensual"
-                className="border-l border-zinc-200 bg-slate-50 px-2 py-2 text-[10px] font-black uppercase text-zinc-600 hover:text-zinc-950 cursor-pointer"
+                title="Cambiar entre formato Semanal y Mensual (PDF y WhatsApp)"
+                className="border-l border-zinc-200 bg-slate-50 px-2.5 py-2 text-[10px] font-black uppercase text-zinc-700 hover:bg-slate-100 hover:text-zinc-950 cursor-pointer"
               >
-                {pdfScopeMode === 'weekly' ? 'Sem' : 'Mes'}
+                {pdfScopeMode === 'weekly' ? 'Semanal' : 'Mensual'}
               </button>
             </div>
 
@@ -1766,7 +1789,7 @@ export default function RoutinesPage({
       </section>
 
       {/* Solicitudes abiertas al Coach */}
-      {(viewMode === 'requests' || (viewMode !== 'auto' && viewMode !== 'coach_manual' && viewMode !== 'catalog')) && (
+      {viewMode === 'requests' && (
         <section className="rounded-2xl border border-amber-200 bg-white p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-extrabold text-zinc-900 flex items-center gap-1.5">
@@ -1861,6 +1884,7 @@ export default function RoutinesPage({
       {viewMode === 'coach_manual' && canEditCoach ? (
         <GuidedRoutineBuilder
           mode="admin"
+          embeddedInAdmin
           members={members}
           machines={machines}
           gymExercises={gymExercises}
@@ -1962,11 +1986,7 @@ export default function RoutinesPage({
                       setEditingCell(null);
                       setEditingNoteUid(null);
                     }}
-                    className={`py-2 text-xs sm:text-sm font-extrabold cursor-pointer inline-flex items-center gap-1.5 ${
-                      canEditCoach && activeDays.length > 1 && isDayActive
-                        ? 'pl-4 pr-2'
-                        : 'px-4'
-                    }`}
+                    className="px-4 py-2 text-xs sm:text-sm font-extrabold cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {(isEmptyDay || isMemberEditedDay) && (
                       <span
@@ -1997,25 +2017,6 @@ export default function RoutinesPage({
                       </span>
                     )}
                   </button>
-                  {canEditCoach && activeDays.length > 1 && isDayActive && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (
-                          typeof window === 'undefined' ||
-                          window.confirm(`¿Eliminar ${d.label} de la rutina?`)
-                        ) {
-                          handleRemoveDraftDay(idx);
-                        }
-                      }}
-                      title={`Quitar ${d.label}`}
-                      aria-label={`Quitar ${d.label}`}
-                      className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/35 transition cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
                 </div>
               );
             })}
@@ -2303,7 +2304,7 @@ export default function RoutinesPage({
                                   onClick={() => handleMoveExerciseOrder(idx, -1)}
                                   title="Subir ejercicio"
                                   aria-label="Subir ejercicio"
-                                  className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 cursor-pointer"
                                 >
                                   <ChevronUp className="h-4 w-4" />
                                 </button>
@@ -2313,7 +2314,7 @@ export default function RoutinesPage({
                                   onClick={() => handleMoveExerciseOrder(idx, 1)}
                                   title="Bajar ejercicio"
                                   aria-label="Bajar ejercicio"
-                                  className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 cursor-pointer"
                                 >
                                   <ChevronDown className="h-4 w-4" />
                                 </button>
@@ -2328,7 +2329,7 @@ export default function RoutinesPage({
                                     }
                                   }}
                                   title="Editar nota del ejercicio"
-                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
+                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                                 >
                                   <MessageSquare className="h-4 w-4" />
                                 </button>
@@ -2340,7 +2341,7 @@ export default function RoutinesPage({
                                     setQuickPickerMode({ type: 'swap', uid: ex.uid });
                                   }}
                                   title="Cambiar ejercicio"
-                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
+                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                                 >
                                   <ArrowLeftRight className="h-4 w-4" />
                                 </button>
@@ -2348,7 +2349,7 @@ export default function RoutinesPage({
                                   type="button"
                                   onClick={() => handleRemoveExerciseFromDay(ex.uid)}
                                   title="Quitar ejercicio"
-                                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-50 hover:text-[#E10600] cursor-pointer"
+                                  className="rounded-lg p-1.5 text-slate-600 hover:bg-red-50 hover:text-red-600 cursor-pointer"
                                 >
                                   <Trash2 className="h-4 w-4" />
                                 </button>
@@ -2382,23 +2383,31 @@ export default function RoutinesPage({
                         )}
                       </div>
 
-                      {canEditCoach && idx < dayExList.length - 1 && (
-                        <div className="flex justify-center">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSupersetWithNext(idx)}
-                            className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                              isLinkedWithNext
-                                ? 'border-[#E10600] bg-red-50 text-[#E10600]'
-                                : 'border-zinc-200 bg-white text-zinc-500 hover:border-zinc-400 hover:text-zinc-900'
-                            }`}
-                          >
-                            {isLinkedWithNext
-                              ? `Separar ${ss?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${ss?.group}`
-                              : '🔗 Biserie / Triserie con el siguiente'}
-                          </button>
-                        </div>
-                      )}
+                      {canEditCoach &&
+                        idx < dayExList.length - 1 &&
+                        (isLinkedWithNext ||
+                          (!/\s+VS\s+/i.test(exName) &&
+                            !/\s+VS\s+/i.test(
+                              String(nextEx?.name || nextEx?.ejercicio || nextEx?.exercise_name || '')
+                            ) &&
+                            (!ss ||
+                              daySsMeta.filter((m) => m && m.group === ss.group).length < 3))) && (
+                          <div className="flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSupersetWithNext(idx)}
+                              className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                isLinkedWithNext
+                                  ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                                  : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
+                              }`}
+                            >
+                              {isLinkedWithNext
+                                ? `Separar ${ss?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${ss?.group}`
+                                : '🔗 Biserie / Triserie con el siguiente'}
+                            </button>
+                          </div>
+                        )}
                     </div>
                   );
                 };
@@ -2427,18 +2436,52 @@ export default function RoutinesPage({
             )}
 
             {canEditCoach && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickPickerSearch('');
-                  setQuickPickerMuscle('Todos');
-                  setQuickPickerMode({ type: 'add' });
-                }}
-                className="w-full rounded-2xl border-2 border-dashed border-zinc-300 bg-white py-3.5 px-4 text-xs sm:text-sm font-extrabold text-zinc-700 hover:border-[#E10600] hover:text-[#E10600] hover:bg-red-50/30 transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-                <span>+ Agregar ejercicio a {currentDayPlan.label}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickPickerSearch('');
+                    setQuickPickerMuscle('Todos');
+                    setQuickPickerMode({ type: 'add' });
+                  }}
+                  className="flex-1 min-w-[220px] rounded-2xl border-2 border-dashed border-zinc-300 bg-white py-3.5 px-4 text-xs sm:text-sm font-extrabold text-zinc-700 hover:border-[#E10600] hover:text-[#E10600] hover:bg-red-50/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>+ Agregar ejercicio a {currentDayPlan.label}</span>
+                </button>
+                {(currentDayPlan.exercises?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        typeof window === 'undefined' ||
+                        window.confirm(`¿Vaciar todos los ejercicios de ${currentDayPlan.label}?`)
+                      ) {
+                        handleEmptyDraftDay(selectedDayIdx);
+                      }
+                    }}
+                    className="rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-xs font-bold text-slate-600 hover:border-zinc-400 hover:text-zinc-950 transition cursor-pointer"
+                  >
+                    Vaciar día
+                  </button>
+                )}
+                {activeDays.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        typeof window === 'undefined' ||
+                        window.confirm(`¿Eliminar ${currentDayPlan.label} de la rutina?`)
+                      ) {
+                        handleRemoveDraftDay(selectedDayIdx);
+                      }
+                    }}
+                    className="rounded-2xl border border-red-200 bg-red-50/60 px-3.5 py-3 text-xs font-bold text-red-600 hover:bg-red-100 transition cursor-pointer"
+                  >
+                    Eliminar día
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -2478,22 +2521,22 @@ export default function RoutinesPage({
                   <span>Sincronizado con la nube</span>
                 </div>
                 <span className="text-[11px] font-semibold text-emerald-700">
-                  {activeDays.length} {activeDays.length === 1 ? 'día' : 'días'} activos
+                  {nonEmptyDaysCount} {nonEmptyDaysCount === 1 ? 'día' : 'días'} activos
                 </span>
               </div>
             ))}
         </div>
-      ) : (
-        /* Catálogo Filtrado de Ejercicios + Máquinas Reales */
+      ) : viewMode === 'catalog' ? (
+        /* Catálogo Filtrado de Ejercicios + Máquinas */
         <section className="rounded-2xl border border-zinc-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-black text-zinc-900 flex items-center gap-2">
                 <Dumbbell className="h-5 w-5 text-[#E10600]" />
-                Catálogo de Ejercicios Reales (Sin racks, soportes, tapetes ni espejos)
+                Catálogo de Ejercicios
               </h2>
               <p className="text-xs text-zinc-600 mt-0.5">
-                Agrupado en Máquinas ({exerciseCatalog.byGroup[EXERCISE_GROUP_MACHINES].length}), Peso libre ({exerciseCatalog.byGroup[EXERCISE_GROUP_FREE_WEIGHTS].length}) y Calistenia / Sin equipo ({exerciseCatalog.byGroup[EXERCISE_GROUP_CALISTHENICS].length}).
+                {exerciseCatalog.all.length} ejercicios disponibles para tus rutinas y máquinas del gimnasio.
               </p>
             </div>
             <button
@@ -2504,30 +2547,13 @@ export default function RoutinesPage({
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer shadow-sm"
             >
-              <Plus className="h-4 w-4" /> Agregar equipo
+              <Plus className="h-4 w-4" /> Nueva máquina
             </button>
           </div>
 
           <div className="space-y-2.5">
-            <div className="flex flex-wrap gap-1.5">
-              {['Todos', ...EXERCISE_GROUPS].map((grp) => (
-                <button
-                  key={grp}
-                  type="button"
-                  onClick={() => setCatalogGroupFilter(grp)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                    catalogGroupFilter === grp
-                      ? 'border-[#E10600] bg-[#E10600] text-white'
-                      : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
-                  }`}
-                >
-                  {grp === EXERCISE_GROUP_CALISTHENICS && <Flame className="h-3.5 w-3.5" />}
-                  {grp}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-zinc-600 mr-1">Músculo:</span>
               {['Todos', ...EXERCISE_MUSCLE_GROUPS].map((mg) => (
                 <button
                   key={`cat-mg-${mg}`}
@@ -2605,7 +2631,7 @@ export default function RoutinesPage({
             })}
           </div>
         </section>
-      )}
+      ) : null}
 
       {/* Drawer lateral derecho de Plantillas (Base + Guardadas) */}
       {templatesDrawerOpen && (
@@ -2692,7 +2718,7 @@ export default function RoutinesPage({
                       maxLength={80}
                       value={newTemplateTitleDraft}
                       onChange={(e) => setNewTemplateTitleDraft(e.target.value)}
-                      placeholder={`${resolvedMethodologyName} (${activeDays.length} días)`}
+                      placeholder={`${resolvedMethodologyName} (${nonEmptyDaysCount || activeDays.length} días)`}
                       className="flex-1 min-w-0 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
                     />
                     <button
@@ -2754,7 +2780,11 @@ export default function RoutinesPage({
                   const isCloudSelected =
                     Boolean(selectedGeneralTemplateId) && selectedGeneralTemplateId === tplKey;
                   const coachBadge = String(tpl.assigned_by_name || tpl.coach_name || 'Coach').trim();
-                  const totalExercises = (Array.isArray(tpl.days) ? tpl.days : []).reduce(
+                  const daysList = Array.isArray(tpl.days) ? tpl.days : [];
+                  const activeTplDaysCount =
+                    daysList.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+                      .length || daysList.length;
+                  const totalExercises = daysList.reduce(
                     (sum, d) => sum + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
                     0
                   );
@@ -2791,7 +2821,7 @@ export default function RoutinesPage({
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span className="rounded-full bg-white border border-zinc-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-zinc-700">
-                            {tpl.days?.length || 0}d · {totalExercises} ej.
+                            {activeTplDaysCount}d · {totalExercises} ej.
                           </span>
                           {canEditCoach && tpl.id && !isConfirmingDel && (
                             <button

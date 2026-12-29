@@ -2915,7 +2915,7 @@ export default function App() {
   showToastRef.current = showToast;
 
   const liveOccupancy = useMemo(() => {
-    const maxCap = Number(gymState.gymConfig?.capacidadMaxima) || GYM_CAPACITY;
+    const maxCap = Number(gymState.gymConfig?.capacidadMaxima) || 150;
     const membersOnFloor = scopedMembers.filter((m) => m.enPiso).length;
     return Math.min(maxCap, Math.max(0, membersOnFloor));
   }, [scopedMembers, gymState.gymConfig?.capacidadMaxima]);
@@ -6339,7 +6339,7 @@ export default function App() {
             theme={theme}
             activeUser={activeUser}
             liveOccupancy={liveOccupancy}
-            liveCapacity={GYM_CAPACITY}
+            liveCapacity={Number(gymState.gymConfig?.capacidadMaxima) || 150}
             currentShift={resolvedHeaderShift}
             cashShiftSession={gymState.cashShiftSession}
             onOpenCashShift={handleOpenCashShift}

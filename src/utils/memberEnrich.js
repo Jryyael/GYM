@@ -436,13 +436,26 @@ export function computeMembershipExpiryISO(
   return addDaysISO(effectiveBase, days);
 }
 
+/**
+ * Calcula diferencia exacta en días calendario (YYYY-MM-DD) respecto a hoy en America/Mexico_City.
+ * Retorna entero positivo si vence en el futuro, 0 si vence hoy, negativo si ya venció, o null si es inválida.
+ */
+export function diffCalendarDaysMX(expiryDateStr, todayMX = getMexicoDateString()) {
+  const cleanTarget = String(expiryDateStr || '').trim().slice(0, 10);
+  const cleanToday = String(todayMX || getMexicoDateString() || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanTarget) || !/^\d{4}-\d{2}-\d{2}$/.test(cleanToday)) {
+    return null;
+  }
+  const [ty, tm, td] = cleanTarget.split('-').map(Number);
+  const [oy, om, od] = cleanToday.split('-').map(Number);
+  const targetUtc = Date.UTC(ty, tm - 1, td);
+  const todayUtc = Date.UTC(oy, om - 1, od);
+  if (!Number.isFinite(targetUtc) || !Number.isFinite(todayUtc)) return null;
+  return Math.trunc((targetUtc - todayUtc) / MS_PER_DAY);
+}
+
 export function diffDaysFromToday(targetDateStr, now = new Date()) {
-  const cleanTarget = String(targetDateStr || '').trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanTarget)) return null;
-  const todayMidnight = new Date(`${toISODate(now)}T00:00:00`).getTime();
-  const targetMidnight = new Date(`${cleanTarget}T00:00:00`).getTime();
-  if (Number.isNaN(targetMidnight)) return null;
-  return Math.round((targetMidnight - todayMidnight) / MS_PER_DAY);
+  return diffCalendarDaysMX(targetDateStr, getMexicoDateString(now));
 }
 
 export function computeTenureMonths(member, now = new Date()) {
@@ -607,8 +620,11 @@ export function hasMemberRenewedAfterSignup(member, options = {}) {
 
 export function resolveAdminMemberCardStatus(member, options = {}) {
   const { now = new Date() } = options;
-  const rawExpiry = String(member?.expiry_date || member?.fechaVencimiento || '').trim().slice(0, 10);
-  const parsedDiff = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? diffDaysFromToday(rawExpiry, now) : null;
+  const todayMX = getMexicoDateString(now);
+  const rawExpiry = String(member?.fechaVencimiento || member?.expiry_date || '').trim().slice(0, 10);
+  const parsedDiff = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry)
+    ? diffCalendarDaysMX(rawExpiry, todayMX)
+    : null;
   const daysLeft =
     parsedDiff !== null
       ? parsedDiff
@@ -660,8 +676,9 @@ export function resolveAdminMemberCardStatus(member, options = {}) {
 }
 
 export function enrichMember(member, now = new Date()) {
+  const todayMX = getMexicoDateString(now);
   const rawExpiry = String(member.fechaVencimiento || member.expiry_date || '').trim().slice(0, 10);
-  const diasDiff = diffDaysFromToday(rawExpiry, now);
+  const diasDiff = diffCalendarDaysMX(rawExpiry, todayMX);
   const nuncaRenovo =
     (diasDiff === null || diasDiff < 0) && !hasMemberRenewedAfterSignup(member);
 

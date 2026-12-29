@@ -75,10 +75,11 @@ export function extractClosedDatesFromAnnouncements(announcements = []) {
     if (!item || typeof item !== 'object') continue;
     if (item.active === false || item.activo === false) continue;
     const status = String(item.day_status || '').trim().toLowerCase();
-    const eventDate = String(item.event_date || '').trim();
+    const rawEventDate = String(item.event_date || '').trim();
+    const eventDate = /^\d{4}-\d{2}-\d{2}/.test(rawEventDate) ? rawEventDate.slice(0, 10) : '';
     const isProtected =
       item.protect_streak === true || (status === 'closed' && item.protect_streak !== false);
-    if (isProtected && /^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+    if (isProtected && eventDate) {
       set.add(eventDate);
     }
   }
@@ -317,14 +318,20 @@ export function computeMemberAttendanceStats({
     }
   }
 
-  // Detect if member missed their most recent scheduled workout on an open non-closed gym day
+  // Detect if member missed their most recent scheduled workout on an open non-closed gym day (excluding Sundays & holidays)
   let missedLastWorkout = null;
   for (let offset = 1; offset <= 7; offset += 1) {
     const dateISO = shiftMexicoISODate(todayISO, -offset);
     if (dateISO < memberStartISO) break;
     const dNoon = getMexicoNoonFromISO(dateISO);
     const dayKey = JS_DAY_TO_KEY[dNoon.getUTCDay()];
-    if (closedSet.has(dateISO) || !openDays[dayKey] || !scheduledSet.has(dayKey) || restDatesSet.has(dateISO)) {
+    if (
+      dayKey === 'domingo' ||
+      closedSet.has(dateISO) ||
+      !openDays[dayKey] ||
+      !scheduledSet.has(dayKey) ||
+      restDatesSet.has(dateISO)
+    ) {
       continue;
     }
 
@@ -508,6 +515,86 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
 
   const matchMuscle = (txt) => {
     if (!txt) return '';
+    // Reglas específicas de tren superior ANTES que palabras genéricas (patada, extensión, press, jalón)
+    if (
+      txt.includes('tricep') ||
+      txt.includes('patada de tricep') ||
+      txt.includes('patada para tricep') ||
+      (txt.includes('jalon') && txt.includes('tricep')) ||
+      txt.includes('press frances') ||
+      txt.includes('frances') ||
+      txt.includes('rompecraneos') ||
+      txt.includes('skull') ||
+      txt.includes('pushdown') ||
+      txt.includes('press cerrado') ||
+      txt.includes('fondo') ||
+      txt.includes('dips') ||
+      (txt.includes('copa') && !txt.includes('femoral')) ||
+      txt.includes('extension de cuerda') ||
+      txt.includes('extension con cuerda') ||
+      txt.includes('extension con triangulo') ||
+      txt.includes('extension tras nuca') ||
+      (/\bextension(?:es)?\b.*\b(cuerda|triangulo|tras nuca|1 mano|una mano)\b/.test(txt) &&
+        !/pierna|cuadricep|femoral|abdom|crunch|espalda/.test(txt))
+    ) {
+      return 'Tríceps';
+    }
+    if (
+      txt.includes('bicep') ||
+      txt.includes('predicador') ||
+      txt.includes('banco scott') ||
+      txt.includes('martillo') ||
+      (txt.includes('curl') && !txt.includes('femoral'))
+    ) {
+      return 'Bíceps';
+    }
+    if (
+      txt.includes('hombro') ||
+      txt.includes('deltoid') ||
+      txt.includes('press militar') ||
+      /\bmilitar\b/.test(txt) ||
+      txt.includes('elevaciones laterales') ||
+      txt.includes('vuelos laterales') ||
+      txt.includes('lateral raise') ||
+      txt.includes('face pull') ||
+      txt.includes('pajaro') ||
+      txt.includes('trapecio') ||
+      (txt.includes('encogimiento') && !/\b(cuerda|polea|maquina|abdom|core)\b/.test(txt))
+    ) {
+      return 'Hombro';
+    }
+    if (
+      txt.includes('pecho') ||
+      txt.includes('pector') ||
+      txt.includes('press inclinado') ||
+      txt.includes('press horizontal') ||
+      txt.includes('press declinado') ||
+      txt.includes('press hammer') ||
+      txt.includes('press tipo hammer') ||
+      txt.includes('press banca') ||
+      txt.includes('press de banca') ||
+      txt.includes('chest press') ||
+      (/\bpress\b/.test(txt) && /\b(horizontal|inclinado|declinado|banca|plano|pecho)\b/.test(txt)) ||
+      txt.includes('peck') ||
+      txt.includes('pec fly') ||
+      txt.includes('crossover') ||
+      txt.includes('cross over') ||
+      txt.includes('cruce de polea') ||
+      txt.includes('aperturas') ||
+      txt.includes('cristo') ||
+      txt.includes('lagartija')
+    ) {
+      return 'Pecho';
+    }
+    if (
+      txt.includes('abdom') ||
+      txt.includes('crunch') ||
+      txt.includes('plancha') ||
+      txt.includes('core') ||
+      /\bencogimiento(?:s)?\b.*\b(cuerda|polea|maquina|abdom|core)\b/.test(txt)
+    ) {
+      return 'Core';
+    }
     if (
       txt.includes('femoral') ||
       txt.includes('isquio') ||
@@ -537,8 +624,13 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       txt.includes('hip thrust') ||
       txt.includes('elevacion de pelvis') ||
       txt.includes('patada para gluteo') ||
+      txt.includes('patada de gluteo') ||
       txt.includes('patada gluteo') ||
+      txt.includes('patada trasera') ||
+      txt.includes('pull through') ||
+      (txt.includes('kickback') && !txt.includes('tricep')) ||
       txt.includes('abductor') ||
+      (txt.includes('abduccion') && !/hombro|pecho/.test(txt)) ||
       txt.includes('gluteo')
     ) {
       return 'Glúteo';
@@ -546,40 +638,6 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
     if (txt.includes('aductor')) return 'Aductor';
     if (txt.includes('pantorrilla') || txt.includes('gemelo') || txt.includes('talon')) {
       return 'Pantorrilla';
-    }
-    if (
-      txt.includes('pecho') ||
-      txt.includes('press inclinado') ||
-      txt.includes('press horizontal') ||
-      txt.includes('press declinado') ||
-      txt.includes('press hammer') ||
-      txt.includes('press tipo hammer') ||
-      txt.includes('press banca') ||
-      (/\bpress\b/.test(txt) && /\b(horizontal|inclinado|declinado|banca|pecho)\b/.test(txt)) ||
-      txt.includes('peck') ||
-      txt.includes('pec fly') ||
-      txt.includes('crossover') ||
-      txt.includes('cross over') ||
-      txt.includes('cristo') ||
-      txt.includes('lagartija')
-    ) {
-      return 'Pecho';
-    }
-    if (
-      (txt.includes('jalon') && txt.includes('tricep')) ||
-      txt.includes('tricep') ||
-      txt.includes('copa') ||
-      txt.includes('frances') ||
-      txt.includes('fondo') ||
-      txt.includes('press cerrado') ||
-      txt.includes('patada de tricep') ||
-      txt.includes('patada para tricep') ||
-      txt.includes('extension de cuerda') ||
-      txt.includes('extension con cuerda') ||
-      txt.includes('extension con triangulo') ||
-      /\bextension(?:es)?\b.*\b(cuerda|triangulo|1 mano|una mano)\b/.test(txt)
-    ) {
-      return 'Tríceps';
     }
     if (
       txt.includes('espalda') ||
@@ -591,31 +649,6 @@ export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') 
       txt.includes('dorsal')
     ) {
       return 'Espalda';
-    }
-    if (
-      txt.includes('abdom') ||
-      txt.includes('crunch') ||
-      txt.includes('plancha') ||
-      txt.includes('core') ||
-      /\bencogimiento(?:s)?\b.*\b(cuerda|polea|maquina|abdom|core)\b/.test(txt)
-    ) {
-      return 'Core';
-    }
-    if (
-      txt.includes('hombro') ||
-      txt.includes('militar') ||
-      txt.includes('lateral') ||
-      txt.includes('frontal') ||
-      txt.includes('posterior') ||
-      txt.includes('pajaro') ||
-      (txt.includes('encogimiento') && !/\b(cuerda|polea|maquina|abdom|core)\b/.test(txt)) ||
-      txt.includes('trapecio') ||
-      txt.includes('deltoide')
-    ) {
-      return 'Hombro';
-    }
-    if (txt.includes('bicep') || txt.includes('curl') || txt.includes('predicador') || txt.includes('martillo')) {
-      return 'Bíceps';
     }
     return '';
   };
@@ -646,11 +679,19 @@ export function buildMemberWeeklySummary({
   member = {},
   accessLogs = [],
   diasApertura = DEFAULT_OPENING_DAYS,
+  closedDates = [],
+  announcements = [],
   referenceDate = new Date(),
 }) {
   const ref = new Date(referenceDate);
   const todayISO = toLocalISODate(ref);
   const openDays = normalizeOpeningDays(diasApertura);
+  const closedSet = new Set([
+    ...extractClosedDatesFromAnnouncements(announcements),
+    ...(Array.isArray(closedDates)
+      ? closedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : []),
+  ]);
   const daysPerWeek = Math.min(7, Math.max(1, Number(member?.diasPorSemana) || 5));
   const scheduledSet = new Set(WEEKDAY_KEYS_ORDER.slice(0, daysPerWeek));
   const checkedInSet = extractCheckinDatesForMember(member?.id, accessLogs, todayISO);
@@ -670,6 +711,8 @@ export function buildMemberWeeklySummary({
     if (checkedInSet.has(dateISO)) {
       diasEntrenadosSemana += 1;
     } else if (
+      dayKey !== 'domingo' &&
+      !closedSet.has(dateISO) &&
       openDays[dayKey] &&
       scheduledSet.has(dayKey) &&
       !restDatesSet.has(dateISO) &&

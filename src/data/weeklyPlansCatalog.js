@@ -170,6 +170,18 @@ function scoreCatalogMatch(catalogItem, spec, targetTerms = []) {
     return 500;
   }
 
+  const isLowerGroup = (m = '') => /glute|femoral|cuadricep|pierna|pantorrilla|aduc|abduc/.test(m);
+  const isUpperGroup = (m = '') => /pecho|hombro|tricep|bicep|espalda|brazo/.test(m);
+  const regionMismatch =
+    Boolean(specMuscle && itemMuscle) &&
+    ((isUpperGroup(specMuscle) && isLowerGroup(itemMuscle)) ||
+      (isLowerGroup(specMuscle) && isUpperGroup(itemMuscle)) ||
+      (/abdom|core/.test(itemMuscle) && !/abdom|core/.test(specMuscle) && isUpperGroup(specMuscle)));
+
+  if (regionMismatch) {
+    return 0;
+  }
+
   let bestScore = 0;
 
   if (spec?.match instanceof RegExp) {

@@ -48,6 +48,7 @@ import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData
 import {
   buildPricesMapFromPlans,
   computeMembershipExpiryISO,
+  diffCalendarDaysMX,
   enrichMember,
   getMexicoDateString,
   getMexicoDateTimeParts,
@@ -98,6 +99,17 @@ function urgencyLabel(member) {
   return `Faltan ${member.diasRestantes}d`;
 }
 
+function resolveDynamicMexicoShift(now = new Date()) {
+  const { hora } = getMexicoDateTimeParts(now);
+  const hh = Number(String(hora || '12:00').split(':')[0]);
+  if (Number.isFinite(hh)) {
+    if (hh >= 5 && hh <= 13) return 'Matutino';
+    if (hh >= 14 && hh <= 20) return 'Vespertino';
+    return 'Nocturno';
+  }
+  return 'Matutino';
+}
+
 export default function CashAndMembersPage({
   sectionView = 'membresias', // 'membresias' | 'cash'
   members = [],
@@ -118,7 +130,7 @@ export default function CashAndMembersPage({
   theme,
   activeUser = null,
   liveOccupancy,
-  liveCapacity = 120,
+  liveCapacity,
   currentShift = 'Matutino',
   cashShiftSession = null,
   onChangeShift,
@@ -174,18 +186,47 @@ export default function CashAndMembersPage({
   const previousOpenShift = autoShiftInfo.previousOpenShift;
   const isCashOpen = cashShiftSession ? cashShiftSession.isOpen !== false : true;
   const horario = gymConfig?.horarioOperacion || { apertura: '06:00', cierre: '22:00' };
+  const canonicalMaxCapacity = Math.max(
+    1,
+    Number(gymConfig?.capacidadMaxima ?? liveCapacity) || 150
+  );
 
   const [clockNow24, setClockNow24] = useState(() => formatTimeNow());
   const [withinHours, setWithinHours] = useState(() => isWithinGymHours(horario));
+  const [dynamicMxShift, setDynamicMxShift] = useState(() => resolveDynamicMexicoShift(new Date()));
 
   useEffect(() => {
     const tick = setInterval(() => {
       const now = new Date();
       setClockNow24(formatTimeNow());
       setWithinHours(isWithinGymHours(horario, now));
+      setDynamicMxShift(resolveDynamicMexicoShift(now));
     }, 1000);
     return () => clearInterval(tick);
   }, [horario.apertura, horario.cierre]);
+
+  const receptionBannerShift =
+    cashShiftSession?.isOpen === true &&
+    cashShiftSession?.cloudShiftId &&
+    String(cashShiftSession?.openedDateISO || '') === getMexicoDateString() &&
+    cashShiftSession?.turno
+      ? cashShiftSession.turno
+      : dynamicMxShift;
+
+  const membersByIdAndFp = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(members) ? members : []).forEach((m) => {
+      if (!m) return;
+      if (m.id !== undefined && m.id !== null) {
+        map.set(String(m.id), m);
+      }
+      const fp = String(m.huellaId || m.fingerprint_id || '').trim();
+      if (fp) {
+        map.set(`fp:${fp}`, m);
+      }
+    });
+    return map;
+  }, [members]);
 
   const [openingFloatDraft, setOpeningFloatDraft] = useState(
     String(cashShiftSession?.fondoInicialMXN ?? 500)
@@ -606,9 +647,31 @@ export default function CashAndMembersPage({
     }
   };
 
+  const todayMX = getMexicoDateString();
+
   const enrichedMembers = useMemo(
-    () => sortMembersByUrgency(members.map((m) => enrichMember(m))),
-    [members]
+    () =>
+      sortMembersByUrgency(
+        members.map((m) => {
+          const enriched = enrichMember(m);
+          const canonicalExp = String(
+            m?.fechaVencimiento || m?.expiry_date || enriched?.fechaVencimiento || ''
+          )
+            .trim()
+            .slice(0, 10);
+          const exactDiff = diffCalendarDaysMX(canonicalExp, todayMX);
+          if (exactDiff === null) return enriched;
+          return {
+            ...enriched,
+            fechaVencimiento: canonicalExp,
+            diasRestantes: exactDiff,
+            diasVencido: exactDiff < 0 ? Math.abs(exactDiff) : 0,
+            estadoVencimiento:
+              exactDiff < 0 ? 'vencido' : exactDiff <= 3 ? 'por_vencer' : 'al_dia',
+          };
+        })
+      ),
+    [members, todayMX]
   );
 
   const detailMember = useMemo(
@@ -618,41 +681,35 @@ export default function CashAndMembersPage({
 
   const todayExpiringMembers = useMemo(
     () =>
-      enrichedMembers.filter(
-        (m) =>
-          m.fechaVencimiento === todayISO ||
-          m.estadoVencimiento === 'vencido' ||
-          m.diasRestantes <= 1
-      ),
-    [enrichedMembers, todayISO]
+      enrichedMembers.filter((m) => {
+        const d = diffCalendarDaysMX(m.fechaVencimiento || m.expiry_date, todayMX);
+        return d !== null && d <= 1;
+      }),
+    [enrichedMembers, todayMX]
   );
 
   const radarExpiringMembers = useMemo(
     () =>
       enrichedMembers
-        .filter(
-          (m) =>
-            !m?.deleted_at &&
-            m.estadoVencimiento !== 'vencido' &&
-            Number(m.diasRestantes) >= 0 &&
-            Number(m.diasRestantes) <= 3
-        )
+        .filter((m) => {
+          if (m?.deleted_at) return false;
+          const d = diffCalendarDaysMX(m.fechaVencimiento || m.expiry_date, todayMX);
+          return d !== null && d >= 0 && d <= 3;
+        })
         .sort((a, b) => (Number(a.diasRestantes) || 0) - (Number(b.diasRestantes) || 0)),
-    [enrichedMembers]
+    [enrichedMembers, todayMX]
   );
 
   const radarOverdueMembers = useMemo(
     () =>
       enrichedMembers
-        .filter(
-          (m) =>
-            !m?.deleted_at &&
-            m.estadoVencimiento === 'vencido' &&
-            Number(m.diasVencido) >= 1 &&
-            Number(m.diasVencido) <= 15
-        )
+        .filter((m) => {
+          if (m?.deleted_at) return false;
+          const d = diffCalendarDaysMX(m.fechaVencimiento || m.expiry_date, todayMX);
+          return d !== null && d <= -1 && Math.abs(d) <= 15;
+        })
         .sort((a, b) => (Number(a.diasVencido) || 0) - (Number(b.diasVencido) || 0)),
-    [enrichedMembers]
+    [enrichedMembers, todayMX]
   );
 
   const expiringSoon1Day = radarExpiringMembers;
@@ -694,8 +751,9 @@ export default function CashAndMembersPage({
   }, [preselectedMemberId, enrichedMembers, activeMembershipPlans, planPrices, onClearPreselectedMember]);
 
   const isMemberExpiredToday = (m) => {
-    const expStr = String(m?.expiry_date || m?.fechaVencimiento || '').trim().slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(expStr)) return expStr < todayISO;
+    const expStr = String(m?.fechaVencimiento || m?.expiry_date || '').trim().slice(0, 10);
+    const d = diffCalendarDaysMX(expStr, todayMX);
+    if (d !== null) return d < 0;
     return m?.estadoVencimiento === 'vencido';
   };
 
@@ -1145,7 +1203,7 @@ export default function CashAndMembersPage({
             <div className="min-w-0">
               <div className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-[#E10600]">
                 <span className="h-2 w-2 rounded-full bg-[#E10600]" />
-                <span>Mostrador de Recepción · Turno {resolvedShift}</span>
+                <span>Mostrador de Recepción · Turno {receptionBannerShift}</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-black text-zinc-900 tracking-tight mt-0.5">
                 Recepción y Control de Socios
@@ -1493,86 +1551,97 @@ export default function CashAndMembersPage({
         {/* Columna Izquierda: SOCIOS Y MENSUALIDADES */}
         <section className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4 min-w-0">
           {/* Switch: Padrón de Socios vs Avisos de pago vs Solicitudes al Coach */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
-            <div className="inline-flex flex-wrap rounded-xl border border-zinc-200 bg-slate-50 p-1 gap-1">
+          <div className="border-b border-zinc-200 pb-3">
+            <div
+              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+              className="flex items-center flex-nowrap overflow-x-auto rounded-xl border border-zinc-200 bg-slate-50 p-1 gap-1 w-full [&::-webkit-scrollbar]:hidden"
+            >
               <button
                 type="button"
                 onClick={() => setMainLeftTab('socios')}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'socios'
                     ? 'bg-[#E10600] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                Socios ({counts.todos})
+                <span>Socios</span>
+                <span className="font-mono text-[10px] opacity-90">({counts.todos})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMainLeftTab('avisos')}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'avisos'
                     ? 'bg-[#E10600] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <BellRing className="h-3.5 w-3.5" />
-                Avisos de pago ({pendingPaymentNotices.length})
+                <BellRing className="h-3.5 w-3.5 shrink-0" />
+                <span>Avisos</span>
+                {pendingPaymentNotices.length > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
+                    {pendingPaymentNotices.length}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[10px] opacity-75">(0)</span>
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => setMainLeftTab('coach_requests')}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'coach_requests'
                     ? 'bg-[#E10600] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <Dumbbell className="h-3.5 w-3.5" />
-                <span>Solicitudes Coach</span>
+                <Dumbbell className="h-3.5 w-3.5 shrink-0" />
+                <span>Solicitudes</span>
                 {pendingCoachRequests.length > 0 ? (
                   <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
                     {pendingCoachRequests.length}
                   </span>
                 ) : (
-                  <span>(0)</span>
+                  <span className="font-mono text-[10px] opacity-75">(0)</span>
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => setMainLeftTab('preregistros')}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'preregistros'
                     ? 'bg-[#E10600] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <UserPlus className="h-3.5 w-3.5" />
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
                 <span>Pre-registros</span>
                 {pendingPreregistrations.length > 0 ? (
                   <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
                     {pendingPreregistrations.length}
                   </span>
                 ) : (
-                  <span>(0)</span>
+                  <span className="font-mono text-[10px] opacity-75">(0)</span>
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => setMainLeftTab('feedback')}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'feedback'
                     ? 'bg-[#E10600] text-white shadow-xs'
                     : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
-                <MessageSquare className="h-3.5 w-3.5" />
-                <span>Quejas / Feedback</span>
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                <span>Feedback</span>
                 {pendingMemberFeedback.length > 0 ? (
                   <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
                     {pendingMemberFeedback.length}
                   </span>
                 ) : (
-                  <span>(0)</span>
+                  <span className="font-mono text-[10px] opacity-75">(0)</span>
                 )}
               </button>
             </div>
@@ -2165,7 +2234,7 @@ export default function CashAndMembersPage({
                   Aforo actual
                 </div>
                 <div className="font-mono text-sm font-black text-zinc-900">
-                  {liveOccupancy ?? 0} <span className="text-zinc-500 font-bold">/ {liveCapacity}</span>
+                  {liveOccupancy ?? 0} <span className="text-zinc-500 font-bold">/ {canonicalMaxCapacity}</span>
                 </div>
               </div>
             </div>
@@ -2239,14 +2308,17 @@ export default function CashAndMembersPage({
                           collectionRadarTab
                         );
                         const sentToday = Boolean(sentWaTodayMap?.[String(m.id)]);
+                        const exactRadarDiff = diffCalendarDaysMX(
+                          m.fechaVencimiento || m.expiry_date,
+                          todayMX
+                        );
+                        const safeDiff = exactRadarDiff !== null ? exactRadarDiff : Number(m.diasRestantes) || 0;
                         const badgeText =
                           collectionRadarTab === 'overdue'
-                            ? `Venció hace ${m.diasVencido}d`
-                            : Number(m.diasRestantes) === 0
+                            ? `Venció hace ${Math.abs(safeDiff)}d`
+                            : safeDiff === 0
                             ? 'Vence hoy'
-                            : Number(m.diasRestantes) === 1
-                            ? 'Vence mañana'
-                            : `Vence en ${m.diasRestantes}d`;
+                            : `Por vencer · ${safeDiff}d`;
                         const radarMeta = [
                           m.plan || m.tarifaHabitual || m.tipoPlan,
                           m.telefono || m.phone,
@@ -2351,8 +2423,23 @@ export default function CashAndMembersPage({
                 <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                   {accessLogs.slice(0, 10).map((log, idx) => {
                     const isAllowed = log?.permitido !== false && log?.allowed !== false;
+                    const logMemberKey = String(
+                      log?.memberId || log?.member_id || log?.socioId || ''
+                    ).trim();
+                    const logFpKey = String(log?.huellaId || log?.fingerprint_id || '').trim();
+                    const matchedMember =
+                      (logMemberKey ? membersByIdAndFp.get(logMemberKey) : null) ||
+                      (logFpKey ? membersByIdAndFp.get(`fp:${logFpKey}`) : null) ||
+                      null;
                     const who =
-                      log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
+                      log?.memberName ||
+                      log?.member_name ||
+                      log?.nombre ||
+                      log?.socioNombre ||
+                      log?.memberNombre ||
+                      matchedMember?.nombre ||
+                      matchedMember?.name ||
+                      'Socio';
                     const timeStr =
                       log?.hora ||
                       (log?.timestamp ? getMexicoDateTimeParts(log.timestamp).hora : '');
