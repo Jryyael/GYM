@@ -1636,6 +1636,7 @@ export async function completeMemberDailyRoutineInCloud({
   dayKey,
   dateISO,
   completedExercises = {},
+  quickComplete = false,
 }: {
   memberId: string;
   gymId?: string;
@@ -1643,6 +1644,7 @@ export async function completeMemberDailyRoutineInCloud({
   dayKey: string;
   dateISO: string;
   completedExercises?: Record<string, any>;
+  quickComplete?: boolean;
 }): Promise<{
   ok: boolean;
   routine?: Record<string, any>;
@@ -1664,6 +1666,7 @@ export async function completeMemberDailyRoutineInCloud({
       [dateISO]: {
         dayKey,
         status: 'completed',
+        ...(quickComplete ? { quickComplete: true } : {}),
         completedAt: nowIso,
         exercises: completedExercises,
       },
