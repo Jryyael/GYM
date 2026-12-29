@@ -82,6 +82,7 @@ import {
   completeMemberDailyRoutineInCloud,
   createCommunityPostInCloud,
   deleteCommunityPostInCloud,
+  deleteSharedRoutineInCloud,
   evaluateCoachRequestCooldown,
   fetchAnnouncementsFromCloud,
   fetchCoachRequestsFromCloud,
@@ -1846,11 +1847,13 @@ export default function MemberPortalPage({
   const [postComposerError, setPostComposerError] = useState('');
   const [isSubmittingCommunityPost, setIsSubmittingCommunityPost] = useState(false);
   const [sharedRoutines, setSharedRoutines] = useState([]);
+  const [sharedRoutinesErrorMsg, setSharedRoutinesErrorMsg] = useState('');
   const [isLoadingSharedRoutines, setIsLoadingSharedRoutines] = useState(false);
   const [shareRoutineModalState, setShareRoutineModalState] = useState(null);
   const [isPublishingSharedRoutine, setIsPublishingSharedRoutine] = useState(false);
   const [shareRoutineError, setShareRoutineError] = useState('');
   const [usingSharedRoutineId, setUsingSharedRoutineId] = useState(null);
+  const [deletingSharedRoutineId, setDeletingSharedRoutineId] = useState('');
   const [memberRecentWorkoutSessions, setMemberRecentWorkoutSessions] = useState([]);
   const userPickedDayRef = useRef(false);
 
@@ -1925,13 +1928,19 @@ export default function MemberPortalPage({
     if (!hasCloudPortal) return;
     const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
     setIsLoadingSharedRoutines(true);
+    setSharedRoutinesErrorMsg('');
     try {
       const res = await fetchSharedRoutinesFromCloud(currentGymId, 40);
       if (res?.ok) {
         setSharedRoutines(Array.isArray(res.routines) ? res.routines : []);
+      } else if (res?.message) {
+        setSharedRoutinesErrorMsg(res.message);
       }
-    } catch {
+    } catch (err) {
       setSharedRoutines([]);
+      setSharedRoutinesErrorMsg(
+        err instanceof Error ? err.message : 'No se pudieron cargar las rutinas de Comunidad.'
+      );
     } finally {
       setIsLoadingSharedRoutines(false);
     }
@@ -8705,6 +8714,41 @@ export default function MemberPortalPage({
     });
   };
 
+  const serializeShareExercises = (exList = [], prefixKey = 'SR') =>
+    normalizeSupersetGroups(
+      (Array.isArray(exList) ? exList : []).map((ex, idx) => {
+        const restVal = Math.max(
+          15,
+          Math.min(300, Number(ex?.restSeconds ?? ex?.descansoSeg ?? ex?.rest_seconds) || 90)
+        );
+        const cleanTechNote = String(
+          ex?.techniqueNote ?? ex?.techNote ?? ex?.notas ?? ex?.notes ?? ''
+        ).trim();
+        return {
+          uid: ex?.uid || `${prefixKey}-${Date.now()}-${idx}`,
+          id: ex?.id || undefined,
+          name: ex?.name || ex?.ejercicio || `Ejercicio ${idx + 1}`,
+          ejercicio: ex?.ejercicio || ex?.name || `Ejercicio ${idx + 1}`,
+          muscle_group: ex?.muscle_group || 'General',
+          equipment_type: ex?.equipment_type || 'Máquina',
+          animation_url: ex?.animation_url || '',
+          series: Math.max(1, Math.min(10, Number(ex?.series) || 4)),
+          reps: String(ex?.reps || '10–12 reps').trim() || '10–12 reps',
+          restSeconds: restVal,
+          descansoSeg: restVal,
+          ...(ex?.tempo ? { tempo: String(ex.tempo).trim() } : {}),
+          ...(ex?.dropset || ex?.drop_set ? { dropset: true } : {}),
+          ...(ex?.techniqueType && ex.techniqueType !== 'normal'
+            ? { techniqueType: String(ex.techniqueType).trim() }
+            : {}),
+          ...(cleanTechNote
+            ? { techniqueNote: cleanTechNote, techNote: cleanTechNote, notas: cleanTechNote, notes: cleanTechNote }
+            : {}),
+          ...(ex?.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+        };
+      })
+    );
+
   const openShareCustomRoutineModal = (tpl) => {
     if (!tpl) return;
     const exList = Array.isArray(tpl.exercises) ? tpl.exercises : [];
@@ -8713,21 +8757,7 @@ export default function MemberPortalPage({
       setTimeout(() => setPlantillasErrorMsg(''), 3000);
       return;
     }
-    const normalizedExs = normalizeSupersetGroups(
-      exList.map((ex, idx) => ({
-        uid: ex.uid || `SR-EX-${Date.now()}-${idx}`,
-        id: ex.id || undefined,
-        name: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
-        ejercicio: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
-        muscle_group: ex.muscle_group || 'General',
-        equipment_type: ex.equipment_type || 'Máquina',
-        animation_url: ex.animation_url || '',
-        series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
-        reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
-        descansoSeg: Number(ex.descansoSeg) || 90,
-        ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
-      }))
-    );
+    const normalizedExs = serializeShareExercises(exList, 'SR-EX');
     const primaryMuscle = String(normalizedExs[0]?.muscle_group || 'Hipertrofia').trim();
     setShareRoutineError('');
     setShareRoutineModalState({
@@ -8745,10 +8775,74 @@ export default function MemberPortalPage({
     });
   };
 
+  const openShareSavedProgramModal = (prog) => {
+    if (!prog) return;
+    const progDays = Array.isArray(prog.days) ? prog.days : [];
+    const scheduleSnapshot = {};
+    let activeDaysCount = 0;
+    const allMuscles = [];
+    const serializedDays = [];
+
+    CUSTOM_WEEK_DAYS.forEach((wd, idx) => {
+      const dayObj = progDays[idx] || null;
+      const exList = Array.isArray(dayObj?.exercises) ? dayObj.exercises : [];
+      if (!dayObj || exList.length === 0) {
+        scheduleSnapshot[wd.key] = null;
+        return;
+      }
+      activeDaysCount += 1;
+      exList.forEach((ex) => {
+        if (ex?.muscle_group) allMuscles.push(String(ex.muscle_group));
+      });
+      const normExs = serializeShareExercises(exList, `SRP-${wd.key}`);
+      const dayPayload = {
+        name: String(dayObj.name || dayObj.label || `Día ${idx + 1}`).trim(),
+        includeWarmupStretch: dayObj.includeWarmupStretch !== false,
+        exercises: normExs,
+      };
+      scheduleSnapshot[wd.key] = dayPayload;
+      serializedDays.push({
+        key: wd.key,
+        label: wd.label,
+        ...dayPayload,
+      });
+    });
+
+    if (activeDaysCount === 0) {
+      setPlantillasErrorMsg('Este programa no contiene ejercicios para publicar.');
+      setTimeout(() => setPlantillasErrorMsg(''), 3500);
+      return;
+    }
+
+    const combinedText = normalizeExerciseText(allMuscles.join(' '));
+    let inferredFocus = String(prog.focusLabel || '').trim() || 'Hipertrofia';
+    if (inferredFocus === 'Importada' || !inferredFocus) {
+      inferredFocus = 'Hipertrofia';
+      if (/glute|femoral|cuadricep|pierna/.test(combinedText) && !/pecho|espalda/.test(combinedText)) {
+        inferredFocus = 'Glúteo y Pierna';
+      } else if (/pecho|espalda|hombro/.test(combinedText) && !/cuadricep|femoral/.test(combinedText)) {
+        inferredFocus = 'Tren Superior';
+      }
+    }
+    setShareRoutineError('');
+    setShareRoutineModalState({
+      routineType: 'weekly',
+      title: String(prog.name || `Plan ${activeDaysCount} Días`).trim(),
+      description: String(prog.notes || '').trim(),
+      focus: inferredFocus,
+      daysPerWeek: activeDaysCount,
+      payload: {
+        schedule: scheduleSnapshot,
+        days: serializedDays,
+      },
+    });
+  };
+
   const openShareWeeklyScheduleModal = () => {
     const scheduleSnapshot = {};
     let activeDaysCount = 0;
     const allMuscles = [];
+    const serializedDays = [];
     CUSTOM_WEEK_DAYS.forEach((wd) => {
       const assignedId = customWeekSchedule?.[wd.key];
       if (!assignedId || assignedId === 'rest') {
@@ -8769,25 +8863,17 @@ export default function MemberPortalPage({
       exList.forEach((ex) => {
         if (ex?.muscle_group) allMuscles.push(String(ex.muscle_group));
       });
-      scheduleSnapshot[wd.key] = {
+      const dayPayload = {
         name: foundTpl.name || wd.label,
         includeWarmupStretch: foundTpl.includeWarmupStretch !== false,
-        exercises: normalizeSupersetGroups(
-          exList.map((ex, idx) => ({
-            uid: ex.uid || `SRW-${wd.key}-${Date.now()}-${idx}`,
-            id: ex.id || undefined,
-            name: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
-            ejercicio: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
-            muscle_group: ex.muscle_group || 'General',
-            equipment_type: ex.equipment_type || 'Máquina',
-            animation_url: ex.animation_url || '',
-            series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
-            reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
-            descansoSeg: Number(ex.descansoSeg) || 90,
-            ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
-          }))
-        ),
+        exercises: serializeShareExercises(exList, `SRW-${wd.key}`),
       };
+      scheduleSnapshot[wd.key] = dayPayload;
+      serializedDays.push({
+        key: wd.key,
+        label: wd.label,
+        ...dayPayload,
+      });
     });
 
     if (activeDaysCount === 0) {
@@ -8812,6 +8898,7 @@ export default function MemberPortalPage({
       daysPerWeek: activeDaysCount,
       payload: {
         schedule: scheduleSnapshot,
+        days: serializedDays,
       },
     });
   };
@@ -8834,41 +8921,91 @@ export default function MemberPortalPage({
       }
     }
     setShareRoutineError('');
+    setPlantillasErrorMsg('');
     setIsPublishingSharedRoutine(true);
     try {
       const currentGymId = member?.gym_id || gymId || 'black-horse';
       const authorRole = isCoachMember ? 'coach' : 'member';
+      const authorIdVal = member?.id || sessionMemberId || null;
+      const authorAvatarVal = String(member?.fotoUrl || member?.photo_url || '').trim();
       const res = await publishSharedRoutineInCloud({
         gymId: currentGymId,
-        authorId: member?.id || sessionMemberId || null,
+        authorId: authorIdVal,
         authorName: member?.nombre || member?.name || 'Socio',
+        authorAvatar: authorAvatarVal,
         authorRole,
         routineType: shareRoutineModalState.routineType,
         title: cleanTitle,
         description: cleanDesc,
         focus: shareRoutineModalState.focus || 'Hipertrofia',
         daysPerWeek: shareRoutineModalState.daysPerWeek || 1,
-        payload: shareRoutineModalState.payload || {},
+        payload: {
+          ...(shareRoutineModalState.payload || {}),
+          memberId: authorIdVal,
+          authorAvatar: authorAvatarVal,
+        },
       });
       if (!res?.ok) {
-        setShareRoutineError(res?.message || 'No se pudo compartir tu rutina.');
+        const errTxt = res?.message || 'No se pudo compartir tu rutina en Comunidad.';
+        setShareRoutineError(errTxt);
+        setPlantillasErrorMsg(errTxt);
+        setTimeout(() => setPlantillasErrorMsg(''), 5000);
         return;
       }
+      const isWeeklyShared = shareRoutineModalState.routineType === 'weekly';
       if (res.data) {
-        setSharedRoutines((prev) => [res.data, ...prev]);
+        setSharedRoutines((prev) => [
+          res.data,
+          ...prev.filter((r) => String(r.id) !== String(res.data.id)),
+        ]);
       }
       setShareRoutineModalState(null);
       setPlantillasCatalogTab('explorar');
       setExplorarCatalogMode('comunidad');
-      setPlantillasToastMsg('¡Rutina compartida con la comunidad! ✓');
-      setTimeout(() => setPlantillasToastMsg(''), 4000);
+      await loadSharedRoutines();
+      setPlantillasToastMsg(
+        isWeeklyShared
+          ? 'Tu rutina semanal ya está visible en Comunidad ✓'
+          : 'Tu rutina ya está visible en Comunidad ✓'
+      );
+      setTimeout(() => setPlantillasToastMsg(''), 4500);
     } finally {
       setIsPublishingSharedRoutine(false);
     }
   };
 
-  const handleUseSharedRoutine = async (sharedItem) => {
+  const handleUnpublishSharedRoutine = async (sharedItem) => {
+    if (!sharedItem?.id || deletingSharedRoutineId) return;
+    setDeletingSharedRoutineId(String(sharedItem.id));
+    setPlantillasErrorMsg('');
+    try {
+      const currentGymId = member?.gym_id || gymId || 'black-horse';
+      const res = await deleteSharedRoutineInCloud(
+        sharedItem.id,
+        currentGymId,
+        member?.id || sessionMemberId || null
+      );
+      if (!res?.ok) {
+        setPlantillasErrorMsg(
+          res?.message || 'No se pudo quitar la rutina de Comunidad.'
+        );
+        setTimeout(() => setPlantillasErrorMsg(''), 5000);
+        return;
+      }
+      setSharedRoutines((prev) =>
+        prev.filter((r) => String(r.id) !== String(sharedItem.id))
+      );
+      setPlantillasToastMsg('✓ Rutina quitada de Comunidad');
+      setTimeout(() => setPlantillasToastMsg(''), 3500);
+      loadSharedRoutines().catch(() => {});
+    } finally {
+      setDeletingSharedRoutineId('');
+    }
+  };
+
+  const handleUseSharedRoutine = async (sharedItem, options = {}) => {
     if (!sharedItem || usingSharedRoutineId) return;
+    const saveOnly = Boolean(options?.saveOnly);
     setUsingSharedRoutineId(sharedItem.id);
     setPlantillasErrorMsg('');
     try {
@@ -8880,12 +9017,24 @@ export default function MemberPortalPage({
         normalizeSupersetGroups(
           (Array.isArray(rawList) ? rawList : []).map((rawEx, idx) => {
             const matched = resolveExerciseWithAliases(rawEx, catalog, null, prefixKey, idx);
+            const restSecs =
+              Number(rawEx?.restSeconds ?? rawEx?.descansoSeg ?? matched?.descansoSeg) || 90;
+            const cleanTech = String(
+              rawEx?.techniqueNote ?? rawEx?.techNote ?? rawEx?.notas ?? rawEx?.notes ?? ''
+            ).trim();
             return {
               ...matched,
               uid: `SH-${Date.now()}-${idx}`,
               series: Math.max(1, Math.min(10, Number(rawEx?.series ?? matched?.series ?? 4) || 4)),
               reps: String(rawEx?.reps || matched?.reps || '10–12 reps').trim(),
-              descansoSeg: Number(rawEx?.descansoSeg ?? matched?.descansoSeg ?? 90) || 90,
+              restSeconds: restSecs,
+              descansoSeg: restSecs,
+              ...(rawEx?.tempo ? { tempo: String(rawEx.tempo).trim() } : {}),
+              ...(rawEx?.dropset || rawEx?.drop_set ? { dropset: true } : {}),
+              ...(rawEx?.techniqueType ? { techniqueType: String(rawEx.techniqueType).trim() } : {}),
+              ...(cleanTech
+                ? { techniqueNote: cleanTech, techNote: cleanTech, notas: cleanTech, notes: cleanTech }
+                : {}),
               ...(rawEx?.supersetGroup ? { supersetGroup: String(rawEx.supersetGroup).trim() } : {}),
             };
           })
@@ -8893,23 +9042,37 @@ export default function MemberPortalPage({
 
       const routineType = String(sharedItem.routine_type || 'single').toLowerCase();
 
-      if (routineType === 'weekly' && sharedItem.payload?.schedule) {
+      if (routineType === 'weekly' && (sharedItem.payload?.schedule || Array.isArray(sharedItem.payload?.days))) {
         const incomingSchedule = sharedItem.payload.schedule || {};
         const progId = `sh-prog-${sharedItem.id}`;
         const orderedSharedDays = [];
-        CUSTOM_WEEK_DAYS.forEach((wd) => {
-          const dayObj = incomingSchedule?.[wd.key];
-          if (!dayObj || !Array.isArray(dayObj.exercises) || dayObj.exercises.length === 0) {
-            return;
-          }
-          orderedSharedDays.push({
-            key: wd.key,
-            label: wd.label,
-            name: String(dayObj.name || `${sharedItem.title} · ${wd.pill}`).trim(),
-            includeWarmupStretch: dayObj.includeWarmupStretch !== false,
-            exercises: resolveExList(dayObj.exercises, `${sharedItem.id}-${wd.key}`),
+        if (Array.isArray(sharedItem.payload?.days) && sharedItem.payload.days.length > 0) {
+          sharedItem.payload.days.forEach((dayObj, idx) => {
+            if (!dayObj || !Array.isArray(dayObj.exercises) || dayObj.exercises.length === 0) return;
+            const wd = CUSTOM_WEEK_DAYS[idx % CUSTOM_WEEK_DAYS.length];
+            orderedSharedDays.push({
+              key: dayObj.key || wd.key,
+              label: dayObj.label || wd.label,
+              name: String(dayObj.name || `${sharedItem.title} · ${wd.pill}`).trim(),
+              includeWarmupStretch: dayObj.includeWarmupStretch !== false,
+              exercises: resolveExList(dayObj.exercises, `${sharedItem.id}-${wd.key}`),
+            });
           });
-        });
+        } else {
+          CUSTOM_WEEK_DAYS.forEach((wd) => {
+            const dayObj = incomingSchedule?.[wd.key];
+            if (!dayObj || !Array.isArray(dayObj.exercises) || dayObj.exercises.length === 0) {
+              return;
+            }
+            orderedSharedDays.push({
+              key: wd.key,
+              label: wd.label,
+              name: String(dayObj.name || `${sharedItem.title} · ${wd.pill}`).trim(),
+              includeWarmupStretch: dayObj.includeWarmupStretch !== false,
+              exercises: resolveExList(dayObj.exercises, `${sharedItem.id}-${wd.key}`),
+            });
+          });
+        }
         if (orderedSharedDays.length === 0) {
           setPlantillasErrorMsg('Este programa compartido no contiene días con ejercicios.');
           return;
@@ -8934,36 +9097,41 @@ export default function MemberPortalPage({
               !(String(t.sourceSharedId || '') === String(sharedItem.id) && String(t.id || '').startsWith('tpl-sh-'))
           ),
         ];
-        const nextSchedule = buildSequentialWeekScheduleForProgram(progId, orderedSharedDays);
 
-        setActiveCustomTemplateId('');
-        applyTodayOverrideWorkout(null);
-        setActiveExerciseIdx(0);
-        setActiveSupersetPartIdx(0);
-        setEditingWeekDayKey('lun');
-        setWorkoutViewState('preview');
-        const saveRes = await persistRoutinePreferences({
-          nextTemplates,
-          nextSchedule,
-          nextUseCustomWeek: true,
-        });
-        const weeklyCloudDays = orderedSharedDays
-          .slice(0, CUSTOM_WEEK_DAYS.length)
-          .map((d, dIdx) => {
-            const wd = CUSTOM_WEEK_DAYS[dIdx];
-            return {
-              key: wd.key,
-              label: wd.label,
-              name: d.name || wd.label,
-              exercises: d.exercises,
-            };
+        let saveRes;
+        if (saveOnly) {
+          saveRes = await persistCustomTemplates(nextTemplates);
+        } else {
+          const nextSchedule = buildSequentialWeekScheduleForProgram(progId, orderedSharedDays);
+          setActiveCustomTemplateId('');
+          applyTodayOverrideWorkout(null);
+          setActiveExerciseIdx(0);
+          setActiveSupersetPartIdx(0);
+          setEditingWeekDayKey('lun');
+          setWorkoutViewState('preview');
+          saveRes = await persistRoutinePreferences({
+            nextTemplates,
+            nextSchedule,
+            nextUseCustomWeek: true,
           });
-        if (weeklyCloudDays.length > 0) {
-          await syncMemberRoutineAuditToCloud({
-            replaceFullSchedule: weeklyCloudDays,
-            summaryText: `Socio aplicó rutina compartida "${sharedItem.title}"`,
-            planTitle: sharedItem.title,
-          });
+          const weeklyCloudDays = orderedSharedDays
+            .slice(0, CUSTOM_WEEK_DAYS.length)
+            .map((d, dIdx) => {
+              const wd = CUSTOM_WEEK_DAYS[dIdx];
+              return {
+                key: wd.key,
+                label: wd.label,
+                name: d.name || wd.label,
+                exercises: d.exercises,
+              };
+            });
+          if (weeklyCloudDays.length > 0) {
+            await syncMemberRoutineAuditToCloud({
+              replaceFullSchedule: weeklyCloudDays,
+              summaryText: `Socio aplicó rutina compartida "${sharedItem.title}"`,
+              planTitle: sharedItem.title,
+            });
+          }
         }
         setSharedRoutines((prev) =>
           prev.map((r) =>
@@ -8977,7 +9145,9 @@ export default function MemberPortalPage({
         );
         if (saveRes?.ok) {
           setPlantillasToastMsg(
-            `✓ Plan "${sharedItem.title}" aplicado a Mi Semana y activado en Entrenar`
+            saveOnly
+              ? `✓ "${sharedItem.title}" guardada en Programas Semanales`
+              : `✓ Plan "${sharedItem.title}" aplicado a Mi Semana y activado en Entrenar`
           );
           setTimeout(() => setPlantillasToastMsg(''), 4500);
         }
@@ -9009,16 +9179,22 @@ export default function MemberPortalPage({
         incrementSharedRoutineCopyInCloud(sharedItem.id, sharedItem.copies_count || 0).catch(
           () => {}
         );
-        handleUseTemplateToday({
-          source: 'template',
-          key: `tpl:${clonedTpl.id}`,
-          templateId: clonedTpl.id,
-          dayKey: `tpl-${clonedTpl.id}`,
-          title: clonedTpl.name,
-          exercises: clonedTpl.exercises,
-        });
+        if (!saveOnly) {
+          handleUseTemplateToday({
+            source: 'template',
+            key: `tpl:${clonedTpl.id}`,
+            templateId: clonedTpl.id,
+            dayKey: `tpl-${clonedTpl.id}`,
+            title: clonedTpl.name,
+            exercises: clonedTpl.exercises,
+          });
+        }
         if (saveRes?.ok) {
-          setPlantillasToastMsg(`✓ "${clonedTpl.name}" guardada en Mis Rutinas y cargada para hoy`);
+          setPlantillasToastMsg(
+            saveOnly
+              ? `✓ "${clonedTpl.name}" guardada en Mis Rutinas`
+              : `✓ "${clonedTpl.name}" guardada en Mis Rutinas y cargada para hoy`
+          );
           setTimeout(() => setPlantillasToastMsg(''), 4000);
         }
       }
@@ -16870,6 +17046,7 @@ export default function MemberPortalPage({
                   <MemberTemplatesHub
                     tenantBrandName={tenantBrandName}
                     effectiveGymName={effectiveGymName}
+                    currentMemberId={member?.id || sessionMemberId || ''}
                     realTodayKey={realTodayKey}
                     todayISO={todayISO}
                     activeCustomWeekShortKey={activeCustomWeekShortKey}
@@ -16879,8 +17056,10 @@ export default function MemberPortalPage({
                     customWeekSchedule={customWeekSchedule}
                     readyGymTemplates={readyGymTemplates}
                     sharedRoutines={sharedRoutines}
+                    sharedRoutinesErrorMsg={sharedRoutinesErrorMsg}
                     isLoadingSharedRoutines={isLoadingSharedRoutines}
                     usingSharedRoutineId={usingSharedRoutineId}
+                    deletingSharedRoutineId={deletingSharedRoutineId}
                     machinesList={machinesList}
                     remoteExercises={remoteExercises}
                     isSavingTemplate={isSavingTemplate}
@@ -16971,6 +17150,7 @@ export default function MemberPortalPage({
                       });
                     }}
                     onShareWeeklySchedule={openShareWeeklyScheduleModal}
+                    onShareSavedProgram={openShareSavedProgramModal}
                     onShareCustomTemplate={openShareCustomRoutineModal}
                     onDeleteCustomTemplate={handleDeleteCustomTemplate}
                     onSaveCustomTemplates={persistCustomTemplates}
@@ -17007,6 +17187,8 @@ export default function MemberPortalPage({
                     onSaveWeeklyProgram={handleSaveWeeklyProgram}
                     onApplySavedWeeklyProgram={handleApplySavedWeeklyProgram}
                     onApplySharedWeekly={handleUseSharedRoutine}
+                    onSaveSharedWeekly={(sr) => handleUseSharedRoutine(sr, { saveOnly: true })}
+                    onDeleteSharedRoutine={handleUnpublishSharedRoutine}
                     onApplyCloudWeekly={handleApplyCloudWeeklyFromHub}
                     onUseSharedRoutine={handleUseSharedRoutine}
                     onImportSingleDayToWeek={handleImportSingleDayToWeekFromHub}

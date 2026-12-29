@@ -13065,6 +13065,7 @@ export async function publishSharedRoutineInCloud({
   gymId,
   authorId,
   authorName,
+  authorAvatar = '',
   authorRole = 'member',
   routineType = 'single',
   title,
@@ -13076,6 +13077,7 @@ export async function publishSharedRoutineInCloud({
   gymId?: string | null;
   authorId?: string | null;
   authorName?: string | null;
+  authorAvatar?: string | null;
   authorRole?: 'coach' | 'member' | string;
   routineType?: 'single' | 'weekly' | string;
   title: string;
@@ -13091,6 +13093,11 @@ export async function publishSharedRoutineInCloud({
   const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
   const cleanRole = String(authorRole || 'member').trim().toLowerCase() === 'coach' ? 'coach' : 'member';
   const cleanType = String(routineType || 'single').trim().toLowerCase() === 'weekly' ? 'weekly' : 'single';
+  const cleanAvatar = String(authorAvatar || '').trim();
+  const basePayload = payload && typeof payload === 'object' ? { ...payload } : {};
+  if (cleanAvatar && !basePayload.authorAvatar) {
+    basePayload.authorAvatar = cleanAvatar;
+  }
   const row = {
     id: ensureValidUuid(),
     gym_id: effectiveGymId,
@@ -13102,7 +13109,7 @@ export async function publishSharedRoutineInCloud({
     description: String(description || '').trim(),
     focus: String(focus || 'General').trim(),
     days_per_week: Math.max(1, Math.min(7, Math.round(Number(daysPerWeek) || 1))),
-    payload: payload && typeof payload === 'object' ? payload : {},
+    payload: basePayload,
     copies_count: 0,
     status: 'approved',
     created_at: new Date().toISOString(),
@@ -13114,13 +13121,73 @@ export async function publishSharedRoutineInCloud({
       .select()
       .single();
     if (error) {
-      return { ok: false, message: error.message || 'No se pudo compartir la rutina.' };
+      const msgLower = String(error.message || '').toLowerCase();
+      const isRls =
+        error.code === '42501' ||
+        msgLower.includes('row-level security') ||
+        msgLower.includes('permission denied');
+      return {
+        ok: false,
+        message: isRls
+          ? 'Permiso denegado en Supabase (RLS) al publicar en shared_routines. Pide al admin habilitar la política de inserción.'
+          : error.message || 'No se pudo compartir la rutina.',
+      };
     }
-    return { ok: true, data: data || row, message: '¡Rutina compartida con la comunidad! ✓' };
+    return { ok: true, data: data || row, message: 'Tu rutina ya está visible en Comunidad ✓' };
   } catch (err: any) {
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'Error compartiendo rutina en la nube.',
+    };
+  }
+}
+
+export async function deleteSharedRoutineInCloud(
+  routineId: string,
+  gymId = 'default',
+  authorId?: string | null
+): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(routineId || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID de rutina inválido para eliminar.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    let query = client
+      .from('shared_routines')
+      .delete()
+      .eq('id', cleanId)
+      .eq('gym_id', effectiveGymId);
+    const cleanAuthor = String(authorId || '').trim();
+    if (cleanAuthor) {
+      query = query.eq('author_id', cleanAuthor);
+    }
+    const { data, error } = await query.select('id');
+    if (error) {
+      const msgLower = String(error.message || '').toLowerCase();
+      const isRls =
+        error.code === '42501' ||
+        msgLower.includes('row-level security') ||
+        msgLower.includes('permission denied');
+      return {
+        ok: false,
+        message: isRls
+          ? 'Permiso denegado en Supabase (RLS) al quitar tu rutina de Comunidad.'
+          : error.message || 'No se pudo quitar la rutina de Comunidad.',
+      };
+    }
+    if (!Array.isArray(data) || data.length === 0) {
+      return {
+        ok: false,
+        message: 'No se pudo confirmar la eliminación en la nube (revisa permisos RLS de DELETE en shared_routines).',
+      };
+    }
+    return { ok: true, message: 'Rutina quitada de Comunidad ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error quitando rutina de Comunidad.',
     };
   }
 }

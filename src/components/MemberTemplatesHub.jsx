@@ -79,6 +79,7 @@ function normalizeWeekKeySafe(raw = '', dayLabel = '') {
 export default function MemberTemplatesHub({
   tenantBrandName = 'Black Horse',
   effectiveGymName = 'Black Horse',
+  currentMemberId = '',
   realTodayKey = 'lun',
   todayISO = '',
   activeCustomWeekShortKey = 'lun',
@@ -88,8 +89,10 @@ export default function MemberTemplatesHub({
   customWeekSchedule = {},
   readyGymTemplates = [],
   sharedRoutines = [],
+  sharedRoutinesErrorMsg = '',
   isLoadingSharedRoutines = false,
   usingSharedRoutineId = '',
+  deletingSharedRoutineId = '',
   machinesList = [],
   remoteExercises = [],
   isSavingTemplate = false,
@@ -124,6 +127,7 @@ export default function MemberTemplatesHub({
   onOpenEditTemplate,
   onOpenDayEditor,
   onShareWeeklySchedule,
+  onShareSavedProgram,
   onShareCustomTemplate,
   onDeleteCustomTemplate,
   onSaveCustomTemplates,
@@ -134,6 +138,8 @@ export default function MemberTemplatesHub({
   onSaveWeeklyProgram,
   onApplySavedWeeklyProgram,
   onApplySharedWeekly,
+  onSaveSharedWeekly,
+  onDeleteSharedRoutine,
   onApplyCloudWeekly,
   onUseSharedRoutine,
   onImportSingleDayToWeek,
@@ -1002,48 +1008,55 @@ export default function MemberTemplatesHub({
         <div className="space-y-4 animate-bh-tab">
           <section className="rounded-[26px] border border-white/[0.08] bg-[#121216] p-4 sm:p-5 space-y-4">
             {/* Header compacto */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
-                <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
-                  Mi Semana
-                </h2>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
+                  <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
+                    Mi Semana
+                  </h2>
+                </div>
+
                 <button
                   type="button"
-                  title="Compartir semana"
-                  aria-label="Compartir semana"
-                  onClick={onShareWeeklySchedule}
-                  className="h-7 w-7 rounded-full border border-white/[0.1] bg-[#18181D] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
+                  role="switch"
+                  aria-checked={useCustomWeek}
+                  onClick={onToggleUseCustomWeek}
+                  className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
+                    useCustomWeek
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                      : 'border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white'
+                  }`}
                 >
-                  <Share2 className="h-3.5 w-3.5 text-zinc-200" />
+                  <span>Usar en Entrenar</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                      useCustomWeek ? 'bg-emerald-500' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                        useCustomWeek ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={useCustomWeek}
-                onClick={onToggleUseCustomWeek}
-                className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
-                  useCustomWeek
-                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                    : 'border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white'
-                }`}
-              >
-                <span>Usar en Entrenar</span>
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                    useCustomWeek ? 'bg-emerald-500' : 'bg-zinc-700'
-                  }`}
+              {customWeekDays.some((wd) => {
+                const t = resolveDayAssignedTemplate(wd.key);
+                return Boolean(t && Array.isArray(t.exercises) && t.exercises.length > 0);
+              }) && (
+                <button
+                  type="button"
+                  onClick={onShareWeeklySchedule}
+                  className="w-full rounded-xl border border-white/[0.1] bg-[#18181D] hover:bg-white/[0.09] px-3 py-2 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
                 >
-                  <span
-                    className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                      useCustomWeek ? 'translate-x-3.5' : 'translate-x-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
+                  <Share2 className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
+                  <span>Publicar en Comunidad</span>
+                </button>
+              )}
             </div>
 
             {/* Tira superior interactiva de 7 días (L M M J V S D) */}
@@ -1409,15 +1422,57 @@ export default function MemberTemplatesHub({
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            aria-label="Eliminar programa"
-                            disabled={isSavingTemplate}
-                            onClick={() => onDeleteCustomTemplate?.(prog.id, prog.legacyItemIds)}
-                            className="h-8 w-8 rounded-full border border-white/[0.08] bg-[#18181D] text-zinc-400 hover:text-red-300 hover:border-red-500/35 flex items-center justify-center shrink-0 cursor-pointer transition"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="relative shrink-0">
+                            <button
+                              type="button"
+                              aria-label="Opciones del programa"
+                              onClick={() =>
+                                setOpenMenuTplId((prev) => (prev === prog.id ? null : prog.id))
+                              }
+                              className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <MoreVertical className="h-4 w-4" />
+                            </button>
+
+                            {openMenuTplId === prog.id && (
+                              <div className="absolute right-0 top-9 w-48 rounded-2xl border border-white/[0.12] bg-[#18181D] shadow-2xl py-1 z-20 animate-bh-pop">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuTplId(null);
+                                    onShareSavedProgram?.(prog);
+                                  }}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-100 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Share2 className="h-3.5 w-3.5 text-[#EF4444]" />
+                                  <span>Publicar en Comunidad</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuTplId(null);
+                                    openProgramViewer(prog, 'saved_program');
+                                  }}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-100 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Eye className="h-3.5 w-3.5 text-zinc-400" />
+                                  <span>Ver días</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingTemplate}
+                                  onClick={() => {
+                                    setOpenMenuTplId(null);
+                                    onDeleteCustomTemplate?.(prog.id, prog.legacyItemIds);
+                                  }}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                                  <span>Eliminar</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
@@ -1432,34 +1487,44 @@ export default function MemberTemplatesHub({
                           ))}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <div className="space-y-2 pt-0.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={isSavingTemplate}
+                              onClick={async () => {
+                                const res = await onApplySavedWeeklyProgram?.(prog);
+                                if (res?.ok !== false) {
+                                  setHubActionToast({
+                                    message: `✓ "${prog.name}" aplicado de Lun a ${
+                                      customWeekDays[Math.max(0, Math.min(progDays.length - 1, 6))]?.pill || 'Vie'
+                                    }`,
+                                    actionLabel: 'Ver en Mi Semana',
+                                    targetDayKey: 'lun',
+                                  });
+                                }
+                              }}
+                              className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(220,38,38,0.25)] transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5 stroke-[2.75] shrink-0" />
+                              <span>Aplicar toda la semana</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openProgramViewer(prog, 'saved_program')}
+                              className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-3 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5 shrink-0" />
+                              <span>Ver días</span>
+                            </button>
+                          </div>
                           <button
                             type="button"
-                            disabled={isSavingTemplate}
-                            onClick={async () => {
-                              const res = await onApplySavedWeeklyProgram?.(prog);
-                              if (res?.ok !== false) {
-                                setHubActionToast({
-                                  message: `✓ "${prog.name}" aplicado de Lun a ${
-                                    customWeekDays[Math.max(0, Math.min(progDays.length - 1, 6))]?.pill || 'Vie'
-                                  }`,
-                                  actionLabel: 'Ver en Mi Semana',
-                                  targetDayKey: 'lun',
-                                });
-                              }
-                            }}
-                            className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(220,38,38,0.25)] transition cursor-pointer disabled:opacity-50"
+                            onClick={() => onShareSavedProgram?.(prog)}
+                            className="w-full rounded-xl border border-white/[0.09] bg-[#18181D] hover:bg-white/[0.09] py-2 px-3 text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                           >
-                            <Check className="h-3.5 w-3.5 stroke-[2.75] shrink-0" />
-                            <span>Aplicar toda la semana</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openProgramViewer(prog, 'saved_program')}
-                            className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-3 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                          >
-                            <Eye className="h-3.5 w-3.5 shrink-0" />
-                            <span>Ver días</span>
+                            <Share2 className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
+                            <span>Publicar en Comunidad</span>
                           </button>
                         </div>
                       </div>
@@ -2173,6 +2238,15 @@ export default function MemberTemplatesHub({
                 </button>
               </div>
 
+              {sharedRoutinesErrorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-amber-500/40 bg-amber-500/12 px-3.5 py-2.5 text-xs font-semibold text-amber-200"
+                >
+                  ⚠️ {sharedRoutinesErrorMsg}
+                </div>
+              )}
+
               {isLoadingSharedRoutines && filteredSharedRoutines.length === 0 ? (
                 <div className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-6 text-center text-xs font-semibold text-zinc-400">
                   Cargando rutinas de la comunidad...
@@ -2199,10 +2273,40 @@ export default function MemberTemplatesHub({
                     const isWeekly = String(sr.routine_type || '').toLowerCase() === 'weekly';
                     const copies = Math.max(0, Number(sr.copies_count) || 0);
                     const daysNum = Math.max(1, Number(sr.days_per_week) || 1);
-                    const singleExCount = Array.isArray(sr.payload?.exercises)
-                      ? sr.payload.exercises.length
-                      : 0;
+                    const authorName = String(sr.author_name || 'Socio').trim() || 'Socio';
+                    const authorAvatar = String(
+                      sr.payload?.authorAvatar || sr.payload?.author_avatar || ''
+                    ).trim();
+                    const isMine =
+                      Boolean(currentMemberId) &&
+                      String(sr.author_id || '') === String(currentMemberId);
                     const isUsingThis = usingSharedRoutineId === sr.id;
+                    const isDeletingThis = deletingSharedRoutineId === sr.id;
+
+                    const weeklyDaysPreview = isWeekly
+                      ? customWeekDays
+                          .map((wd) => {
+                            const dObj = sr.payload?.schedule?.[wd.key];
+                            if (!dObj || !Array.isArray(dObj.exercises) || dObj.exercises.length === 0) {
+                              return null;
+                            }
+                            return {
+                              key: wd.key,
+                              pill: wd.pill,
+                              name: dObj.name || wd.label,
+                              exercises: dObj.exercises,
+                            };
+                          })
+                          .filter(Boolean)
+                      : [];
+                    const allSharedExs = isWeekly
+                      ? weeklyDaysPreview.flatMap((d) => d.exercises)
+                      : Array.isArray(sr.payload?.exercises)
+                      ? sr.payload.exercises
+                      : [];
+                    const muscleTags = computeMuscleDistributionPct
+                      ? computeMuscleDistributionPct(allSharedExs, sr.focus || sr.title || '').slice(0, 3)
+                      : [];
 
                     return (
                       <div
@@ -2211,30 +2315,55 @@ export default function MemberTemplatesHub({
                           isCoach ? 'border-amber-400/25' : 'border-white/[0.08]'
                         }`}
                       >
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${
-                                  isCoach
-                                    ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                                    : 'border-white/[0.12] bg-[#18181D] text-zinc-200'
-                                }`}
-                              >
-                                {isCoach ? 'COACH' : sr.author_name || 'SOCIO'}
-                              </span>
-                              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300 bh-tabular">
-                                {isWeekly ? `${daysNum} días/sem` : `${singleExCount} ej.`}
-                              </span>
-                              {sr.focus && (
-                                <span className="rounded-full border border-[#EF4444]/35 bg-[#DC2626]/12 px-2.5 py-0.5 text-[10px] font-bold text-red-200">
-                                  {sr.focus}
-                                </span>
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {authorAvatar ? (
+                                <img
+                                  src={authorAvatar}
+                                  alt={authorName}
+                                  className="h-7 w-7 rounded-full object-cover border border-white/15 shrink-0"
+                                />
+                              ) : (
+                                <div className="h-7 w-7 rounded-full border border-white/15 bg-[#18181D] text-[11px] font-black text-white flex items-center justify-center shrink-0">
+                                  {authorName.charAt(0).toUpperCase()}
+                                </div>
                               )}
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-zinc-200 truncate">
+                                  Publicado por <span className="text-white">{authorName}</span>
+                                </div>
+                              </div>
                             </div>
-                            <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
+                            <span className="text-[10px] font-semibold text-zinc-400 shrink-0 bh-tabular">
                               {copies} {copies === 1 ? 'uso' : 'usos'}
                             </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isCoach && (
+                              <span className="rounded-full border border-amber-400/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200">
+                                COACH
+                              </span>
+                            )}
+                            <span className="rounded-full border border-[#EF4444]/35 bg-[#DC2626]/12 px-2.5 py-0.5 text-[10px] font-black text-red-200 bh-tabular">
+                              {isWeekly
+                                ? `${weeklyDaysPreview.length || daysNum} días/sem`
+                                : `${allSharedExs.length} ej.`}
+                            </span>
+                            {sr.focus && (
+                              <span className="rounded-full border border-white/[0.08] bg-[#18181D] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200">
+                                {sr.focus}
+                              </span>
+                            )}
+                            {muscleTags.map((m) => (
+                              <span
+                                key={`${sr.id}-m-${m.muscle}`}
+                                className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-300"
+                              >
+                                {m.muscle}
+                              </span>
+                            ))}
                           </div>
 
                           <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words">
@@ -2246,30 +2375,94 @@ export default function MemberTemplatesHub({
                               {sr.description}
                             </p>
                           )}
+
+                          {weeklyDaysPreview.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {weeklyDaysPreview.map((d, dIdx) => (
+                                <span
+                                  key={`${sr.id}-dpv-${d.key}-${dIdx}`}
+                                  className="rounded-lg border border-white/[0.07] bg-[#18181D] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 leading-snug"
+                                >
+                                  <strong className="text-white font-mono mr-1">
+                                    {d.pill} / D{dIdx + 1}:
+                                  </strong>
+                                  {d.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={Boolean(usingSharedRoutineId)}
-                          onClick={() =>
-                            isWeekly
-                              ? openProgramViewer(sr, 'shared_weekly')
-                              : onUseSharedRoutine?.(sr)
-                          }
-                          className="w-full rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                        >
-                          {isWeekly ? (
-                            <>
-                              <Eye className="h-3.5 w-3.5 shrink-0" />
-                              <span>Ver programa →</span>
-                            </>
-                          ) : (
-                            <>
+                        {isWeekly ? (
+                          <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                                onClick={() => openProgramViewer(sr, 'shared_weekly')}
+                                className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-2.5 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                              >
+                                <Eye className="h-3.5 w-3.5 shrink-0" />
+                                <span>Ver días</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                                onClick={() => onSaveSharedWeekly?.(sr)}
+                                className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-2.5 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                              >
+                                <Plus className="h-3.5 w-3.5 shrink-0" />
+                                <span>Guardar en Mis Rutinas</span>
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                              onClick={() => onUseSharedRoutine?.(sr)}
+                              className="w-full rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(220,38,38,0.24)] transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5 stroke-[2.75] shrink-0" />
+                              <span>
+                                {isUsingThis ? 'Aplicando...' : 'Aplicar toda la semana'}
+                              </span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.06]">
+                            <button
+                              type="button"
+                              disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                              onClick={() => onSaveSharedWeekly?.(sr)}
+                              className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-2.5 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Plus className="h-3.5 w-3.5 shrink-0" />
+                              <span>Guardar en Mis Rutinas</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                              onClick={() => onUseSharedRoutine?.(sr)}
+                              className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                            >
                               <Check className="h-3.5 w-3.5 shrink-0" />
-                              <span>{isUsingThis ? 'Aplicando...' : 'Usar rutina'}</span>
-                            </>
-                          )}
-                        </button>
+                              <span>{isUsingThis ? 'Aplicando...' : 'Entrenar hoy'}</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {isMine && (
+                          <button
+                            type="button"
+                            disabled={Boolean(usingSharedRoutineId || deletingSharedRoutineId)}
+                            onClick={() => onDeleteSharedRoutine?.(sr)}
+                            className="w-full rounded-xl border border-red-500/30 bg-red-500/[0.08] hover:bg-red-500/15 py-2 px-3 text-[11px] font-bold text-red-200 inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {isDeletingThis ? 'Quitando...' : 'Quitar de Comunidad'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     );
                   })}
