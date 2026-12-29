@@ -363,6 +363,26 @@ export const PRELOADED_FALLBACK_MACHINES = [
     defaultRest: '60s',
   },
   {
+    key: 'mac-abductor-sentado',
+    name: 'Abductor en máquina',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Glúteos',
+    notes: 'Abre hacia afuera · Controla el regreso',
+    defaultSeries: '4',
+    defaultReps: '15',
+    defaultRest: '60s',
+  },
+  {
+    key: 'mac-aductor-sentado',
+    name: 'Aductor en máquina',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Aductores',
+    notes: 'Cierra hacia adentro · Aprieta al juntar',
+    defaultSeries: '4',
+    defaultReps: '15',
+    defaultRest: '60s',
+  },
+  {
     key: 'mac-caminadora-cardio',
     name: 'Caminadora / Remo Cardio',
     category: EXERCISE_GROUP_MACHINES,
@@ -476,6 +496,7 @@ function resolveMuscleGroupForItem(rawMuscle = '', name = '') {
   const direct = EXERCISE_MUSCLE_GROUPS.find((mg) => normalizeText(mg) === cleanRaw);
   if (direct) return direct;
   const hay = normalizeText(`${rawMuscle} ${name}`);
+  if (hay.includes('aductor') || hay.includes('aduccion')) return 'Aductores';
   if (hay.includes('femoral') || hay.includes('isquio') || hay.includes('peso muerto')) return 'Femoral';
   if (hay.includes('gluteo') || hay.includes('hip thrust') || hay.includes('abduccion') || hay.includes('patada')) {
     return 'Glúteos';
@@ -545,11 +566,15 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       : PRELOADED_102_EXERCISES;
 
   sourceExercises.forEach((ex, idx) => {
-    const name = String(ex.name || ex.nombre || 'Ejercicio').trim();
+    const rawName = String(ex.name || ex.nombre || 'Ejercicio').trim();
+    const isLegacyDualAbductor = /\babductor\s+dual\b/i.test(rawName);
+    const name = isLegacyDualAbductor ? 'Abductor en máquina' : rawName;
     const eqType = resolveEquipmentTypeForItem(ex.equipment_type, name);
-    const muscleGroup = resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
+    const muscleGroup = isLegacyDualAbductor
+      ? 'Glúteos'
+      : resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
     const group = mapEquipmentTypeToCatalogGroup(eqType);
-    const machineName = String(ex.machine_name || eqType).trim();
+    const machineName = String(isLegacyDualAbductor ? 'Abductor de Cadera Sentado' : ex.machine_name || eqType).trim();
     const entry = {
       key: `ex102-${ex.id || idx + 1}`,
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
@@ -561,7 +586,9 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       equipment_type: eqType,
       machine_name: machineName,
       name,
-      notes: String(ex.notes || '').trim(),
+      notes: isLegacyDualAbductor
+        ? 'Abre hacia afuera · Controla el regreso'
+        : String(ex.notes || '').trim(),
       quantity: null,
       defaultSeries: '4',
       defaultReps: /plancha|seg|min/i.test(`${name} ${ex.notes || ''}`) ? '45 seg' : '10-12',
@@ -586,9 +613,13 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
 
   activeRealMachines.forEach((m) => {
     const group = resolveCatalogGroupForMachine(m);
-    const name = String(m.name || m.nombre || 'Equipo').trim();
+    const rawName = String(m.name || m.nombre || 'Equipo').trim();
+    const isLegacyDualAbductor = /\babductor\s+dual\b/i.test(rawName);
+    const name = isLegacyDualAbductor ? 'Abductor en máquina' : rawName;
     const eqType = resolveEquipmentTypeForItem(m.equipment_type || m.category, name);
-    const muscleGroup = resolveMuscleGroupForItem(m.grupoMuscular || m.category, name);
+    const muscleGroup = isLegacyDualAbductor
+      ? 'Glúteos'
+      : resolveMuscleGroupForItem(m.grupoMuscular || m.category, name);
     const entry = {
       key: `db-${m.id || name}`,
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
@@ -600,7 +631,9 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       equipment_type: eqType,
       machine_name: name,
       name,
-      notes: String(m.notes || m.notas || '').trim(),
+      notes: isLegacyDualAbductor
+        ? 'Abre hacia afuera · Controla el regreso'
+        : String(m.notes || m.notas || '').trim(),
       quantity: Number(m.quantity ?? m.unidadesTotales ?? 1) || 1,
       defaultSeries: '4',
       defaultReps: /cardio|caminadora|bici|eliptica|escaladora/i.test(name) ? '15 min' : '12',

@@ -83,7 +83,7 @@ function matchesSelectorMuscleChip(muscle = '', name = '', chip = 'Todos') {
       );
     case 'Pierna':
       return (
-        /\b(pierna|cuadricep|femoral|isquio|pantorrilla|gemelo|sentadilla|prensa|zancada|desplante|hack|extension de pierna|extension de cuadricep|peso muerto rumano|aductor|peso muerto)\b/.test(
+        /\b(pierna|cuadricep|femoral|isquio|pantorrilla|gemelo|sentadilla|prensa|zancada|desplante|hack|extension de pierna|extension de cuadricep|peso muerto rumano|aductor[a-z]*|aduccion|peso muerto)\b/.test(
           text
         ) && !/\bbiceps\b/.test(text)
       );

@@ -404,6 +404,7 @@ export default function ExerciseViewerModal({
                 <div className="h-[280px] w-full rounded-xl overflow-hidden bg-[#07070A] flex items-center justify-center">
                   {visualMode === 'muscles' ? (
                     <ExerciseAnimationStage
+                      key={`stage-${clampedIdx}-${activePartIdx}-${stageExerciseProp?.name || 'ex'}`}
                       exercise={stageExerciseProp}
                       animationUrl={animUrl}
                       muscleGroup={canonicalMuscle}
@@ -412,6 +413,7 @@ export default function ExerciseViewerModal({
                     />
                   ) : (
                     <ExerciseMotionSVG
+                      key={`motion-${clampedIdx}-${activePartIdx}-${stageExerciseProp?.name || 'ex'}`}
                       exercise={stageExerciseProp}
                       paused={paused}
                       onTogglePause={() => setPaused((p) => !p)}

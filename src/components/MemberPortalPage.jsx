@@ -960,7 +960,12 @@ function resolveExerciseDisplayName(ex) {
   const candidates = [ex?.ejercicio, ex?.exercise_name, ex?.name, ex?.machine?.nombre];
   for (const candidate of candidates) {
     const clean = String(candidate || '').trim();
-    if (clean) return clean;
+    if (clean) {
+      if (/^abductor\s+dual(\s+en\s+m[aá]quina)?$/i.test(clean)) {
+        return 'Abductor en máquina';
+      }
+      return clean;
+    }
   }
   return 'Ejercicio';
 }
@@ -1788,7 +1793,28 @@ export default function MemberPortalPage({
     return remoteAccessLogs.length > 0 ? remoteAccessLogs : accessLogsList;
   }, [hasCloudPortal, accessLogsList, remoteAccessLogs]);
 
-  const [activeTab, setActiveTab] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
+  const MAIN_TAB_ORDER = { inicio: 0, rutinas: 1, comunidad: 2, perfil: 3, timer: 4 };
+  const [activeTab, setActiveTabRaw] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
+  const activeTabRef = useRef(initialTab);
+  const [tabSlideMeta, setTabSlideMeta] = useState({ dir: 'none', dist: 0 });
+  const setActiveTab = useCallback((nextOrUpdater) => {
+    const prevTab = activeTabRef.current;
+    const resolvedNext =
+      typeof nextOrUpdater === 'function' ? nextOrUpdater(prevTab) : nextOrUpdater;
+    const oldIdx = MAIN_TAB_ORDER[prevTab];
+    const newIdx = MAIN_TAB_ORDER[resolvedNext];
+    if (resolvedNext !== prevTab && oldIdx !== undefined && newIdx !== undefined) {
+      const delta = newIdx - oldIdx;
+      setTabSlideMeta({
+        dir: delta > 0 ? 'right' : delta < 0 ? 'left' : 'none',
+        dist: Math.abs(delta),
+      });
+    } else if (resolvedNext !== prevTab) {
+      setTabSlideMeta({ dir: 'none', dist: 0 });
+    }
+    activeTabRef.current = resolvedNext;
+    setActiveTabRaw(resolvedNext);
+  }, []);
   const [routineSubTab, setRoutineSubTab] = useState(() =>
     initialRoutineSubTab === 'progreso' || initialRoutineSubTab === 'peso' ? 'progreso' : 'hoy'
   ); // 'hoy' | 'progreso'
@@ -1848,7 +1874,31 @@ export default function MemberPortalPage({
   const [wallPageSize, setWallPageSize] = useState(10);
   const [activeReactionTrayPostId, setActiveReactionTrayPostId] = useState(null);
   const [detailPostId, setDetailPostId] = useState(null);
+  const savedWallScrollYRef = useRef(0);
   const detailCommentInputRef = useRef(null);
+
+  const openWallPostDetail = useCallback((postId) => {
+    if (typeof window !== 'undefined') {
+      savedWallScrollYRef.current = window.scrollY || window.pageYOffset || 0;
+    }
+    setDetailPostId(postId);
+  }, []);
+
+  const closeWallPostDetail = useCallback(() => {
+    const restoreY = Math.max(0, Number(savedWallScrollYRef.current) || 0);
+    setDetailPostId(null);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          try {
+            window.scrollTo({ top: restoreY, left: 0, behavior: 'auto' });
+          } catch {
+            window.scrollTo(0, restoreY);
+          }
+        });
+      });
+    }
+  }, []);
   const reactionHoldTimerRef = useRef(null);
   const reactionLongPressedRef = useRef(false);
   const [memberOwnPosts, setMemberOwnPosts] = useState([]);
@@ -3417,11 +3467,6 @@ export default function MemberPortalPage({
     }, 1000);
     return () => clearInterval(tick);
   }, [sessionStartedAt]);
-
-  useEffect(() => {
-    setActiveExerciseIdx(0);
-    setActiveSupersetPartIdx(0);
-  }, [selectedDayKey]);
   const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
   const [swUpdatePending, setSwUpdatePending] = useState(() =>
@@ -3477,6 +3522,10 @@ export default function MemberPortalPage({
   const lastSelfRoutineWriteAtRef = useRef(0);
   const [plantillasErrorMsg, setPlantillasErrorMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
+  useEffect(() => {
+    setActiveExerciseIdx(0);
+    setActiveSupersetPartIdx(0);
+  }, [selectedDayKey, activeCustomTemplateId, useCustomWeek, todayOverrideWorkout]);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
   const [todaySwapTab, setTodaySwapTab] = useState('week'); // 'week' | 'templates'
   const [exerciseVisualMode, setExerciseVisualMode] = useState('motion'); // 'motion' | 'muscles'
@@ -10742,8 +10791,16 @@ export default function MemberPortalPage({
       rankLadderModalOpen
   );
 
+  const prevRouteNavRef = useRef({ activeTab, routineSubTab, communityTabMode, workoutViewState });
   useEffect(() => {
-    if (hasModalBlockingScroll || typeof window === 'undefined') return;
+    const prev = prevRouteNavRef.current;
+    const navChanged =
+      prev.activeTab !== activeTab ||
+      prev.routineSubTab !== routineSubTab ||
+      prev.communityTabMode !== communityTabMode ||
+      prev.workoutViewState !== workoutViewState;
+    prevRouteNavRef.current = { activeTab, routineSubTab, communityTabMode, workoutViewState };
+    if (!navChanged || hasModalBlockingScroll || typeof window === 'undefined') return;
     try {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     } catch {
@@ -12290,7 +12347,7 @@ export default function MemberPortalPage({
               if (inDetail) {
                 detailCommentInputRef.current?.focus();
               } else {
-                setDetailPostId(meta.pid);
+                openWallPostDetail(meta.pid);
               }
             }}
             className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-300 hover:border-white/25 hover:text-white bh-press cursor-pointer"
@@ -12660,11 +12717,11 @@ export default function MemberPortalPage({
                       <div
                         role="button"
                         tabIndex={0}
-                        onClick={() => setDetailPostId(meta.pid)}
+                        onClick={() => openWallPostDetail(meta.pid)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setDetailPostId(meta.pid);
+                            openWallPostDetail(meta.pid);
                           }
                         }}
                         className="cursor-pointer focus:outline-none"
@@ -13216,7 +13273,20 @@ export default function MemberPortalPage({
           );
         })()}
 
-        <div key={activeTab} className="animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
+        <div
+          key={activeTab}
+          className={
+            tabSlideMeta.dir === 'right' && tabSlideMeta.dist >= 2
+              ? 'animate-[bhSlideInRightFar_140ms_cubic-bezier(0.22,1,0.36,1)_both]'
+              : tabSlideMeta.dir === 'right'
+              ? 'animate-[bhSlideInRightNear_180ms_cubic-bezier(0.22,1,0.36,1)_both]'
+              : tabSlideMeta.dir === 'left' && tabSlideMeta.dist >= 2
+              ? 'animate-[bhSlideInLeftFar_140ms_cubic-bezier(0.22,1,0.36,1)_both]'
+              : tabSlideMeta.dir === 'left'
+              ? 'animate-[bhSlideInLeftNear_180ms_cubic-bezier(0.22,1,0.36,1)_both]'
+              : 'animate-[bhFadeUp_0.22s_cubic-bezier(0.16,1,0.3,1)]'
+          }
+        >
         {/* ==================== TAB 1: INICIO V3.5 (CENTRO DE MANDO) ==================== */}
         {activeTab === 'inicio' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
@@ -14455,6 +14525,8 @@ export default function MemberPortalPage({
                               key={wd.key}
                               type="button"
                               onClick={() => {
+                                setActiveExerciseIdx(0);
+                                setActiveSupersetPartIdx(0);
                                 setActiveCustomTemplateId('');
                                 applyTodayOverrideWorkout(null);
                                 userPickedDayRef.current = true;
@@ -14494,6 +14566,8 @@ export default function MemberPortalPage({
                               key={d.dayKey}
                               type="button"
                               onClick={() => {
+                                setActiveExerciseIdx(0);
+                                setActiveSupersetPartIdx(0);
                                 setActiveCustomTemplateId('');
                                 applyTodayOverrideWorkout(null);
                                 userPickedDayRef.current = true;
@@ -16189,6 +16263,7 @@ export default function MemberPortalPage({
                                 <div className="rounded-2xl overflow-hidden flex items-center justify-center">
                                   {exerciseVisualMode === 'muscles' ? (
                                     <ExerciseAnimationStage
+                                      key={`focus-stage-${activeDayPlan?.dayKey || 'day'}-${safeIdx}-${safePartIdx}-${activeTargetName}`}
                                       exercise={stageExerciseProp}
                                       animationUrl={stageAnimationUrl}
                                       muscleGroup={canonicalMuscle}
@@ -16196,6 +16271,7 @@ export default function MemberPortalPage({
                                     />
                                   ) : (
                                     <ExerciseMotionSVG
+                                      key={`focus-motion-${activeDayPlan?.dayKey || 'day'}-${safeIdx}-${safePartIdx}-${activeTargetName}`}
                                       exercise={stageExerciseProp}
                                       paused={exerciseMotionPaused}
                                       onTogglePause={() => setExerciseMotionPaused((prev) => !prev)}
@@ -21788,7 +21864,7 @@ export default function MemberPortalPage({
               <button
                 type="button"
                 aria-label="Volver al muro"
-                onClick={() => setDetailPostId(null)}
+                onClick={closeWallPostDetail}
                 className="h-9 w-9 rounded-full hover:bg-white/[0.08] text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
               >
                 <ChevronLeft className="h-5 w-5" />

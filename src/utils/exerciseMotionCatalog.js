@@ -20,7 +20,8 @@ export const MOTION_ARCHETYPES = [
   { id: 'leg_extension', label: 'Extensión de cuádriceps', defaultTempo: 'Sube 1s · Baja 2s', defaultZone: 'Cuádriceps', cameraView: 'side' },
   { id: 'leg_curl', label: 'Curl femoral acostado', defaultTempo: 'Flexiona 1s · Baja 2s', defaultZone: 'Femoral', cameraView: 'side' },
   { id: 'seated_leg_curl', label: 'Curl femoral sentado', defaultTempo: 'Baja 1s · Sube 2s', defaultZone: 'Femoral', cameraView: 'side' },
-  { id: 'hip_abduction', label: 'Abducción / Aducción de cadera', defaultTempo: 'Abre 1s · Controla 2s', defaultZone: 'Glúteos', cameraView: 'front' },
+  { id: 'hip_abduction', label: 'Abductor en máquina', defaultTempo: 'Abre hacia afuera · Controla el regreso', defaultZone: 'Glúteos', cameraView: 'front' },
+  { id: 'hip_adduction', label: 'Aducción en máquina sentado', defaultTempo: 'Cierra hacia adentro · Aprieta al juntar', defaultZone: 'Aductores', cameraView: 'front' },
   { id: 'calf_raise', label: 'Pantorrilla parado en máquina / escalón', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
   { id: 'seated_calf_raise', label: 'Pantorrilla sentado (Costurera)', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
   { id: 'core_crunch', label: 'Abdomen / Plancha / Core', defaultTempo: 'Contrae 1s · Controla 2s', defaultZone: 'Abdomen', cameraView: 'side' },
@@ -109,6 +110,7 @@ function resolveEquipmentProp(exerciseObj, normalizedEquip, normalizedName) {
 }
 
 function resolveActiveZoneLabel(normalizedMuscle, archetypeMeta) {
+  if (/aductor/.test(normalizedMuscle)) return 'Aductores';
   if (/femoral|isquio|hamstring/.test(normalizedMuscle)) return 'Femoral';
   if (/gluteo|glute|cadera/.test(normalizedMuscle)) return 'Glúteos';
   if (/cuadricep|quad/.test(normalizedMuscle)) return 'Cuádriceps';
@@ -148,7 +150,10 @@ function detectArchetypeId(nName, nMuscle) {
   if (/\b(patada.*gluteo|patada trasera.*gluteo|gluteo kickback|kickback)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
     return 'glute_kickback';
   }
-  if (/\b(abductores|abductor|abduccion|aductores|aductor|aduccion|hip abduction|adduction)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
+  if (/\b(aductores|aductor|aduccion|hip adduction)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
+    return 'hip_adduction';
+  }
+  if (/\b(abductores|abductor|abduccion|hip abduction)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
     return 'hip_abduction';
   }
 
@@ -217,6 +222,7 @@ function detectArchetypeId(nName, nMuscle) {
   }
 
   // Fallbacks por grupo muscular
+  if (/aductor/.test(nMuscle)) return 'hip_adduction';
   if (/femoral|isquio|hamstring/.test(nMuscle)) return 'leg_curl';
   if (/gluteo|glute/.test(nMuscle)) return 'hip_thrust';
   if (/cuadricep|pierna|quad|leg/.test(nMuscle)) return 'squat';
@@ -248,7 +254,8 @@ const ARCHETYPE_EXECUTION_CUE = {
   leg_extension: 'Extiende firme · Baja controlado',
   leg_curl: 'Flexiona firme · Retorna suave',
   seated_leg_curl: 'Flexiona atrás · Controla subida',
-  hip_abduction: 'Abre controlado · Cierra suave',
+  hip_abduction: 'Abre hacia afuera · Controla el regreso',
+  hip_adduction: 'Cierra hacia adentro · Aprieta al juntar',
   calf_raise: 'Rango completo · Sube con control',
   seated_calf_raise: 'Rango completo · Sube con control',
   core_crunch: 'Exhala al contraer · Zona lumbar firme',

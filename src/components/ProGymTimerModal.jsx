@@ -150,7 +150,7 @@ export default function ProGymTimerModal({
       role="dialog"
       aria-modal="true"
       aria-label="Temporizador"
-      className="fixed inset-0 z-[120] bg-[#060609]/98 backdrop-blur-2xl flex flex-col text-white animate-[bhFadeUp_0.25s_cubic-bezier(0.16,1,0.3,1)]"
+      className="fixed inset-0 z-[120] bg-[#060609]/98 backdrop-blur-2xl flex flex-col text-white animate-[bhSlideInRightFar_140ms_cubic-bezier(0.22,1,0.3,1)_both]"
       style={{
         paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
         paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',

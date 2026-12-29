@@ -4,6 +4,7 @@ export const COACH_OSVALDO_WARMUP_NOTICE =
 export const EXERCISE_MUSCLE_GROUPS = [
   'Femoral',
   'Glúteos',
+  'Aductores',
   'Cuádriceps',
   'Pecho',
   'Espalda',
@@ -55,7 +56,7 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-012', 'Hip Thrust en máquina dedicada', 'Glúteos', 'Máquina', 'Máquina Hip Thrust', 'Empuje explosivo con talones'),
   ex('EX-013', 'Hip Thrust en máquina Smith', 'Glúteos', 'Smith', 'Máquina Smith + Banco', 'Retroversión pélvica arriba'),
   ex('EX-014', 'Patada de glúteo en polea baja', 'Glúteos', 'Polea', 'Polea Baja + Tobillera', 'Sin arquear lumbar'),
-  ex('EX-015', 'Abducción de cadera en máquina', 'Glúteos', 'Máquina', 'Abductor de Cadera', 'Glúteo medio firme'),
+  ex('EX-015', 'Abductor en máquina', 'Glúteos', 'Máquina', 'Abductor de Cadera Sentado', 'Abre hacia afuera · Controla el regreso'),
   ex('EX-016', 'Abducción lateral en polea baja', 'Glúteos', 'Polea', 'Polea Baja + Tobillera', 'Paso controlado'),
   ex('EX-017', 'Pull Through en polea baja con cuerda', 'Glúteos', 'Polea', 'Polea Baja + Cuerda', 'Bisagra profunda de cadera'),
   ex('EX-018', 'Puente de glúteo a una pierna', 'Glúteos', 'Peso Corporal', 'Peso Corporal / Colchoneta', 'Contracción pico arriba'),
@@ -159,4 +160,5 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-100', 'Elevación de talones con barra de pie', 'Pantorrilla', 'Barra', 'Barra Olímpica', 'Control arriba'),
   ex('EX-101', 'Elevación de talones unilateral con mancuerna', 'Pantorrilla', 'Mancuernas', 'Mancuernas + Step', 'Trabajo unilateral'),
   ex('EX-102', 'Elevación de talones a una pierna en escalón', 'Pantorrilla', 'Peso Corporal', 'Peso Corporal / Escalón', 'Rango completo'),
+  ex('EX-103', 'Aductor en máquina', 'Aductores', 'Máquina', 'Aductor de Cadera Sentado', 'Cierra hacia adentro · Aprieta al juntar'),
 ];

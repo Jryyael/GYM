@@ -369,7 +369,8 @@ export function resolvePatternKey(exName: string, muscleGroup: string): string {
   if (/curl femoral|femoral sentado|femoral acostado/.test(n)) return 'leg_curl';
   if (/peso muerto|rumano/.test(n)) return 'hip_hinge';
   if (/hip thrust|puente/.test(n)) return 'glute_thrust';
-  if (/abductor/.test(n)) return 'hip_abduction';
+  if (/aductor|aduccion/.test(n)) return 'hip_adduction';
+  if (/abductor|abduccion/.test(n)) return 'hip_abduction';
   if (/press (banca|plano).*barra|press plano/.test(n)) return 'chest_flat_press';
   if (/press inclinado/.test(n)) return 'chest_incline_press';
   if (/peck|apertura|cristo|crossover/.test(n)) return 'chest_fly';
