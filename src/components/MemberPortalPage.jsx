@@ -4556,6 +4556,154 @@ export default function MemberPortalPage({
   }, [member?.id, member?.estaturaCm, member?.pesoHistorial, member?.weight_history, member?.routine, remoteMeasurements, todayISO]);
 
   useEffect(() => {
+    if (!member?.id) return;
+    const cleanupKey = `bh_routine_cache_cleanup_v2_${member.id}`;
+    let alreadyDone = false;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        alreadyDone = window.localStorage.getItem(cleanupKey) === '1';
+      }
+    } catch {
+      // ignore
+    }
+    if (alreadyDone) return;
+
+    const isLegacyPhantomId = (rawId) => {
+      const id = String(rawId || '').trim();
+      if (!id) return false;
+      return id.startsWith('wp-') || id.startsWith('ready-');
+    };
+
+    const isLegacySingleSession = (tpl) => {
+      if (!tpl || typeof tpl !== 'object') return false;
+      const id = String(tpl.id || '').trim();
+      if (isLegacyPhantomId(id)) return true;
+      if (tpl.isWeeklyProgram || tpl.programGroupId || (Array.isArray(tpl.days) && tpl.days.length > 0)) {
+        return false;
+      }
+      return id.startsWith('tpl-') || id.startsWith('day-');
+    };
+
+    const rawTpls = Array.isArray(member?.routine?.customTemplates)
+      ? member.routine.customTemplates
+      : (() => {
+          try {
+            const raw = window?.localStorage?.getItem(`bh_custom_templates_${member.id}`);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        })();
+
+    const keptTpls = rawTpls.filter((tpl) => tpl && typeof tpl === 'object' && !isLegacySingleSession(tpl));
+    const removedIds = new Set(
+      rawTpls
+        .filter((tpl) => tpl && isLegacySingleSession(tpl) && tpl.id)
+        .map((tpl) => String(tpl.id))
+    );
+
+    const rawSchedule =
+      member?.routine?.customWeekSchedule &&
+      typeof member.routine.customWeekSchedule === 'object' &&
+      !Array.isArray(member.routine.customWeekSchedule)
+        ? { ...member.routine.customWeekSchedule }
+        : (() => {
+            try {
+              const raw = window?.localStorage?.getItem(`bh_custom_week_schedule_${member.id}`);
+              const parsed = raw ? JSON.parse(raw) : {};
+              return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+            } catch {
+              return {};
+            }
+          })();
+
+    let hadValidScheduleBefore = false;
+    let hasValidScheduleAfter = false;
+    Object.entries(rawSchedule).forEach(([wk, val]) => {
+      const assigned = String(val || '').trim();
+      if (!assigned || assigned === 'rest') return;
+      hadValidScheduleBefore = true;
+      if (isLegacyPhantomId(assigned) || removedIds.has(assigned)) {
+        delete rawSchedule[wk];
+        return;
+      }
+      const ownerId = assigned.includes('::') ? assigned.split('::')[0] : assigned;
+      const stillExists = keptTpls.some(
+        (t) =>
+          String(t.id || '') === ownerId ||
+          (Array.isArray(t.days) && t.days.some((d) => String(d?.originalTemplateId || '') === assigned))
+      );
+      if (stillExists) {
+        hasValidScheduleAfter = true;
+      } else {
+        delete rawSchedule[wk];
+      }
+    });
+
+    const shouldResetUseCustomWeek = !hasValidScheduleAfter;
+
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const overridePrefix = `bh_today_workout_override_${member.id}_`;
+        const keysToDelete = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith(overridePrefix)) keysToDelete.push(k);
+        }
+        keysToDelete.forEach((k) => window.localStorage.removeItem(k));
+
+        window.localStorage.setItem(`bh_custom_templates_${member.id}`, JSON.stringify(keptTpls));
+        window.localStorage.setItem(`bh_custom_week_schedule_${member.id}`, JSON.stringify(rawSchedule));
+        if (shouldResetUseCustomWeek) {
+          window.localStorage.setItem(`bh_use_custom_week_${member.id}`, 'false');
+        }
+        window.localStorage.setItem(cleanupKey, '1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (
+      removedIds.size > 0 ||
+      (hadValidScheduleBefore && !hasValidScheduleAfter) ||
+      (shouldResetUseCustomWeek && member?.routine?.useCustomWeek === true)
+    ) {
+      const nextBaseRoutine = {
+        ...(member?.routine && typeof member.routine === 'object' ? member.routine : {}),
+        customWeekSchedule: rawSchedule,
+        ...(shouldResetUseCustomWeek ? { useCustomWeek: false } : {}),
+      };
+      const nextRoutine = {
+        ...nextBaseRoutine,
+        customTemplates: keptTpls,
+      };
+      setCustomTemplates(keptTpls);
+      setCustomWeekSchedule(rawSchedule);
+      if (shouldResetUseCustomWeek) setUseCustomWeek(false);
+      setTodayOverrideWorkout(null);
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(rawMember || member),
+        routine: nextRoutine,
+      });
+      if (nextMember) {
+        setRemoteMember(nextMember);
+        if (portalSession) {
+          savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+        }
+      }
+      if (hasCloudPortal) {
+        saveMemberCustomTemplatesInCloud({
+          memberId: member.id,
+          gymId: member?.gym_id || gymId,
+          existingRoutine: nextBaseRoutine,
+          customTemplates: keptTpls,
+        }).catch(() => {});
+      }
+    }
+  }, [member?.id, gymId]);
+
+  useEffect(() => {
     if (!member?.id) {
       setCustomTemplates([]);
       setCustomWeekSchedule({});
@@ -6412,6 +6560,7 @@ export default function MemberPortalPage({
       gender: resolvedGender,
       experienceLevel: athleticProfile.experienceLevel,
       subGoal: athleticProfile.subGoal,
+      objetivo: rawMember?.objetivo,
       daysPerWeek: Number(rawMember?.diasPorSemana) || undefined,
     });
     if (matchedMaster) return matchedMaster;
@@ -6438,6 +6587,11 @@ export default function MemberPortalPage({
 
   const hasLiveAutoRpcData = Boolean(
     !personalCoachRoutine &&
+      !(
+        generalFallbackTemplate &&
+        Array.isArray(generalFallbackTemplate.days) &&
+        generalFallbackTemplate.days.length > 0
+      ) &&
       rawMember?.id &&
       rpcAutoRoutineState.memberId === rawMember.id &&
       rpcAutoRoutineState.dateISO === todayISO &&
@@ -6592,15 +6746,18 @@ export default function MemberPortalPage({
             is_active: !isMachineRowInMaintenance(mc),
           }));
 
-    // Prioridad 2: Motor vivo de 3 capas (`rpc_generate_daily_routine` con `fromLiveRpc: true`)
+    // Prioridad 2: Plantilla semanal real en Supabase (`is_general = true`) seleccionada por sexo y objetivo
+    if (hasGeneralFallback) {
+      return adaptTemplateDaysForLevel({
+        template: generalFallbackTemplate,
+        athleticProfile,
+        machines: machinesList,
+      });
+    }
+
+    // Prioridad 3 (solo si no existe plantilla real en Supabase): Motor vivo o generador local
     if (hasLiveAutoRpcData) {
-      const adaptedFallbackDays = hasGeneralFallback
-        ? adaptTemplateDaysForLevel({
-            template: generalFallbackTemplate,
-            athleticProfile,
-            machines: machinesList,
-          })
-        : [];
+      const adaptedFallbackDays = [];
       return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
         if (dayKey === todayKey) {
           return {
@@ -6640,15 +6797,6 @@ export default function MemberPortalPage({
           machines: machinesList,
           athleticProfile,
         });
-      });
-    }
-
-    // Prioridad 3 (solo fallback offline/error): plantilla general (`is_general = true`) o motor local
-    if (hasGeneralFallback) {
-      return adaptTemplateDaysForLevel({
-        template: generalFallbackTemplate,
-        athleticProfile,
-        machines: machinesList,
       });
     }
 
@@ -8492,10 +8640,11 @@ export default function MemberPortalPage({
 
       setIsSavingTemplate(true);
       try {
-        const progId = `imp-prog-${Date.now()}`;
+        const progId = templateModalState.programGroupId || `imp-prog-${Date.now()}`;
         const cleanNotes = String(templateModalState.notes || '').trim();
         const programEntry = {
           id: progId,
+          programGroupId: progId,
           isWeeklyProgram: true,
           focusLabel: 'Importada',
           daysPerWeek: normalizedDays.length,
@@ -8505,7 +8654,15 @@ export default function MemberPortalPage({
           updatedAt: new Date().toISOString(),
           days: normalizedDays,
         };
-        const nextList = [programEntry, ...customTemplates];
+        const nextList = [
+          programEntry,
+          ...customTemplates.filter(
+            (t) =>
+              t &&
+              String(t.id || '') !== progId &&
+              String(t.programGroupId || '') !== progId
+          ),
+        ];
         const applyToWeek = Boolean(templateModalState.applyToWeekOnSave);
         let saveRes;
         let cloudRes = { ok: false };
@@ -8559,36 +8716,96 @@ export default function MemberPortalPage({
     setIsSavingTemplate(true);
     try {
       const normalizedExs = serializeBuilderExercises(validExercises);
-      const tplId =
-        templateModalState.mode === 'edit' && templateModalState.id
-          ? templateModalState.id
-          : `tpl-${Date.now()}`;
+      const assignDayKey = templateModalState.assignToWeekDayKey || '';
+      const targetDayMeta =
+        CUSTOM_WEEK_DAYS.find((d) => d.key === (assignDayKey || 'lun')) || CUSTOM_WEEK_DAYS[0];
       const cleanCoachNotes = String(templateModalState.notes || '').trim();
-      const nextItem = {
-        id: tplId,
+      const requestedGroupId = String(templateModalState.programGroupId || '').trim();
+      const existingOwnerProg =
+        (requestedGroupId
+          ? customTemplates.find(
+              (t) =>
+                t &&
+                t.isWeeklyProgram &&
+                (String(t.id || '') === requestedGroupId ||
+                  String(t.programGroupId || '') === requestedGroupId)
+            )
+          : null) ||
+        (templateModalState.mode === 'edit' && templateModalState.id
+          ? customTemplates.find(
+              (t) =>
+                t &&
+                t.isWeeklyProgram &&
+                String(t.id || '') === String(templateModalState.id)
+            )
+          : null);
+
+      const progId = existingOwnerProg?.id || requestedGroupId || `prog-${Date.now()}`;
+      const dayKeyInProg = targetDayMeta.key;
+      const updatedDayEntry = {
+        key: dayKeyInProg,
+        label: targetDayMeta.label,
         name: cleanName,
         includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
-        ...(cleanCoachNotes ? { notes: cleanCoachNotes } : {}),
-        updatedAt: new Date().toISOString(),
         exercises: normalizedExs,
       };
-      const existsIdx = customTemplates.findIndex((t) => String(t.id) === String(tplId));
+
+      let nextProgramEntry;
+      if (existingOwnerProg && Array.isArray(existingOwnerProg.days) && existingOwnerProg.days.length > 0) {
+        const hasDaySlot = existingOwnerProg.days.some(
+          (d) => String(d?.key || '') === dayKeyInProg
+        );
+        const mergedDays = hasDaySlot
+          ? existingOwnerProg.days.map((d) =>
+              String(d?.key || '') === dayKeyInProg ? { ...d, ...updatedDayEntry } : d
+            )
+          : [...existingOwnerProg.days, updatedDayEntry];
+        nextProgramEntry = {
+          ...existingOwnerProg,
+          programGroupId: existingOwnerProg.programGroupId || progId,
+          isWeeklyProgram: true,
+          daysPerWeek: mergedDays.length,
+          ...(cleanCoachNotes ? { notes: cleanCoachNotes } : {}),
+          updatedAt: new Date().toISOString(),
+          days: mergedDays,
+        };
+      } else {
+        nextProgramEntry = {
+          id: progId,
+          programGroupId: progId,
+          isWeeklyProgram: true,
+          focusLabel: assignDayKey ? 'Programa personal' : 'Programa',
+          daysPerWeek: 1,
+          name: cleanName,
+          includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
+          ...(cleanCoachNotes ? { notes: cleanCoachNotes } : {}),
+          updatedAt: new Date().toISOString(),
+          days: [updatedDayEntry],
+        };
+      }
+
+      const existsIdx = customTemplates.findIndex((t) => String(t.id) === String(progId));
       const nextList =
         existsIdx >= 0
-          ? customTemplates.map((t, idx) => (idx === existsIdx ? nextItem : t))
-          : [nextItem, ...customTemplates];
-      const assignDayKey = templateModalState.assignToWeekDayKey || '';
+          ? customTemplates.map((t, idx) => (idx === existsIdx ? nextProgramEntry : t))
+          : [nextProgramEntry, ...customTemplates];
+
+      const scheduleRefId = `${progId}::${dayKeyInProg}`;
+      const applyToWeek = Boolean(assignDayKey || templateModalState.applyToWeekOnSave);
       const assignedWeekKeys = assignDayKey
         ? [assignDayKey]
-        : CUSTOM_WEEK_DAYS.filter(
-            (wd) => String(customWeekSchedule?.[wd.key] || '') === String(nextItem.id)
-          ).map((wd) => wd.key);
+        : applyToWeek
+        ? [dayKeyInProg]
+        : CUSTOM_WEEK_DAYS.filter((wd) => {
+            const val = String(customWeekSchedule?.[wd.key] || '');
+            return val === scheduleRefId || val === String(templateModalState.id || '');
+          }).map((wd) => wd.key);
 
       let saveRes;
-      if (assignDayKey) {
+      if (applyToWeek) {
         const nextSched = {
           ...(customWeekSchedule || {}),
-          [assignDayKey]: nextItem.id,
+          [dayKeyInProg]: scheduleRefId,
         };
         setActiveCustomTemplateId('');
         applyTodayOverrideWorkout(null);
@@ -8606,23 +8823,21 @@ export default function MemberPortalPage({
         const updatedDaysMap = {};
         assignedWeekKeys.forEach((wk) => {
           updatedDaysMap[wk] = {
-            name: nextItem.name,
-            focus: nextItem.name,
-            exercises: nextItem.exercises,
+            name: cleanName,
+            focus: cleanName,
+            exercises: normalizedExs,
           };
         });
         cloudAuditRes = await syncMemberRoutineAuditToCloud({
           updatedDaysMap,
           summaryText: assignDayKey
-            ? `Socio editó "${nextItem.name}" en ${
-                CUSTOM_WEEK_DAYS.find((d) => d.key === assignDayKey)?.label || assignDayKey
-              } desde /mi-gym`
-            : `Socio actualizó "${nextItem.name}" en Mi Semana desde /mi-gym`,
+            ? `Socio editó "${cleanName}" en ${targetDayMeta.label} desde /mi-gym`
+            : `Socio actualizó "${cleanName}" en Mi Semana desde /mi-gym`,
         });
       }
 
       if (saveRes?.ok || cloudAuditRes?.ok) {
-        setPlantillasToastMsg(`✓ "${cleanName}" guardada en la nube`);
+        setPlantillasToastMsg(`✓ Programa "${cleanName}" guardado en la nube`);
         setTimeout(() => setPlantillasToastMsg(''), 3500);
       }
       setTemplateModalState(null);
@@ -8666,6 +8881,7 @@ export default function MemberPortalPage({
       ).trim();
       const programEntry = {
         id: progId,
+        programGroupId: progId,
         isWeeklyProgram: true,
         focusLabel: 'Importada',
         daysPerWeek: importedDays.length,
@@ -8987,6 +9203,7 @@ export default function MemberPortalPage({
       const progId = `cl-prog-${id}`;
       const progEntry = {
         id: progId,
+        programGroupId: progId,
         isWeeklyProgram: true,
         sourceCloudId: id,
         focusLabel,
@@ -9033,6 +9250,7 @@ export default function MemberPortalPage({
     if (cleanDays.length === 0) return;
     const progEntry = {
       id: progId,
+      programGroupId: progId,
       isWeeklyProgram: true,
       sourceCloudId: id,
       focusLabel: 'Gym',
@@ -9085,21 +9303,34 @@ export default function MemberPortalPage({
     if (!dayObj || !targetWeekKey) return { ok: false };
     const targetMeta =
       CUSTOM_WEEK_DAYS.find((w) => w.key === targetWeekKey) || CUSTOM_WEEK_DAYS[0];
-    const tplId = `day-${Date.now()}-${targetMeta.key}`;
-    const clonedTpl = {
-      id: tplId,
-      name: dayObj.name || `${dayObj.label} (${programTitle})`,
+    const progId = `prog-imp-${Date.now()}-${targetMeta.key}`;
+    const cleanDayName = dayObj.name || `${dayObj.label} (${programTitle})`;
+    const importedExercises = (Array.isArray(dayObj.exercises) ? dayObj.exercises : []).map((ex, idx) => ({
+      ...ex,
+      uid: ex?.uid || `EX-1D-${Date.now()}-${idx}`,
+    }));
+    const dayEntry = {
+      key: targetMeta.key,
+      label: targetMeta.label,
+      name: cleanDayName,
+      includeWarmupStretch: true,
+      exercises: importedExercises,
+    };
+    const clonedProg = {
+      id: progId,
+      programGroupId: progId,
+      isWeeklyProgram: true,
+      focusLabel: programTitle || 'Programa personal',
+      daysPerWeek: 1,
+      name: cleanDayName,
       includeWarmupStretch: true,
       updatedAt: new Date().toISOString(),
-      exercises: (Array.isArray(dayObj.exercises) ? dayObj.exercises : []).map((ex, idx) => ({
-        ...ex,
-        uid: ex?.uid || `EX-1D-${Date.now()}-${idx}`,
-      })),
+      days: [dayEntry],
     };
-    const nextTemplates = [clonedTpl, ...customTemplates];
+    const nextTemplates = [clonedProg, ...customTemplates];
     const nextSchedule = {
       ...(customWeekSchedule || {}),
-      [targetMeta.key]: tplId,
+      [targetMeta.key]: `${progId}::${targetMeta.key}`,
     };
     setActiveCustomTemplateId('');
     applyTodayOverrideWorkout(null);
@@ -9115,7 +9346,7 @@ export default function MemberPortalPage({
         nextUseCustomWeek: true,
       }),
       syncMemberRoutineAuditToCloud({
-        updatedDaysMap: { [targetMeta.key]: clonedTpl },
+        updatedDaysMap: { [targetMeta.key]: dayEntry },
         summaryText,
       }),
     ]);
@@ -18523,6 +18754,8 @@ export default function MemberPortalPage({
                       setTemplateModalState({
                         mode: 'create',
                         id: '',
+                        programGroupId: `prog-${Date.now()}`,
+                        isWeeklyProgram: true,
                         name: '',
                         searchQuery: '',
                         muscleFilter: 'Todos',
@@ -18536,6 +18769,8 @@ export default function MemberPortalPage({
                       setTemplateModalState({
                         mode: 'edit',
                         id: tpl.id,
+                        programGroupId: tpl.programGroupId || tpl.id || `prog-${Date.now()}`,
+                        isWeeklyProgram: true,
                         name: tpl.name || '',
                         notes: tpl.notes || '',
                         searchQuery: '',
@@ -18547,15 +18782,24 @@ export default function MemberPortalPage({
                     }}
                     onOpenDayEditor={(dayMeta, dayTpl) => {
                       const exArr = Array.isArray(dayTpl?.exercises) ? dayTpl.exercises : [];
+                      const dayTplIdStr = String(dayTpl?.id || '');
+                      const ownerProgId = dayTplIdStr.includes('::') ? dayTplIdStr.split('::')[0] : '';
                       const owner = dayTpl
-                        ? customTemplates.find((t) => String(t.id) === String(dayTpl.id))
+                        ? customTemplates.find(
+                            (t) =>
+                              String(t.id) === dayTplIdStr ||
+                              (ownerProgId && String(t.id) === ownerProgId)
+                          )
                         : null;
                       setTemplateModalState({
                         mode: owner ? 'edit' : 'create',
                         id: owner?.id || '',
+                        programGroupId: owner?.programGroupId || owner?.id || `prog-${Date.now()}`,
+                        isWeeklyProgram: true,
                         name:
+                          (dayTpl ? dayTpl.name : '') ||
                           owner?.name ||
-                          (dayTpl ? `${dayTpl.name} (${dayMeta.label})` : `Rutina ${dayMeta.label}`),
+                          `Rutina ${dayMeta.label}`,
                         notes: owner?.notes || '',
                         searchQuery: '',
                         muscleFilter: 'Todos',

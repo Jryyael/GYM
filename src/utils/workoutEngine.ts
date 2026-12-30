@@ -20,6 +20,92 @@ export type SubGoalType =
   | 'endurance_cardio';
 export type InjuryZone = 'none' | 'shoulder' | 'knee' | 'lower_back' | 'wrist_elbow';
 export type InjurySeverity = 'none' | 'mild' | 'recovery' | 'acute';
+export type RoutineTargetGender = 'unisex' | 'mujer' | 'hombre';
+export type RoutineGoalKey = 'general' | 'hypertrophy' | 'fat_loss' | 'strength' | 'endurance';
+
+export const ROUTINE_TARGET_GENDER_OPTIONS: Array<{ value: RoutineTargetGender; label: string }> = [
+  { value: 'unisex', label: 'Unisex (Todos)' },
+  { value: 'mujer', label: 'Mujer' },
+  { value: 'hombre', label: 'Hombre' },
+];
+
+export const ROUTINE_GOAL_OPTIONS: Array<{ value: RoutineGoalKey; label: string }> = [
+  { value: 'general', label: 'General (Todos)' },
+  { value: 'hypertrophy', label: 'Ganar masa / Hipertrofia' },
+  { value: 'fat_loss', label: 'Pérdida de grasa' },
+  { value: 'strength', label: 'Fuerza' },
+  { value: 'endurance', label: 'Resistencia / Acondicionamiento' },
+];
+
+function stripAccentsLower(raw?: unknown): string {
+  return String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function normalizeRoutineTargetGender(raw?: unknown): RoutineTargetGender {
+  const n = stripAccentsLower(raw);
+  if (!n || n === 'unisex' || n === 'general' || n === 'todos' || n === 'todas' || n === 'ambos' || n === 'mixto' || n === 'mixta') {
+    return 'unisex';
+  }
+  if (/^(mujer|mujeres|female|femenin[oa]|dama|damas|f)$/.test(n) || /\bmujer(es)?\b|\bfemenin[oa]\b/.test(n)) {
+    return 'mujer';
+  }
+  if (/^(hombre|hombres|male|masculin[oa]|caballero|caballeros|m)$/.test(n) || /\bhombre(s)?\b|\bmasculin[oa]\b/.test(n)) {
+    return 'hombre';
+  }
+  return 'unisex';
+}
+
+export function normalizeRoutineGoalKey(raw?: unknown): RoutineGoalKey {
+  const n = stripAccentsLower(raw);
+  if (!n || n === 'general' || n === 'todos' || n === 'todas') return 'general';
+  if (n === 'fat_loss' || n === 'recomposition' || n.includes('grasa') || n.includes('defin') || n.includes('recomp')) {
+    return 'fat_loss';
+  }
+  if (
+    n === 'strength' ||
+    n === 'max_strength' ||
+    n === 'explosive_strength' ||
+    n.includes('fuerza') ||
+    n.includes('explos')
+  ) {
+    return 'strength';
+  }
+  if (
+    n === 'endurance' ||
+    n === 'endurance_cardio' ||
+    n === 'team_sports' ||
+    n.includes('resist') ||
+    n.includes('acondicion') ||
+    n.includes('cardio') ||
+    n.includes('deport')
+  ) {
+    return 'endurance';
+  }
+  if (
+    n === 'hypertrophy' ||
+    n === 'bodybuilding' ||
+    n.includes('hipertrof') ||
+    n.includes('masa') ||
+    n.includes('muscul')
+  ) {
+    return 'hypertrophy';
+  }
+  return 'general';
+}
+
+export function getRoutineTargetGenderLabel(raw?: unknown): string {
+  const key = normalizeRoutineTargetGender(raw);
+  return ROUTINE_TARGET_GENDER_OPTIONS.find((o) => o.value === key)?.label || 'Unisex (Todos)';
+}
+
+export function getRoutineGoalLabel(raw?: unknown): string {
+  const key = normalizeRoutineGoalKey(raw);
+  return ROUTINE_GOAL_OPTIONS.find((o) => o.value === key)?.label || 'General (Todos)';
+}
 
 export interface GymExerciseRow {
   id: string | number;
@@ -1175,89 +1261,97 @@ export function selectOsvaldoMasterTemplate({
   gender = 'hombre',
   experienceLevel = 'intermediate',
   subGoal = 'hypertrophy',
+  objetivo = '',
   daysPerWeek,
 }: {
   routines?: Record<string, any>[];
   gender?: string;
   experienceLevel?: ExperienceLevel;
   subGoal?: SubGoalType;
+  objetivo?: string;
   daysPerWeek?: number;
 }): Record<string, any> | null {
   const generals = (Array.isArray(routines) ? routines : []).filter(
-    (r) => r && Boolean(r.is_general) && Array.isArray(r.days_config || r.days) && (r.days_config || r.days).length > 0
+    (r) =>
+      r &&
+      Boolean(r.is_general) &&
+      Array.isArray(r.days_config || r.days) &&
+      (r.days_config || r.days).length > 0
   );
   if (generals.length === 0) return null;
 
-  const isMujer = /mujer|fem|^\s*f\s*$/i.test(String(gender || ''));
-  const wantRecomp = subGoal === 'recomposition' || subGoal === 'fat_loss';
+  const memberGender: 'mujer' | 'hombre' = /mujer|fem|^\s*f\s*$/i.test(String(gender || ''))
+    ? 'mujer'
+    : 'hombre';
+  const memberGoal = normalizeRoutineGoalKey(subGoal || objetivo || 'hypertrophy');
+  const wantRecomp = memberGoal === 'fat_loss' || subGoal === 'recomposition';
 
   const scored = generals.map((rt, idx) => {
+    const tplGender = normalizeRoutineTargetGender(
+      rt.target_gender ?? rt.targetGender ?? rt.gender ?? rt.sexo
+    );
+    const tplGoal = normalizeRoutineGoalKey(rt.goal ?? rt.objetivo);
     const meta = normText(`${rt.title || ''} ${rt.methodology || ''} ${rt.goal || ''}`);
-    const isOsvaldo = /osvaldo/i.test(String(rt.assigned_by_name || rt.coach_name || ''));
-    const isBlackHorse = String(rt.gym_id || '').toLowerCase() === 'black-horse';
     const dpw = Number(rt.days_per_week || (rt.days_config || rt.days || []).length || 4);
 
-    const hasMujer = /\bmujer\b/.test(meta);
-    const hasHombre = /\bhombre\b/.test(meta);
-    const isUnisex = /\bgeneral\b/.test(meta) || (hasMujer && hasHombre) || (!hasMujer && !hasHombre);
-
+    // Cascada estricta por sexo y objetivo (sin bonos hardcodeados de marca o coach)
     let score = 0;
-    if (isOsvaldo) score += 200;
-    if (isBlackHorse) score += 120;
-    if (!isOsvaldo && !isBlackHorse) score -= 250;
-
-    // Género estricto
-    if (isMujer) {
-      if (hasMujer && !hasHombre) score += 90;
-      else if (isUnisex) score += 45;
-      else if (hasHombre) score -= 180;
+    if (tplGender === memberGender && memberGoal !== 'general' && tplGoal === memberGoal) {
+      score = 4000;
+    } else if (tplGender === memberGender) {
+      score = 3000;
+      if (tplGoal === 'general') score += 20;
+    } else if (tplGender === 'unisex' && memberGoal !== 'general' && tplGoal === memberGoal) {
+      score = 2000;
+    } else if (tplGender === 'unisex') {
+      score = 1000;
+      // Solo cuando target_gender está en default 'unisex', usar pista en el título como desempate
+      const titleNorm = normText(rt.title || '');
+      const hasMujerHint = /\bmujer(es)?\b|\bgluteo(s)?\b|\bfemenin[oa]\b/.test(titleNorm);
+      const hasHombreHint = /\bhombre(s)?\b|\bmasculin[oa]\b/.test(titleNorm);
+      if (memberGender === 'mujer') {
+        if (hasMujerHint && !hasHombreHint) score += 60;
+        else if (hasHombreHint && !hasMujerHint) score -= 60;
+      } else {
+        if (hasHombreHint && !hasMujerHint) score += 60;
+        else if (hasMujerHint && !hasHombreHint) score -= 60;
+      }
     } else {
-      if (hasHombre && !hasMujer) score += 90;
-      else if (isUnisex) score += 45;
-      else if (hasMujer) score -= 180;
+      // Último recurso: otra plantilla general válida aunque tenga otro género
+      score = 0;
     }
 
-    // Nivel metodológico
+    // Nivel metodológico como desempate dentro del mismo nivel de cascada
     const isAdvTpl = /\bavanzado\b|\bcompetidor\b/.test(meta);
     const isIntTpl = /\bintermedio\b/.test(meta);
     if (experienceLevel === 'beginner') {
-      // Principiante: priorizar plantillas base de 3 o 4 días, nunca splits de 6 días competidor
-      if (dpw === 3 || dpw === 4) score += 95;
-      else if (dpw >= 6) score -= 140;
-      if (/\bplan 3 dias\b/.test(meta) && (!isMujer || !wantRecomp)) score += 40;
-      if (/\bcompetidor\b|\bavanzado\b/.test(meta) && dpw >= 6) score -= 120;
-      if (isMujer && wantRecomp && /\btempo controlado\b/.test(meta)) score += 35;
+      if (dpw === 3 || dpw === 4) score += 25;
+      else if (dpw >= 6) score -= 35;
+      if (/\bplan 3 dias\b/.test(meta) && (!isMujerOrRecomp(memberGender, wantRecomp))) score += 10;
+      if (isAdvTpl && dpw >= 6) score -= 25;
     } else if (experienceLevel === 'advanced') {
-      if (isAdvTpl) score += 100;
-      else if (isIntTpl) score += 20;
-      if (/\bcompetidor\b/.test(meta) && !isMujer) score += 30;
+      if (isAdvTpl) score += 25;
+      else if (isIntTpl) score += 8;
     } else {
-      // Intermedio
-      if (isIntTpl && !isAdvTpl) score += 85;
-      else if (isIntTpl) score += 55;
-      if (/\bcompetidor\b/.test(meta)) score -= 50;
-      if (/\bsplit 6 dias\b/.test(meta) && !isMujer && dpw >= 5) score += 25;
-      if (isMujer && /\b5 dias\b/.test(meta) && (!daysPerWeek || daysPerWeek >= 5)) score += 35;
-    }
-
-    // Objetivo Recomposición vs Hipertrofia
-    if (wantRecomp && /\brecomposicion\b|\btonificacion\b|\btempo\b/.test(meta)) {
-      score += 45;
-    } else if (!wantRecomp && /\bhipertrofia\b/.test(meta)) {
-      score += 20;
+      if (isIntTpl && !isAdvTpl) score += 20;
+      else if (isIntTpl) score += 12;
+      if (/\bcompetidor\b/.test(meta)) score -= 12;
     }
 
     // Días por semana preferidos
     if (daysPerWeek && Number.isFinite(daysPerWeek)) {
-      score -= Math.abs(dpw - daysPerWeek) * 14;
+      score -= Math.abs(dpw - daysPerWeek) * 4;
     }
 
-    // Desempate determinista por orden original
     return { rt, score, idx };
   });
 
   scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
   return scored[0]?.rt || null;
+}
+
+function isMujerOrRecomp(memberGender: string, wantRecomp: boolean) {
+  return memberGender === 'mujer' && wantRecomp;
 }
 
 export function adaptTemplateDaysForLevel({
@@ -2140,6 +2234,7 @@ export function resolveMemberFallbackRoutine({
       gender: resolvedGender,
       experienceLevel: prof.experienceLevel,
       subGoal: prof.subGoal,
+      objetivo: member.objetivo,
       daysPerWeek: Number(member.diasPorSemana) || undefined,
     });
     if (matchedMaster) return matchedMaster;

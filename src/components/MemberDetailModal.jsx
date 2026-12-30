@@ -33,12 +33,29 @@ import FingerprintCaptureBox from './FingerprintCaptureBox';
 import SafeImage from './SafeImage';
 
 const GOALS = [
-  'Ganar masa muscular',
-  'Hipertrofia',
+  'Ganar masa / Hipertrofia',
   'Pérdida de grasa',
   'Fuerza',
   'Resistencia / Acondicionamiento',
 ];
+
+function normalizeMemberDetailGoal(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return 'Ganar masa / Hipertrofia';
+  const low = val
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (low === 'ganar masa muscular' || low === 'hipertrofia' || low === 'hypertrophy' || (low.includes('masa') && low.includes('hipertrof'))) {
+    return 'Ganar masa / Hipertrofia';
+  }
+  if (low === 'fat_loss' || low.includes('grasa')) return 'Pérdida de grasa';
+  if (low === 'strength' || low === 'max_strength' || low.includes('fuerza')) return 'Fuerza';
+  if (low === 'endurance' || low === 'endurance_cardio' || low.includes('resist') || low.includes('acondicion')) {
+    return 'Resistencia / Acondicionamiento';
+  }
+  return val;
+}
 
 const PLANS = ['Mensualidad', 'Semana', 'Visita'];
 
@@ -61,7 +78,7 @@ export default function MemberDetailModal({
   onDeleteMember,
   autoOpenFingerprint = false,
 }) {
-  const [objetivo, setObjetivo] = useState(member?.objetivo || 'Ganar masa muscular');
+  const [objetivo, setObjetivo] = useState(() => normalizeMemberDetailGoal(member?.objetivo));
   const [sexo, setSexo] = useState(member?.sexo === 'mujer' ? 'mujer' : 'hombre');
   const [tarifaHabitual, setTarifaHabitual] = useState(
     member?.tarifaHabitual || 'Mensualidad'
@@ -194,8 +211,10 @@ export default function MemberDetailModal({
 
   const prices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
   const rutinasAgrupadas = member.rutinasAgrupadas || [];
+  const baselineGoal = normalizeMemberDetailGoal(member.objetivo);
+  const goalSelectOptions = GOALS.includes(objetivo) ? GOALS : [objetivo, ...GOALS];
   const hasChanges =
-    objetivo !== member.objetivo ||
+    objetivo !== baselineGoal ||
     tarifaHabitual !== member.tarifaHabitual ||
     sexo !== (member.sexo === 'mujer' ? 'mujer' : 'hombre') ||
     notasRecomendacion.trim() !== String(member.notasRecomendacion || '').trim();
@@ -482,7 +501,7 @@ export default function MemberDetailModal({
                   onChange={(e) => setObjetivo(e.target.value)}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
                 >
-                  {GOALS.map((g) => (
+                  {goalSelectOptions.map((g) => (
                     <option key={g} value={g}>
                       {g}
                     </option>

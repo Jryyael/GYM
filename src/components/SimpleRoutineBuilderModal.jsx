@@ -750,6 +750,8 @@ export default function SimpleRoutineBuilderModal({
               String(prev.name || '').trim() || `Programa (${mappedProgramDays.length} días)`;
             return {
               ...prev,
+              programGroupId: prev.programGroupId || `prog-${Date.now()}`,
+              isWeeklyProgram: true,
               name: nextName,
               notes: mergedNotes,
               activeTab: 'selected',
@@ -786,6 +788,8 @@ export default function SimpleRoutineBuilderModal({
         const nextEx = normalizeSupersetGroups([...(prev.exercises || []), ...mappedToAdd]);
         return {
           ...syncExercisesWithProgramDays(prev, nextEx),
+          programGroupId: prev.programGroupId || `prog-${Date.now()}`,
+          isWeeklyProgram: true,
           name: nextName,
           notes: mergedNotes,
           activeTab: 'selected',
@@ -1754,7 +1758,7 @@ export default function SimpleRoutineBuilderModal({
 
         {/* Footer fijo inferior */}
         <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)] border-t border-white/[0.08] bg-[#0A0B10] space-y-2.5 shrink-0">
-          {isMultiDayProgramMode && (
+          {!templateModalState.assignToWeekDayKey && (
             <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
               {[
                 { val: false, label: 'Guardar en Programas Semanales' },
@@ -1787,7 +1791,7 @@ export default function SimpleRoutineBuilderModal({
               <span>
                 {isMultiDayProgramMode
                   ? `${programDaysList.length} días · ${totalProgramExercisesCount} ejercicios totales`
-                  : `${selectedCount} ${selectedCount === 1 ? 'ejercicio' : 'ejercicios'}`}
+                  : `Programa (${selectedCount} ${selectedCount === 1 ? 'ejercicio' : 'ejercicios'})`}
               </span>
               <span>~{estimatedRoutineMins} min este día</span>
             </div>
@@ -1804,7 +1808,18 @@ export default function SimpleRoutineBuilderModal({
             <button
               type="button"
               disabled={!canSaveModalNow}
-              onClick={onSaveTemplate}
+              onClick={() => {
+                setTemplateModalState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        programGroupId: prev.programGroupId || `prog-${Date.now()}`,
+                        isWeeklyProgram: true,
+                      }
+                    : prev
+                );
+                onSaveTemplate();
+              }}
               className="rounded-2xl bg-white text-black hover:bg-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed py-3 text-xs font-black bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
             >
               {isSavingTemplate
@@ -1813,7 +1828,9 @@ export default function SimpleRoutineBuilderModal({
                 ? templateModalState.applyToWeekOnSave
                   ? `Guardar y aplicar (${programDaysList.length}d)`
                   : `Guardar programa (${programDaysList.length}d)`
-                : 'Guardar rutina'}
+                : templateModalState.applyToWeekOnSave
+                ? 'Guardar y aplicar (1d)'
+                : 'Guardar programa (1d)'}
             </button>
           </div>
         </div>

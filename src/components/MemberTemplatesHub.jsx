@@ -162,7 +162,6 @@ export default function MemberTemplatesHub({
   onLoadSharedRoutines,
 }) {
   const [openMenuTplId, setOpenMenuTplId] = useState(null);
-  const [assignMenuTplId, setAssignMenuTplId] = useState(null);
   const [programPreview, setProgramPreview] = useState(null);
   const [expandedDayIdx, setExpandedDayIdx] = useState(0);
   const [lastViewedProgramDayIndex, setLastViewedProgramDayIndex] = useState(0);
@@ -191,7 +190,7 @@ export default function MemberTemplatesHub({
     [remoteExercises, machinesList]
   );
 
-  const { programs: savedWeeklyPrograms, singletons: savedSingleTemplates } = useMemo(
+  const { programs: savedWeeklyPrograms } = useMemo(
     () => splitCustomTemplatesAndPrograms(customTemplates),
     [customTemplates]
   );
@@ -571,31 +570,6 @@ export default function MemberTemplatesHub({
     }
   };
 
-  const handleDuplicateTemplate = async (tpl) => {
-    if (!tpl || !onSaveCustomTemplates || isSavingTemplate) return;
-    const exList = Array.isArray(tpl.exercises) ? tpl.exercises : [];
-    const copyName = `${String(tpl.name || 'Mi Rutina').trim()} (Copia)`;
-    const cloned = {
-      id: `tpl-${Date.now()}-dup`,
-      name: copyName,
-      notes: tpl.notes || '',
-      includeWarmupStretch: tpl.includeWarmupStretch !== false,
-      updatedAt: new Date().toISOString(),
-      exercises: exList.map((ex, idx) => ({
-        ...ex,
-        uid: `TPL-DUP-${Date.now()}-${idx}`,
-      })),
-    };
-    const res = await onSaveCustomTemplates([cloned, ...customTemplates]);
-    if (res?.ok !== false) {
-      setHubActionToast({
-        message: `✓ "${copyName}" duplicada en Mis Rutinas`,
-        actionLabel: '',
-        targetDayKey: '',
-      });
-    }
-  };
-
   const renderImportModals = () => {
     if (!programPreview) return null;
 
@@ -960,7 +934,7 @@ export default function MemberTemplatesHub({
           {
             id: 'mis',
             label: 'Mis Rutinas',
-            count: savedWeeklyPrograms.length + savedSingleTemplates.length,
+            count: savedWeeklyPrograms.length,
           },
         ].map((tabItem) => {
           const isTabActive = activeTab === tabItem.id;
@@ -971,7 +945,6 @@ export default function MemberTemplatesHub({
               whileTap={{ scale: 0.96 }}
               onClick={() => {
                 setOpenMenuTplId(null);
-                setAssignMenuTplId(null);
                 onChangePlantillasTab?.(tabItem.id);
               }}
               className={`relative rounded-xl py-2.5 px-2 text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
@@ -1392,7 +1365,7 @@ export default function MemberTemplatesHub({
             <div>
               <h2 className="text-base font-black text-white tracking-tight">Mis Rutinas</h2>
               <p className="text-[11px] text-zinc-400">
-                Programas semanales guardados y sesiones individuales listas para usar.
+                Programas semanales guardados listos para aplicar o entrenar.
               </p>
             </div>
             <button
@@ -1405,7 +1378,7 @@ export default function MemberTemplatesHub({
             </button>
           </div>
 
-          {savedWeeklyPrograms.length === 0 && savedSingleTemplates.length === 0 ? (
+          {savedWeeklyPrograms.length === 0 ? (
             <div className="bh-glass-panel bh-specular-top rounded-[24px] p-6 text-center space-y-3">
               <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
                 <Layers className="h-4 w-4" />
@@ -1612,254 +1585,6 @@ export default function MemberTemplatesHub({
                             <span>Publicar en Comunidad</span>
                           </button>
                         </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {savedSingleTemplates.length > 0 && (
-                <div className="space-y-3">
-                  <div className="px-1">
-                    <span className="text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
-                      Sesiones Individuales ({savedSingleTemplates.length})
-                    </span>
-                  </div>
-                  {savedSingleTemplates.map((tpl, tplIdx) => {
-                    const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-                    const totalSets = exList.reduce(
-                      (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                      0
-                    );
-                    const estMins =
-                      exList.length > 0 ? Math.max(20, Math.round(totalSets * 2.5)) : 20;
-                    const dist = computeMuscleDistributionPct
-                      ? computeMuscleDistributionPct(exList, tpl?.name || '').slice(0, 3)
-                      : [];
-                    const tplTarget = {
-                      source: 'template',
-                      key: `tpl:${tpl.id}`,
-                      templateId: tpl.id,
-                      dayKey: `tpl-${tpl.id}`,
-                      title: tpl.name || 'Mi Rutina',
-                      exercises: exList,
-                    };
-                    const isMenuOpen = openMenuTplId === tpl.id;
-                    const isAssignOpen = assignMenuTplId === tpl.id;
-
-                    return (
-                      <motion.div
-                        key={tpl.id}
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 0.15 }}
-                        transition={{
-                          duration: 0.26,
-                          delay: Math.min(tplIdx, 5) * 0.045,
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                        className="bh-glass-panel bh-specular-top relative rounded-[24px] p-4 space-y-3"
-                      >
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words">
-                              {tpl.name || 'Mi Rutina'}
-                            </h3>
-                            <div className="text-xs font-medium text-zinc-400 bh-tabular">
-                              {exList.length}{' '}
-                              {exList.length === 1 ? 'ejercicio' : 'ejercicios'} · ~{estMins} min
-                            </div>
-                            {dist.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                {dist.map((d) => (
-                                  <span
-                                    key={`${tpl.id}-chip-${d.muscle}`}
-                                    className="rounded-full border border-white/[0.08] bg-[#18181D] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular"
-                                  >
-                                    {d.muscle} {d.pct}%
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {exList.length > 0 && onPreviewTemplate && (
-                              <button
-                                type="button"
-                                aria-label={`Ver ejercicios y animaciones de ${tpl.name || 'rutina'}`}
-                                title="Ver ejercicios y animaciones"
-                                onClick={() => onPreviewTemplate(tplTarget)}
-                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                            <div className="relative shrink-0">
-                              <button
-                                type="button"
-                                aria-label="Más opciones de rutina"
-                                onClick={() =>
-                                  setOpenMenuTplId((prev) => (prev === tpl.id ? null : tpl.id))
-                                }
-                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
-                              >
-                                <MoreVertical className="h-4 w-4" />
-                              </button>
-
-                              {isMenuOpen && (
-                              <div className="absolute right-0 top-9 w-44 rounded-2xl border border-white/[0.12] bg-[#18181D] shadow-2xl py-1 z-20 animate-bh-pop">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuTplId(null);
-                                    onOpenEditTemplate?.(tpl);
-                                  }}
-                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-100 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Pencil className="h-3.5 w-3.5 text-zinc-400" />
-                                  <span>Editar</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuTplId(null);
-                                    handleDuplicateTemplate(tpl);
-                                  }}
-                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-100 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
-                                  <span>Duplicar</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuTplId(null);
-                                    onShareCustomTemplate?.(tpl);
-                                  }}
-                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-zinc-100 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Share2 className="h-3.5 w-3.5 text-[#EF4444]" />
-                                  <span>Compartir</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMenuTplId(null);
-                                    onDeleteCustomTemplate?.(tpl.id);
-                                  }}
-                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                                  <span>Eliminar</span>
-                                </button>
-                              </div>
-                            )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {dist.length > 0 && (
-                          <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
-                            {dist.map((d, dIdx) => (
-                              <motion.div
-                                key={`${tpl.id}-bar-${d.muscle}`}
-                                initial={{ width: 0 }}
-                                whileInView={{ width: `${d.pct}%` }}
-                                viewport={{ once: true, amount: 0.2 }}
-                                transition={{
-                                  type: 'spring',
-                                  stiffness: 260,
-                                  damping: 28,
-                                  delay: dIdx * 0.05,
-                                }}
-                                className={`h-full rounded-full bg-gradient-to-r ${
-                                  BAR_GRADIENTS[dIdx % BAR_GRADIENTS.length]
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onUseTemplateToday?.(tplTarget)}
-                            className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(220,38,38,0.25)] transition cursor-pointer"
-                          >
-                            <Play className="h-3.5 w-3.5 fill-current shrink-0" />
-                            <span>Entrenar</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuTplId(null);
-                              setAssignMenuTplId((prev) => (prev === tpl.id ? null : tpl.id));
-                            }}
-                            className={`rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                              isAssignOpen
-                                ? 'border-white/30 bg-white text-zinc-950 font-black'
-                                : 'border-white/[0.12] bg-[#18181D] text-zinc-100 hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            <Calendar className="h-3.5 w-3.5 shrink-0" />
-                            <span>Poner en un día</span>
-                          </button>
-                        </div>
-
-                        <AnimatePresence initial={false}>
-                        {isAssignOpen && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                            className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3 space-y-2"
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                              Elige en qué día de Mi Semana poner esta rutina:
-                            </div>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {customWeekDays.map((wd) => {
-                                const currentDayTpl = resolveDayAssignedTemplate(wd.key);
-                                const currentLabel = currentDayTpl ? currentDayTpl.name : 'Descanso';
-                                const isSameTpl =
-                                  String(customWeekSchedule?.[wd.key] || '') === String(tpl.id);
-                                return (
-                                  <button
-                                    key={`assign-${tpl.id}-${wd.key}`}
-                                    type="button"
-                                    onClick={async () => {
-                                      setAssignMenuTplId(null);
-                                      const res = await onAssignTemplateToDay?.(tpl, wd);
-                                      if (res?.ok !== false) {
-                                        setHubActionToast({
-                                          message: `✓ ${wd.label} actualizado y sincronizado`,
-                                          actionLabel: 'Ver en Mi Semana',
-                                          targetDayKey: wd.key,
-                                        });
-                                      }
-                                    }}
-                                    className={`rounded-xl border px-2.5 py-2 text-left transition cursor-pointer space-y-0.5 ${
-                                      isSameTpl
-                                        ? 'border-[#EF4444] bg-[#DC2626]/20 text-white'
-                                        : 'border-white/[0.08] bg-[#18181D] text-zinc-200 hover:border-white/25'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-1 text-[11px] font-black">
-                                      <span>{wd.pill}</span>
-                                      {isSameTpl && <Check className="h-3 w-3 text-[#EF4444]" />}
-                                    </div>
-                                    <div className="text-[10px] text-zinc-400 line-clamp-1">
-                                      {currentLabel}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </motion.div>
-                        )}
-                        </AnimatePresence>
                       </motion.div>
                     );
                   })}

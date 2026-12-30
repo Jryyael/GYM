@@ -31,6 +31,10 @@ import {
 import { computeProtectedStreakOnCheckin } from '../utils/attendanceUtils.js';
 import { isExerciseEquipmentRecord } from '../utils/exerciseCatalog.js';
 import { DEFAULT_COACHES, DEFAULT_PRODUCTS } from '../data/mockData.js';
+import {
+  normalizeRoutineGoalKey,
+  normalizeRoutineTargetGender,
+} from '../utils/workoutEngine';
 
 const envMeta: Record<string, any> =
   typeof import.meta !== 'undefined' && (import.meta as any).env
@@ -381,15 +385,15 @@ export function normalizeCloudGoalFields(
 
   let resolvedSubGoal = knownSubGoals.has(sg) ? sg : '';
   if (!resolvedSubGoal && obj) {
-    if (obj.includes('grasa') || obj.includes('defin')) resolvedSubGoal = 'fat_loss';
-    else if (obj.includes('recomp')) resolvedSubGoal = 'recomposition';
-    else if (obj.includes('explos')) resolvedSubGoal = 'explosive_strength';
-    else if (obj.includes('fuerza')) resolvedSubGoal = 'max_strength';
-    else if (obj.includes('futbol') || obj.includes('basquet') || obj.includes('voley') || obj.includes('deport')) {
+    if (obj === 'fat_loss' || obj.includes('grasa') || obj.includes('defin')) resolvedSubGoal = 'fat_loss';
+    else if (obj === 'recomposition' || obj.includes('recomp')) resolvedSubGoal = 'recomposition';
+    else if (obj === 'explosive_strength' || obj.includes('explos')) resolvedSubGoal = 'explosive_strength';
+    else if (obj === 'strength' || obj === 'max_strength' || obj.includes('fuerza')) resolvedSubGoal = 'max_strength';
+    else if (obj === 'team_sports' || obj.includes('futbol') || obj.includes('basquet') || obj.includes('voley') || obj.includes('deport')) {
       resolvedSubGoal = 'team_sports';
-    } else if (obj.includes('resist') || obj.includes('acondicion') || obj.includes('cardio')) {
+    } else if (obj === 'endurance' || obj === 'endurance_cardio' || obj.includes('resist') || obj.includes('acondicion') || obj.includes('cardio')) {
       resolvedSubGoal = 'endurance_cardio';
-    } else if (obj.includes('masa') || obj.includes('hipertrof') || obj.includes('muscul')) {
+    } else if (obj === 'hypertrophy' || obj === 'bodybuilding' || obj.includes('masa') || obj.includes('hipertrof') || obj.includes('muscul')) {
       resolvedSubGoal = 'hypertrophy';
     }
   }
@@ -419,11 +423,11 @@ export function subGoalToDisplayObjetivo(rawSubGoal?: unknown, rawDiscipline?: u
   if (sg === 'recomposition') return 'Recomposición';
   if (sg === 'max_strength' || sg === 'explosive_strength') return 'Fuerza';
   if (sg === 'team_sports' || sg === 'endurance_cardio') return 'Resistencia / Acondicionamiento';
-  if (sg === 'hypertrophy') return 'Ganar masa muscular';
+  if (sg === 'hypertrophy') return 'Ganar masa / Hipertrofia';
   const disc = String(rawDiscipline || '').trim().toLowerCase();
   if (disc === 'strength') return 'Fuerza';
   if (disc === 'sports_endurance') return 'Resistencia / Acondicionamiento';
-  if (disc === 'bodybuilding') return 'Ganar masa muscular';
+  if (disc === 'bodybuilding') return 'Ganar masa / Hipertrofia';
   return '';
 }
 
@@ -9639,16 +9643,22 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
     row.last_change_summary || metaAuditDay?.last_change_summary || metaAuditDay?.modified_note || ''
   ).trim();
 
+  const normalizedTargetGender = normalizeRoutineTargetGender(
+    row.target_gender ?? row.targetGender ?? row.gender ?? row.sexo
+  );
+  const normalizedGoal = normalizeRoutineGoalKey(row.goal ?? row.objetivo ?? 'general');
+
   return {
     id: String(row.id || ''),
     gym_id: row.gym_id || 'default',
     member_id: isGeneral ? null : String(row.member_id || '').trim() || null,
     member_name: String(row.member_name || '').trim(),
     is_general: isGeneral,
+    target_gender: normalizedTargetGender,
     assigned_by_name: coachName,
     coach_name: coachName,
     assigned_by_role: assignedRole,
-    goal: String(row.goal || row.objetivo || 'Hipertrofia').trim(),
+    goal: normalizedGoal,
     methodology: String(row.methodology || row.metodologia || 'Hipertrofia').trim(),
     days_per_week: Number(row.days_per_week || days.length || 5) || 5,
     title: String(
@@ -9997,11 +10007,12 @@ export async function upsertMemberRoutineInCloud(
     member_id: hydratedLocal.member_id,
     member_name: hydratedLocal.member_name || (isGeneral ? 'General' : 'Socio'),
     is_general: hydratedLocal.is_general,
+    target_gender: normalizeRoutineTargetGender(hydratedLocal.target_gender),
     title: hydratedLocal.title,
     assigned_by_role: hydratedLocal.assigned_by_role,
     assigned_by_name: hydratedLocal.assigned_by_name,
     coach_name: hydratedLocal.coach_name,
-    goal: hydratedLocal.goal,
+    goal: normalizeRoutineGoalKey(hydratedLocal.goal || 'general'),
     methodology: hydratedLocal.methodology,
     days_per_week: Math.max(1, Math.min(7, Number(hydratedLocal.days_per_week) || hydratedLocal.days.length || 5)),
     days_config: hydratedLocal.days_config,
@@ -10011,11 +10022,26 @@ export async function upsertMemberRoutineInCloud(
   };
 
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('member_routines')
       .upsert(dbRow, { onConflict: 'id' })
       .select()
       .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' || error.code === '42703') &&
+      String(error.message || '').toLowerCase().includes('target_gender')
+    ) {
+      const { target_gender: _omittedTargetGender, ...dbRowWithoutTargetGender } = dbRow;
+      const retry = await client
+        .from('member_routines')
+        .upsert(dbRowWithoutTargetGender, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return {
@@ -10026,7 +10052,11 @@ export async function upsertMemberRoutineInCloud(
       };
     }
 
-    const finalSaved = hydrateMemberRoutineRow({ ...dbRow, ...(data || {}) });
+    const finalSaved = hydrateMemberRoutineRow({
+      ...dbRow,
+      ...(data || {}),
+      target_gender: data?.target_gender ?? dbRow.target_gender,
+    });
     return {
       ok: true,
       routine: finalSaved,
@@ -13364,7 +13394,8 @@ export async function publishSharedRoutineInCloud({
 export async function deleteSharedRoutineInCloud(
   routineId: string,
   gymId = 'default',
-  authorId?: string | null
+  authorId?: string | null,
+  options: { isAdmin?: boolean; authorRole?: string } = {}
 ): Promise<{ ok: boolean; message?: string }> {
   const client = getSupabaseClient();
   const cleanId = String(routineId || '').trim();
@@ -13379,7 +13410,17 @@ export async function deleteSharedRoutineInCloud(
       .eq('id', cleanId)
       .eq('gym_id', effectiveGymId);
     const cleanAuthor = String(authorId || '').trim();
-    if (cleanAuthor) {
+    const authorLower = cleanAuthor.toLowerCase();
+    const roleLower = String(options?.authorRole || '').trim().toLowerCase();
+    const isAdminCaller =
+      Boolean(options?.isAdmin) ||
+      authorLower === 'admin' ||
+      authorLower === 'super_admin' ||
+      authorLower === 'superadmin' ||
+      roleLower === 'admin' ||
+      roleLower === 'super_admin' ||
+      roleLower === 'superadmin';
+    if (cleanAuthor && !isAdminCaller) {
       query = query.eq('author_id', cleanAuthor);
     }
     const { data, error } = await query.select('id');

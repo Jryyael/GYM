@@ -46,6 +46,25 @@ function createDraftMemberUuid() {
   });
 }
 
+function normalizeMemberFormGoal(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return 'Ganar masa / Hipertrofia';
+  const low = val
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (low === 'ganar masa muscular' || low === 'hipertrofia' || low === 'hypertrophy' || (low.includes('masa') && low.includes('hipertrof'))) {
+    return 'Ganar masa / Hipertrofia';
+  }
+  if (low === 'fat_loss' || low.includes('grasa')) return 'Pérdida de grasa';
+  if (low === 'strength' || low === 'max_strength' || low.includes('fuerza')) return 'Fuerza';
+  if (low === 'endurance' || low === 'endurance_cardio' || low.includes('resist') || low.includes('acondicion')) {
+    return 'Resistencia / Acondicionamiento';
+  }
+  if (low === 'recomposition' || low.includes('recomp')) return 'Recomposición';
+  return val;
+}
+
 export default function MemberFormModal({
   member,
   initialFingerprint = null,
@@ -95,7 +114,7 @@ export default function MemberFormModal({
     const raw = String(member?.birth_date || member?.fechaNacimiento || '').trim();
     return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
   });
-  const [objetivo, setObjetivo] = useState(member?.objetivo || 'Ganar masa muscular');
+  const [objetivo, setObjetivo] = useState(() => normalizeMemberFormGoal(member?.objetivo));
   const [nivel, setNivel] = useState(
     () => normalizeCloudExperienceLevel(member?.experience_level, member?.nivel) || 'intermediate'
   );
@@ -525,8 +544,7 @@ export default function MemberFormModal({
                 onChange={(e) => setObjetivo(e.target.value)}
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
               >
-                <option value="Ganar masa muscular">Ganar masa muscular</option>
-                <option value="Hipertrofia">Hipertrofia</option>
+                <option value="Ganar masa / Hipertrofia">Ganar masa / Hipertrofia</option>
                 <option value="Recomposición">Recomposición</option>
                 <option value="Pérdida de grasa">Pérdida de grasa</option>
                 <option value="Fuerza">Fuerza</option>

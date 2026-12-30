@@ -36,9 +36,7 @@ import {
   EXERCISE_GROUP_FREE_WEIGHTS,
   EXERCISE_GROUP_MACHINES,
   EXERCISE_MUSCLE_GROUPS,
-  ROUTINE_METHODOLOGIES,
   buildGroupedExerciseCatalog,
-  buildMethodologyRoutineDays,
   isExerciseEquipmentRecord,
 } from '../utils/exerciseCatalog';
 import CoachWarmupBanner from '../components/CoachWarmupBanner';
@@ -58,9 +56,16 @@ import {
   buildRoutineDaysFromParsedText,
   parseRoutineText,
 } from '../utils/routineTextParser';
-import { resolveMemberFallbackRoutine } from '../utils/workoutEngine';
+import {
+  ROUTINE_GOAL_OPTIONS,
+  ROUTINE_TARGET_GENDER_OPTIONS,
+  getRoutineGoalLabel,
+  getRoutineTargetGenderLabel,
+  normalizeRoutineGoalKey,
+  normalizeRoutineTargetGender,
+  resolveMemberFallbackRoutine,
+} from '../utils/workoutEngine';
 
-const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Resistencia', 'Acondicionamiento'];
 const TEMPLATE_DAY_FILTERS = ['all', 3, 4, 5, 6];
 
 const INJURY_ZONE_LABELS = {
@@ -130,9 +135,9 @@ export default function RoutinesPage({
   const [showMemberPicker, setShowMemberPicker] = useState(false);
   const [viewMode, setViewMode] = useState('auto'); // 'auto' | 'coach_manual' | 'requests' | 'catalog'
 
-  const [selectedMethodologyId, setSelectedMethodologyId] = useState('weider');
   const [customMethodologyName, setCustomMethodologyName] = useState('');
-  const [goalDraft, setGoalDraft] = useState('Hipertrofia');
+  const [goalDraft, setGoalDraft] = useState('general');
+  const [targetGenderDraft, setTargetGenderDraft] = useState('unisex');
   const [daysPerWeekDraft, setDaysPerWeekDraft] = useState(5);
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
   const [catalogMuscleFilter, setCatalogMuscleFilter] = useState('Todos');
@@ -332,38 +337,34 @@ export default function RoutinesPage({
   const stripTemplatesList = useMemo(() => {
     if (stripAudienceFilter === 'all') return generalCloudTemplates;
     return generalCloudTemplates.filter((tpl) => {
-      const genderField = normalizeText(
-        tpl?.target_gender || tpl?.gender || tpl?.sexo || ''
+      const explicitGender = normalizeRoutineTargetGender(
+        tpl?.target_gender ?? tpl?.targetGender ?? tpl?.gender ?? tpl?.sexo
       );
       const meta = normalizeText(
         `${tpl?.title || ''} ${tpl?.methodology || ''} ${tpl?.goal || ''}`
       );
-      const hasMujer =
-        /^(mujer|mujeres|female|femenino|femenina|dama|damas|f)$/.test(genderField) ||
-        /\b(mujer|mujeres|female|femenino|femenina|dama|damas)\b/.test(meta);
-      const hasHombre =
-        /^(hombre|hombres|male|masculino|masculina|caballero|caballeros|m)$/.test(genderField) ||
-        /\b(hombre|hombres|male|masculino|masculina|caballero|caballeros)\b/.test(meta);
-      const hasGeneral =
-        /^(general|todos|todas|unisex|ambos|mixto|mixta)$/.test(genderField) ||
-        /\b(general|todos|todas|unisex|ambos|mixto|mixta)\b/.test(meta);
+      const hasMujerHint = /\b(mujer|mujeres|female|femenino|femenina|dama|damas)\b/.test(meta);
+      const hasHombreHint = /\b(hombre|hombres|male|masculino|masculina|caballero|caballeros)\b/.test(meta);
 
-      if (stripAudienceFilter === 'mujer') return hasMujer && !hasHombre;
-      if (stripAudienceFilter === 'hombre') return hasHombre && !hasMujer;
+      if (stripAudienceFilter === 'mujer') {
+        return explicitGender === 'mujer' || (explicitGender === 'unisex' && hasMujerHint && !hasHombreHint);
+      }
+      if (stripAudienceFilter === 'hombre') {
+        return explicitGender === 'hombre' || (explicitGender === 'unisex' && hasHombreHint && !hasMujerHint);
+      }
       if (stripAudienceFilter === 'general') {
-        return hasGeneral || (hasMujer && hasHombre) || (!hasHombre && !hasMujer);
+        return explicitGender === 'unisex';
       }
       return true;
     });
   }, [generalCloudTemplates, stripAudienceFilter]);
 
-  const activeMethodology = useMemo(
-    () =>
-      ROUTINE_METHODOLOGIES.find((m) => m.id === selectedMethodologyId) || ROUTINE_METHODOLOGIES[0],
-    [selectedMethodologyId]
-  );
-
-  const resolvedMethodologyName = customMethodologyName || activeMethodology.name;
+  const resolvedMethodologyName = String(
+    customMethodologyName ||
+      savedCloudRoutineForMember?.methodology ||
+      savedCloudRoutineForMember?.title ||
+      'Rutina personalizada'
+  ).trim();
 
   const activeDays = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) {
@@ -374,30 +375,17 @@ export default function RoutinesPage({
       Array.isArray(savedCloudRoutineForMember.days) &&
       savedCloudRoutineForMember.days.length > 0
     ) {
-      const savedMeth = normalizeText(savedCloudRoutineForMember.methodology || '');
-      const currentMeth = normalizeText(resolvedMethodologyName || '');
-      if (
-        Boolean(customMethodologyName) ||
-        !savedMeth ||
-        savedMeth === currentMeth
-      ) {
-        return savedCloudRoutineForMember.days.slice(0, daysPerWeekDraft);
-      }
+      return savedCloudRoutineForMember.days;
     }
-    return buildMethodologyRoutineDays({
-      methodologyId: activeMethodology.id,
-      daysCount: daysPerWeekDraft,
-      catalog: exerciseCatalog,
-    });
-  }, [
-    overrideDays,
-    savedCloudRoutineForMember,
-    activeMethodology,
-    customMethodologyName,
-    resolvedMethodologyName,
-    daysPerWeekDraft,
-    exerciseCatalog,
-  ]);
+    return [
+      {
+        dayIndex: 1,
+        label: 'Día 1',
+        focus: 'Entrenamiento general',
+        exercises: [],
+      },
+    ];
+  }, [overrideDays, savedCloudRoutineForMember]);
 
   const nonEmptyDaysCount = useMemo(
     () =>
@@ -421,18 +409,21 @@ export default function RoutinesPage({
     if (Array.isArray(overrideDays) && overrideDays.length > 0) return true;
     if (Boolean(selectedGeneralTemplateId)) return true;
     if (selectedMember && selectedRoutineId === '__new__' && canEditCoach) return true;
-    const baselineGoal = String(
-      savedCloudRoutineForMember?.goal || selectedMember?.objetivo || 'Hipertrofia'
+    const baselineGoal = normalizeRoutineGoalKey(
+      savedCloudRoutineForMember?.goal || selectedMember?.objetivo || 'general'
     );
-    if (String(goalDraft) !== baselineGoal) return true;
+    if (normalizeRoutineGoalKey(goalDraft) !== baselineGoal) return true;
+    const baselineTargetGender = normalizeRoutineTargetGender(
+      savedCloudRoutineForMember?.target_gender
+    );
+    if (!selectedMember && normalizeRoutineTargetGender(targetGenderDraft) !== baselineTargetGender) {
+      return true;
+    }
     if (savedCloudRoutineForMember) {
       const savedMeth = normalizeText(savedCloudRoutineForMember.methodology || '');
       const currentMeth = normalizeText(resolvedMethodologyName || '');
       if (savedMeth && currentMeth && savedMeth !== currentMeth) return true;
-    } else if (
-      Boolean(customMethodologyName) ||
-      selectedMethodologyId !== ROUTINE_METHODOLOGIES[0].id
-    ) {
+    } else if (Boolean(customMethodologyName)) {
       return true;
     }
     return false;
@@ -445,9 +436,9 @@ export default function RoutinesPage({
     savedCloudRoutineForMember,
     selectedMember?.objetivo,
     goalDraft,
+    targetGenderDraft,
     resolvedMethodologyName,
     customMethodologyName,
-    selectedMethodologyId,
   ]);
 
   useEffect(() => {
@@ -465,27 +456,19 @@ export default function RoutinesPage({
 
     if (savedCloudRoutineForMember) {
       const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
-      const matchedMeth = ROUTINE_METHODOLOGIES.find(
-        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
-      );
-      if (matchedMeth) {
-        setSelectedMethodologyId(matchedMeth.id);
-        setCustomMethodologyName('');
-      } else {
-        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
-        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
-      }
+      setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Rutina personalizada');
       setGoalDraft(
-        savedCloudRoutineForMember.goal ||
-          selectedMember?.objetivo ||
-          matchedMeth?.goal ||
-          'Hipertrofia'
+        normalizeRoutineGoalKey(
+          savedCloudRoutineForMember.goal || selectedMember?.objetivo || 'general'
+        )
+      );
+      setTargetGenderDraft(
+        normalizeRoutineTargetGender(savedCloudRoutineForMember.target_gender)
       );
       setDaysPerWeekDraft(
         Number(
           savedCloudRoutineForMember.days_per_week ||
-            savedCloudRoutineForMember.days?.length ||
-            matchedMeth?.daysPerWeek
+            savedCloudRoutineForMember.days?.length
         ) || 5
       );
       setOverrideDays(null);
@@ -497,7 +480,8 @@ export default function RoutinesPage({
       setSaveNoticeIsError(false);
     } else {
       setCustomMethodologyName('');
-      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
+      setGoalDraft(normalizeRoutineGoalKey(selectedMember?.objetivo || 'general'));
+      setTargetGenderDraft('unisex');
       setOverrideDays(null);
       setSelectedGeneralTemplateId('');
       setSelectedDayIdx(0);
@@ -605,11 +589,6 @@ export default function RoutinesPage({
   const activeWaText =
     waPreviewMode === 'monthly' ? monthlyTextBundle.plainText : weeklyTextBundle.plainText;
 
-  const filteredBaseTemplates = useMemo(() => {
-    if (templatesDayFilter === 'all') return ROUTINE_METHODOLOGIES;
-    return ROUTINE_METHODOLOGIES.filter((t) => Number(t.daysPerWeek) === Number(templatesDayFilter));
-  }, [templatesDayFilter]);
-
   const filteredSavedTemplates = useMemo(() => {
     if (templatesDayFilter === 'all') return generalCloudTemplates;
     return generalCloudTemplates.filter(
@@ -630,7 +609,7 @@ export default function RoutinesPage({
 
   const handleSafeSelectMember = (nextId, targetViewMode = null) => {
     const targetStr = String(nextId || 'general');
-    if (targetStr !== String(selectedMemberId)) {
+    if (targetStr !== String(selectedMemberId || '')) {
       if (
         hasUnsavedChanges &&
         typeof window !== 'undefined' &&
@@ -686,18 +665,18 @@ export default function RoutinesPage({
     setSaveNotice('');
     setSaveNoticeIsError(false);
     if (cleanNext === '__new__') {
-      const defaultMeth = ROUTINE_METHODOLOGIES[0];
-      setSelectedMethodologyId(defaultMeth.id);
-      setCustomMethodologyName('');
-      setGoalDraft(selectedMember?.objetivo || defaultMeth.goal || 'Hipertrofia');
-      setDaysPerWeekDraft(defaultMeth.daysPerWeek || 5);
-      setOverrideDays(
-        buildMethodologyRoutineDays({
-          methodologyId: defaultMeth.id,
-          daysCount: defaultMeth.daysPerWeek || 5,
-          catalog: exerciseCatalog,
-        })
-      );
+      setCustomMethodologyName('Rutina personalizada');
+      setGoalDraft(normalizeRoutineGoalKey(selectedMember?.objetivo || 'general'));
+      setTargetGenderDraft('unisex');
+      setDaysPerWeekDraft(1);
+      setOverrideDays([
+        {
+          dayIndex: 1,
+          label: 'Día 1',
+          focus: 'Entrenamiento general',
+          exercises: [],
+        },
+      ]);
     }
   };
 
@@ -712,27 +691,18 @@ export default function RoutinesPage({
     setSaveNoticeIsError(false);
     if (savedCloudRoutineForMember) {
       const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
-      const matchedMeth = ROUTINE_METHODOLOGIES.find(
-        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
-      );
-      if (matchedMeth) {
-        setSelectedMethodologyId(matchedMeth.id);
-        setCustomMethodologyName('');
-      } else {
-        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
-        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
-      }
+      setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
       setGoalDraft(
-        savedCloudRoutineForMember.goal ||
-          selectedMember?.objetivo ||
-          matchedMeth?.goal ||
-          'Hipertrofia'
+        normalizeRoutineGoalKey(
+          savedCloudRoutineForMember.goal || selectedMember?.objetivo || 'general'
+        )
+      );
+      setTargetGenderDraft(
+        normalizeRoutineTargetGender(savedCloudRoutineForMember.target_gender)
       );
       setDaysPerWeekDraft(
         Number(
-          savedCloudRoutineForMember.days_per_week ||
-            savedCloudRoutineForMember.days?.length ||
-            matchedMeth?.daysPerWeek
+          savedCloudRoutineForMember.days_per_week || savedCloudRoutineForMember.days?.length
         ) || 5
       );
     }
@@ -746,43 +716,14 @@ export default function RoutinesPage({
     setSaveNotice('');
   };
 
-  const handleSelectMethodologyTemplate = (tpl) => {
-    setSelectedGeneralTemplateId('');
-    setSelectedMethodologyId(tpl.id);
-    setCustomMethodologyName('');
-    setGoalDraft(tpl.goal);
-    setDaysPerWeekDraft(tpl.daysPerWeek);
-    setOverrideDays(
-      buildMethodologyRoutineDays({
-        methodologyId: tpl.id,
-        daysCount: tpl.daysPerWeek,
-        catalog: exerciseCatalog,
-      })
-    );
-    setSelectedDayIdx(0);
-    setEditingCell(null);
-    setEditingNoteUid(null);
-    setSaveNotice('');
-    setSaveNoticeIsError(false);
-    setTemplatesDrawerOpen(false);
-    setViewMode('auto');
-  };
-
   const handleSelectGeneralCloudTemplate = (tpl) => {
     if (!tpl || !Array.isArray(tpl.days) || tpl.days.length === 0) return;
     const normalizedDays = cloneRoutineDays(tpl.days);
     setSelectedGeneralTemplateId(String(tpl.id || tpl.title || ''));
     const tplMethRaw = String(tpl.methodology || '').trim();
-    const matchedMeth = ROUTINE_METHODOLOGIES.find(
-      (m) => normalizeText(m.name) === normalizeText(tplMethRaw) || m.id === tplMethRaw
-    );
-    if (matchedMeth) {
-      setSelectedMethodologyId(matchedMeth.id);
-      setCustomMethodologyName('');
-    } else {
-      setCustomMethodologyName(tplMethRaw || tpl.title || 'Plantilla Personalizada');
-    }
-    setGoalDraft(tpl.goal || 'Hipertrofia');
+    setCustomMethodologyName(tplMethRaw || tpl.title || 'Plantilla General');
+    setGoalDraft(normalizeRoutineGoalKey(tpl.goal || 'general'));
+    setTargetGenderDraft(normalizeRoutineTargetGender(tpl.target_gender));
     setDaysPerWeekDraft(normalizedDays.length);
     setOverrideDays(normalizedDays);
     setSelectedDayIdx(0);
@@ -804,29 +745,24 @@ export default function RoutinesPage({
     setSelectedDayIdx(0);
     if (savedCloudRoutineForMember) {
       const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
-      const meth = ROUTINE_METHODOLOGIES.find(
-        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
-      );
-      if (meth) {
-        setSelectedMethodologyId(meth.id);
-        setCustomMethodologyName('');
-      } else {
-        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
-        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
-      }
+      setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
       setGoalDraft(
-        savedCloudRoutineForMember.goal || selectedMember?.objetivo || meth?.goal || 'Hipertrofia'
+        normalizeRoutineGoalKey(
+          savedCloudRoutineForMember.goal || selectedMember?.objetivo || 'general'
+        )
+      );
+      setTargetGenderDraft(
+        normalizeRoutineTargetGender(savedCloudRoutineForMember.target_gender)
       );
       setDaysPerWeekDraft(
         Number(
-          savedCloudRoutineForMember.days_per_week ||
-            savedCloudRoutineForMember.days?.length ||
-            meth?.daysPerWeek
+          savedCloudRoutineForMember.days_per_week || savedCloudRoutineForMember.days?.length
         ) || 5
       );
     } else {
       setCustomMethodologyName('');
-      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
+      setGoalDraft(normalizeRoutineGoalKey(selectedMember?.objetivo || 'general'));
+      setTargetGenderDraft('unisex');
     }
   };
 
@@ -1242,7 +1178,8 @@ export default function RoutinesPage({
         coach_name: assigneeName,
         assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
         last_modified_by: activeUser?.rol === 'Coach' ? 'coach' : 'admin',
-        goal: goalDraft,
+        goal: normalizeRoutineGoalKey(goalDraft),
+        target_gender: normalizeRoutineTargetGender(targetGenderDraft),
         methodology: methToSave,
         days_per_week: daysConfig.length,
         maxRoutines: isGen ? 1 : memberMaxRoutines,
@@ -1262,17 +1199,14 @@ export default function RoutinesPage({
         setHighlightedEmptyDayIdx(null);
         setSaveNoticeIsError(false);
         const savedMethRaw = String(res.routine.methodology || '').trim();
-        const savedMeth = ROUTINE_METHODOLOGIES.find(
-          (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
-        );
-        if (savedMeth) {
-          setSelectedMethodologyId(savedMeth.id);
-          setCustomMethodologyName('');
-        } else if (savedMethRaw) {
+        if (savedMethRaw) {
           setCustomMethodologyName(savedMethRaw);
         }
         if (res.routine.goal) {
-          setGoalDraft(res.routine.goal);
+          setGoalDraft(normalizeRoutineGoalKey(res.routine.goal));
+        }
+        if (res.routine.target_gender) {
+          setTargetGenderDraft(normalizeRoutineTargetGender(res.routine.target_gender));
         }
         const savedDaysLen = Number(res.routine.days_per_week || res.routine.days?.length);
         if (savedDaysLen > 0) {
@@ -1280,10 +1214,13 @@ export default function RoutinesPage({
           setSelectedDayIdx((prevIdx) => Math.min(prevIdx, Math.max(0, savedDaysLen - 1)));
         }
         if (selectedMember?.id && onSaveMember) {
-          await onSaveMember({
-            id: selectedMember.id,
-            objetivo: res.routine.goal || goalDraft,
-          });
+          const savedGoalKey = normalizeRoutineGoalKey(res.routine.goal || goalDraft);
+          if (savedGoalKey !== 'general') {
+            await onSaveMember({
+              id: selectedMember.id,
+              objetivo: getRoutineGoalLabel(savedGoalKey),
+            });
+          }
         }
         setRoutineToast('Rutina actualizada en tiempo real');
         setSaveNotice(res?.message || `Rutina "${methToSave}" guardada correctamente.`);
@@ -1324,7 +1261,8 @@ export default function RoutinesPage({
         assigned_by_name: assigneeName,
         coach_name: assigneeName,
         assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
-        goal: goalDraft,
+        goal: normalizeRoutineGoalKey(goalDraft),
+        target_gender: normalizeRoutineTargetGender(targetGenderDraft),
         methodology: resolvedMethodologyName,
         days_per_week: daysConfig.length,
         maxRoutines: 1,
@@ -1619,12 +1557,28 @@ export default function RoutinesPage({
                   onChange={(e) => setGoalDraft(e.target.value)}
                   className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none cursor-pointer disabled:opacity-75 disabled:cursor-default"
                 >
-                  {GOALS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
+                  {ROUTINE_GOAL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>
+
+                {!selectedMember && (
+                  <select
+                    aria-label="Dirigido a"
+                    disabled={!canEditCoach}
+                    value={targetGenderDraft}
+                    onChange={(e) => setTargetGenderDraft(e.target.value)}
+                    className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-900 focus:border-[#E10600] focus:outline-none cursor-pointer disabled:opacity-75 disabled:cursor-default"
+                  >
+                    {ROUTINE_TARGET_GENDER_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 {selectedMember && (
                   <span className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
@@ -2189,8 +2143,11 @@ export default function RoutinesPage({
                               <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5">
                                 {activeTplDaysCount} días
                               </span>
+                              <span className="rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-sky-900">
+                                {getRoutineTargetGenderLabel(tpl.target_gender)}
+                              </span>
                               <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5 text-[#E10600]">
-                                {tpl.goal || 'Hipertrofia'}
+                                {getRoutineGoalLabel(tpl.goal)}
                               </span>
                               <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5">
                                 {levelLabel}
@@ -2970,6 +2927,32 @@ export default function RoutinesPage({
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-700">
                     Guardar rutina actual como plantilla
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label="Dirigido a (plantilla)"
+                      value={targetGenderDraft}
+                      onChange={(e) => setTargetGenderDraft(e.target.value)}
+                      className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none"
+                    >
+                      {ROUTINE_TARGET_GENDER_OPTIONS.map((opt) => (
+                        <option key={`drw-tg-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Objetivo (plantilla)"
+                      value={goalDraft}
+                      onChange={(e) => setGoalDraft(e.target.value)}
+                      className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none"
+                    >
+                      {ROUTINE_GOAL_OPTIONS.map((opt) => (
+                        <option key={`drw-gl-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
@@ -3065,9 +3048,16 @@ export default function RoutinesPage({
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                         <span className="font-bold text-zinc-600">Coach: {coachBadge}</span>
-                        <span className="font-bold text-[#E10600]">{tpl.goal || 'Hipertrofia'}</span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-bold text-sky-900">
+                            {getRoutineTargetGenderLabel(tpl.target_gender)}
+                          </span>
+                          <span className="font-bold text-[#E10600]">
+                            {getRoutineGoalLabel(tpl.goal)}
+                          </span>
+                        </div>
                       </div>
                       {isConfirmingDel && (
                         <div

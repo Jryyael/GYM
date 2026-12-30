@@ -74,6 +74,14 @@ import {
   parseRoutineText,
 } from '../utils/routineTextParser';
 import {
+  ROUTINE_GOAL_OPTIONS,
+  ROUTINE_TARGET_GENDER_OPTIONS,
+  getRoutineGoalLabel,
+  getRoutineTargetGenderLabel,
+  normalizeRoutineGoalKey,
+  normalizeRoutineTargetGender,
+} from '../utils/workoutEngine';
+import {
   EXERCISE_EQUIPMENT_TYPES,
   EXERCISE_MUSCLE_GROUPS,
 } from '../utils/exerciseCatalog';
@@ -322,6 +330,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [newRoutineMemberId, setNewRoutineMemberId] = useState('');
   const [newRoutineCoachName, setNewRoutineCoachName] = useState('');
   const [newRoutineTitle, setNewRoutineTitle] = useState('');
+  const [newRoutineTargetGender, setNewRoutineTargetGender] = useState('unisex');
+  const [newRoutineGoal, setNewRoutineGoal] = useState('general');
   const [newRoutineWaText, setNewRoutineWaText] = useState('');
   const [newRoutineManualDays, setNewRoutineManualDays] = useState([
     { dayIndex: 1, label: 'Día 1', focus: 'Fuerza / Hipertrofia', exercises: [] },
@@ -1098,6 +1108,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setNewRoutineMemberId('');
     setNewRoutineCoachName(authorizedMember?.nombre || 'Super Admin');
     setNewRoutineTitle('');
+    setNewRoutineTargetGender('unisex');
+    setNewRoutineGoal('general');
     setNewRoutineWaText('');
     setNewRoutineManualDays([
       { dayIndex: 1, label: 'Día 1', focus: 'Pecho y Tríceps', exercises: [] },
@@ -1165,6 +1177,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           ? null
           : targetMember.nombre || targetMember.name || targetMember.id,
         title: finalTitle,
+        target_gender: normalizeRoutineTargetGender(newRoutineTargetGender),
+        goal: normalizeRoutineGoalKey(newRoutineGoal),
         coach_name: coachDisplay,
         assigned_by_role: 'admin',
         assigned_by_name: coachDisplay,
@@ -1434,6 +1448,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const openRoutineInspector = (r) => {
     const cloned = {
       ...r,
+      target_gender: normalizeRoutineTargetGender(r.target_gender ?? r.targetGender ?? r.gender ?? r.sexo),
+      goal: normalizeRoutineGoalKey(r.goal ?? r.objetivo ?? 'general'),
       days: Array.isArray(r.days)
         ? r.days.map((d) => ({
             ...d,
@@ -1476,6 +1492,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       const res = await upsertMemberRoutineInCloud(
         {
           ...routineDraft,
+          target_gender: normalizeRoutineTargetGender(
+            routineDraft.target_gender ?? routineDraft.targetGender
+          ),
+          goal: normalizeRoutineGoalKey(routineDraft.goal ?? 'general'),
           days: updatedDays,
           days_config: updatedDays,
           days_per_week: Math.max(1, updatedDays.length || Number(routineDraft.days_per_week) || 1),
@@ -3227,6 +3247,16 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                                 <span className="rounded-full border border-white/[0.08] bg-zinc-950 px-2 py-0.5 text-[10px] font-mono text-zinc-400">
                                   {gymNameById.get(r.gym_id) || r.gym_id}
                                 </span>
+                                {isTpl && (
+                                  <>
+                                    <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                                      {getRoutineTargetGenderLabel(r.target_gender)}
+                                    </span>
+                                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                                      {getRoutineGoalLabel(r.goal)}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                               <div className="text-sm font-black text-white break-words leading-snug">
                                 {cleanTitle}
@@ -4255,6 +4285,47 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       />
                     )}
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                    Dirigido a (target_gender)
+                  </label>
+                  <select
+                    value={normalizeRoutineTargetGender(routineDraft.target_gender)}
+                    onChange={(e) =>
+                      setRoutineDraft((p) => (p ? { ...p, target_gender: e.target.value } : p))
+                    }
+                    style={{ colorScheme: 'dark' }}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    {ROUTINE_TARGET_GENDER_OPTIONS.map((opt) => (
+                      <option key={`sa-ed-tg-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                    Objetivo (goal)
+                  </label>
+                  <select
+                    value={normalizeRoutineGoalKey(routineDraft.goal)}
+                    onChange={(e) =>
+                      setRoutineDraft((p) => (p ? { ...p, goal: e.target.value } : p))
+                    }
+                    style={{ colorScheme: 'dark' }}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  >
+                    {ROUTINE_GOAL_OPTIONS.map((opt) => (
+                      <option key={`sa-ed-gl-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -6679,6 +6750,43 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       placeholder="Ej. Coach Osvaldo"
                       className="w-full rounded-xl border border-white/[0.1] bg-zinc-950 px-3 py-2 text-xs sm:text-sm text-white"
                     />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                      Dirigido a (target_gender)
+                    </label>
+                    <select
+                      value={newRoutineTargetGender}
+                      onChange={(e) => setNewRoutineTargetGender(e.target.value)}
+                      style={{ colorScheme: 'dark' }}
+                      className="w-full rounded-xl border border-white/[0.1] bg-zinc-950 px-3 py-2 text-xs sm:text-sm text-white"
+                    >
+                      {ROUTINE_TARGET_GENDER_OPTIONS.map((opt) => (
+                        <option key={`sa-nr-tg-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                      Objetivo (goal)
+                    </label>
+                    <select
+                      value={newRoutineGoal}
+                      onChange={(e) => setNewRoutineGoal(e.target.value)}
+                      style={{ colorScheme: 'dark' }}
+                      className="w-full rounded-xl border border-white/[0.1] bg-zinc-950 px-3 py-2 text-xs sm:text-sm text-white"
+                    >
+                      {ROUTINE_GOAL_OPTIONS.map((opt) => (
+                        <option key={`sa-nr-gl-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
