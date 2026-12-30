@@ -253,6 +253,9 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [routineCloneMemberQuery, setRoutineCloneMemberQuery] = useState('');
   const [routineCloneTargetId, setRoutineCloneTargetId] = useState('');
   const [routineExerciseSearch, setRoutineExerciseSearch] = useState('');
+  const [routineEditWaMode, setRoutineEditWaMode] = useState('none'); // 'none' | 'all' | 'day'
+  const [routineEditWaText, setRoutineEditWaText] = useState('');
+  const [routineEditConfirmDeleteDayIdx, setRoutineEditConfirmDeleteDayIdx] = useState(null);
   const [isSavingRoutineModal, setIsSavingRoutineModal] = useState(false);
   const [confirmDeleteRoutine, setConfirmDeleteRoutine] = useState(false);
   const [isDeletingRoutine, setIsDeletingRoutine] = useState(false);
@@ -1156,6 +1159,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         id: ensureValidUuid(),
         gym_id: targetGym,
         is_general: isGeneral,
+        ...(isGeneral ? { forceNewTemplate: true } : {}),
         member_id: isGeneral ? null : targetMember.id,
         member_name: isGeneral
           ? null
@@ -1260,6 +1264,173 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       .slice(0, 15);
   }, [members, routineCloneMemberQuery]);
 
+  const routineEditWaParsed = useMemo(() => {
+    const raw = String(routineEditWaText || '').trim();
+    if (!raw) return null;
+    return parseRoutineText(raw, activeExercisesCatalogForParser);
+  }, [routineEditWaText, activeExercisesCatalogForParser]);
+
+  const routineEditWaDays = useMemo(() => {
+    if (!routineEditWaParsed) return [];
+    return buildRoutineDaysFromParsedText(routineEditWaParsed);
+  }, [routineEditWaParsed]);
+
+  const routineEditWaStats = useMemo(() => {
+    let total = 0;
+    let matched = 0;
+    for (const d of routineEditWaDays) {
+      for (const ex of d.exercises || []) {
+        total += 1;
+        if (ex.matchedInCatalog) matched += 1;
+      }
+    }
+    return { total, matched };
+  }, [routineEditWaDays]);
+
+  const handleApplyWaReplaceAllInEditModal = () => {
+    if (!routineDraft || routineEditWaDays.length === 0) return;
+    const normalized = routineEditWaDays.slice(0, 7).map((d, idx) => ({
+      ...d,
+      dayIndex: idx + 1,
+      label: d.label || `Día ${idx + 1}`,
+      focus: d.focus || d.label || `Día ${idx + 1}`,
+    }));
+    setRoutineDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            days_per_week: normalized.length,
+            days: normalized,
+            days_config: normalized,
+          }
+        : prev
+    );
+    setRoutineActiveDayIdx(0);
+    setRoutineEditWaMode('none');
+    setRoutineEditWaText('');
+    setFeedback(`✓ ${normalized.length} día(s) cargados desde WhatsApp (presiona Guardar para confirmar).`);
+  };
+
+  const handleApplyWaReplaceDayInEditModal = () => {
+    if (!routineDraft || routineEditWaDays.length === 0) return;
+    const parsedDay = routineEditWaDays[0];
+    if (!parsedDay || !Array.isArray(parsedDay.exercises) || parsedDay.exercises.length === 0) return;
+    setRoutineDraft((prev) => {
+      if (!prev || !Array.isArray(prev.days)) return prev;
+      const nextDays = prev.days.map((d, idx) => {
+        if (idx !== routineActiveDayIdx) return d;
+        const nextFocus =
+          parsedDay.focus && !/^d[ií]a\s+\d+$/i.test(parsedDay.focus.trim())
+            ? parsedDay.focus
+            : d.focus;
+        return {
+          ...d,
+          focus: nextFocus || d.focus || d.label,
+          exercises: parsedDay.exercises,
+        };
+      });
+      return {
+        ...prev,
+        days: nextDays,
+        days_config: nextDays,
+      };
+    });
+    setRoutineEditWaMode('none');
+    setRoutineEditWaText('');
+    setFeedback('✓ Ejercicios del día reemplazados desde WhatsApp (presiona Guardar para confirmar).');
+  };
+
+  const handleAddDayInEditModal = () => {
+    if (!routineDraft) return;
+    const currentDays = Array.isArray(routineDraft.days) ? routineDraft.days : [];
+    if (currentDays.length >= 7) return;
+    const nextIdx = currentDays.length;
+    const nextDays = [
+      ...currentDays,
+      {
+        dayIndex: nextIdx + 1,
+        label: `Día ${nextIdx + 1}`,
+        focus: `Día ${nextIdx + 1}`,
+        exercises: [],
+      },
+    ];
+    setRoutineDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            days_per_week: nextDays.length,
+            days: nextDays,
+            days_config: nextDays,
+          }
+        : prev
+    );
+    setRoutineActiveDayIdx(nextIdx);
+    setRoutineEditConfirmDeleteDayIdx(null);
+  };
+
+  const handleDuplicateDayInEditModal = () => {
+    if (!routineDraft) return;
+    const currentDays = Array.isArray(routineDraft.days) ? routineDraft.days : [];
+    if (currentDays.length >= 7) return;
+    const srcDay = currentDays[routineActiveDayIdx];
+    if (!srcDay) return;
+    const stamp = Date.now().toString(36);
+    const nextIdx = currentDays.length;
+    const clonedExercises = (Array.isArray(srcDay.exercises) ? srcDay.exercises : []).map(
+      (ex, eIdx) => ({
+        ...ex,
+        uid: `SA-CPY-${stamp}-${nextIdx + 1}-${eIdx + 1}`,
+      })
+    );
+    const nextDays = [
+      ...currentDays,
+      {
+        ...srcDay,
+        dayIndex: nextIdx + 1,
+        label: `Día ${nextIdx + 1}`,
+        focus: `${String(srcDay.focus || srcDay.label || `Día ${routineActiveDayIdx + 1}`).trim()} (Copia)`,
+        exercises: clonedExercises,
+      },
+    ];
+    setRoutineDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            days_per_week: nextDays.length,
+            days: nextDays,
+            days_config: nextDays,
+          }
+        : prev
+    );
+    setRoutineActiveDayIdx(nextIdx);
+    setRoutineEditConfirmDeleteDayIdx(null);
+  };
+
+  const handleDeleteDayInEditModal = (dayIdxToRemove) => {
+    if (!routineDraft) return;
+    const currentDays = Array.isArray(routineDraft.days) ? routineDraft.days : [];
+    if (currentDays.length <= 1) return;
+    const nextDays = currentDays
+      .filter((_, idx) => idx !== dayIdxToRemove)
+      .map((d, idx) => ({
+        ...d,
+        dayIndex: idx + 1,
+        label: `Día ${idx + 1}`,
+      }));
+    setRoutineDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            days_per_week: nextDays.length,
+            days: nextDays,
+            days_config: nextDays,
+          }
+        : prev
+    );
+    setRoutineActiveDayIdx((prevIdx) => Math.max(0, Math.min(prevIdx, nextDays.length - 1)));
+    setRoutineEditConfirmDeleteDayIdx(null);
+  };
+
   const openRoutineInspector = (r) => {
     const cloned = {
       ...r,
@@ -1281,6 +1452,9 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setRoutineCloneTargetId('');
     setRoutineCloneMemberQuery('');
     setRoutineExerciseSearch('');
+    setRoutineEditWaMode('none');
+    setRoutineEditWaText('');
+    setRoutineEditConfirmDeleteDayIdx(null);
     setConfirmDeleteRoutine(false);
   };
 
@@ -1291,9 +1465,20 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setErrorMsg('');
     try {
       const nextCoachName = String(routineDraft.coach_name || '').trim();
+      const updatedDays = (Array.isArray(routineDraft.days) ? routineDraft.days : []).map(
+        (d, idx) => ({
+          ...d,
+          dayIndex: idx + 1,
+          label: d.label || `Día ${idx + 1}`,
+          focus: d.focus || d.label || `Día ${idx + 1}`,
+        })
+      );
       const res = await upsertMemberRoutineInCloud(
         {
           ...routineDraft,
+          days: updatedDays,
+          days_config: updatedDays,
+          days_per_week: Math.max(1, updatedDays.length || Number(routineDraft.days_per_week) || 1),
           ...(nextCoachName ? { coach_name: nextCoachName, assigned_by_name: nextCoachName } : {}),
         },
         routineDraft.gym_id || 'default'
@@ -4073,31 +4258,231 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 </div>
               </div>
 
-              {/* Días de la rutina */}
-              {Array.isArray(routineDraft.days) && routineDraft.days.length > 0 && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {routineDraft.days.map((d, dIdx) => (
+              {/* Días de la rutina + Herramientas Pro de WhatsApp y edición de días */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                    Días de la rutina ({Array.isArray(routineDraft.days) ? routineDraft.days.length : 0}/7)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRoutineEditWaText('');
+                        setRoutineEditWaMode((prev) => (prev === 'all' ? 'none' : 'all'));
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition ${
+                        routineEditWaMode === 'all'
+                          ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                          : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                      }`}
+                    >
+                      <MessageSquare className="h-3 w-3" />
+                      Pegar WhatsApp (Reemplazar toda)
+                    </button>
+                    {(!Array.isArray(routineDraft.days) || routineDraft.days.length < 7) && (
                       <button
-                        key={dIdx}
                         type="button"
-                        onClick={() => setRoutineActiveDayIdx(dIdx)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                          routineActiveDayIdx === dIdx
-                            ? 'bg-[#DC2626] text-white'
-                            : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
-                        }`}
+                        onClick={handleAddDayInEditModal}
+                        className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-zinc-900 hover:border-white/35 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                       >
-                        {d.label} ({d.exercises?.length || 0})
+                        <Plus className="h-3 w-3" /> Agregar día
                       </button>
-                    ))}
+                    )}
                   </div>
+                </div>
 
-                  {(() => {
-                    const activeDay = routineDraft.days[routineActiveDayIdx];
-                    if (!activeDay) return null;
-                    return (
+                {/* Panel WhatsApp (Toda la rutina o Solo el día actual) */}
+                {routineEditWaMode !== 'none' && (
+                  <div className="rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-emerald-300">
+                        {routineEditWaMode === 'all'
+                          ? 'Pegar rutina completa de WhatsApp (reemplaza todos los días)'
+                          : `Reemplazar ejercicios de ${
+                              routineDraft.days?.[routineActiveDayIdx]?.label ||
+                              `Día ${routineActiveDayIdx + 1}`
+                            } (WhatsApp)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoutineEditWaMode('none');
+                          setRoutineEditWaText('');
+                        }}
+                        className="text-zinc-400 hover:text-white cursor-pointer"
+                        aria-label="Cerrar pegado WhatsApp"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={routineEditWaText}
+                      onChange={(e) => setRoutineEditWaText(e.target.value)}
+                      placeholder={
+                        routineEditWaMode === 'all'
+                          ? 'Pega aquí los días y ejercicios desde WhatsApp...'
+                          : 'Pega aquí los ejercicios de este día (ej. Press banca 4x10)...'
+                      }
+                      className="w-full rounded-xl border border-white/[0.1] bg-zinc-950 p-2.5 text-xs font-mono text-white placeholder:text-zinc-600"
+                    />
+                    {routineEditWaDays.length > 0 && (
                       <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-emerald-200">
+                            {routineEditWaMode === 'all'
+                              ? `Detectados ${routineEditWaDays.length} día(s) · ${routineEditWaStats.total} ejercicio(s)`
+                              : `Detectados ${routineEditWaDays[0]?.exercises?.length || 0} ejercicio(s)`}
+                          </span>
+                          <span className="text-zinc-300">
+                            {routineEditWaStats.matched}/{routineEditWaStats.total} emparejados con gym_exercises
+                          </span>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto space-y-1.5">
+                          {(routineEditWaMode === 'all'
+                            ? routineEditWaDays
+                            : routineEditWaDays.slice(0, 1)
+                          ).map((wd) => (
+                            <div
+                              key={`ed-wa-prev-${wd.dayIndex}`}
+                              className="rounded-xl border border-white/[0.08] bg-zinc-950 px-2.5 py-2 text-[11px] space-y-1"
+                            >
+                              <div className="font-black text-white">
+                                {wd.label}: {wd.focus} ({wd.exercises.length} ej.)
+                              </div>
+                              <div className="text-zinc-400 line-clamp-2">
+                                {wd.exercises
+                                  .map((ex) => `${ex.name} ${ex.series}×${ex.reps}`)
+                                  .join(' · ')}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={
+                            routineEditWaMode === 'all'
+                              ? handleApplyWaReplaceAllInEditModal
+                              : handleApplyWaReplaceDayInEditModal
+                          }
+                          className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2 text-xs font-black text-white cursor-pointer"
+                        >
+                          {routineEditWaMode === 'all'
+                            ? 'Aplicar y reemplazar toda la rutina'
+                            : 'Aplicar y reemplazar solo este día'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {Array.isArray(routineDraft.days) && routineDraft.days.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {routineDraft.days.map((d, dIdx) => (
+                        <button
+                          key={dIdx}
+                          type="button"
+                          onClick={() => {
+                            setRoutineActiveDayIdx(dIdx);
+                            setRoutineEditConfirmDeleteDayIdx(null);
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                            routineActiveDayIdx === dIdx
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+                          }`}
+                        >
+                          {d.label || `Día ${dIdx + 1}`} ({d.exercises?.length || 0})
+                        </button>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const activeDay = routineDraft.days[routineActiveDayIdx];
+                      if (!activeDay) return null;
+                      const isConfirmDelDay = routineEditConfirmDeleteDayIdx === routineActiveDayIdx;
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="rounded-xl border border-white/[0.08] bg-zinc-950/90 p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={activeDay.focus ?? activeDay.name ?? ''}
+                                onChange={(e) =>
+                                  setRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === routineActiveDayIdx
+                                        ? { ...d, focus: e.target.value, name: e.target.value }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                placeholder="Título o enfoque del día (ej. Pecho y Tríceps)"
+                                className="flex-1 min-w-[160px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRoutineEditWaText('');
+                                  setRoutineEditWaMode((prev) =>
+                                    prev === 'day' ? 'none' : 'day'
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                                  routineEditWaMode === 'day'
+                                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                                }`}
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                                Reemplazar día
+                              </button>
+                              {routineDraft.days.length < 7 && (
+                                <button
+                                  type="button"
+                                  onClick={handleDuplicateDayInEditModal}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 hover:border-white/35 px-2.5 py-1.5 text-[11px] font-bold text-zinc-200 cursor-pointer"
+                                  title="Copiar este día como uno nuevo"
+                                >
+                                  <Copy className="h-3 w-3" /> Duplicar día
+                                </button>
+                              )}
+                              {routineDraft.days.length > 1 &&
+                                (isConfirmDelDay ? (
+                                  <div className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-950/60 px-2 py-1 text-[10px]">
+                                    <span className="text-rose-200 font-bold">¿Quitar día?</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteDayInEditModal(routineActiveDayIdx)}
+                                      className="rounded bg-rose-600 px-2 py-0.5 font-black text-white cursor-pointer"
+                                    >
+                                      Sí
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setRoutineEditConfirmDeleteDayIdx(null)}
+                                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-300 cursor-pointer"
+                                    >
+                                      No
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRoutineEditConfirmDeleteDayIdx(routineActiveDayIdx)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-950/30 px-2 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-900/50 cursor-pointer"
+                                    title="Eliminar este día"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
                         {(activeDay.exercises || []).map((ex, eIdx) => (
                           <div
                             key={`${ex.uid || ex.name}-${eIdx}`}
@@ -4261,6 +4646,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   })()}
                 </div>
               )}
+              </div>
 
               <button
                 type="button"

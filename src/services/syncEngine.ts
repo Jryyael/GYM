@@ -9680,9 +9680,15 @@ export async function fetchMemberRoutinesFromCloud(
   const canonicalGymId = resolveCanonicalGymId(gymId);
   const isLegacyDefaultTenant =
     canonicalGymId === 'default' || canonicalGymId === 'black-horse';
-  const templateGymCandidates = isLegacyDefaultTenant
-    ? Array.from(new Set([canonicalGymId, 'default', 'black-horse'].filter(Boolean)))
-    : [canonicalGymId].filter(Boolean);
+  const templateGymCandidates = Array.from(
+    new Set(
+      [
+        canonicalGymId,
+        'default',
+        ...(isLegacyDefaultTenant ? ['black-horse'] : []),
+      ].filter(Boolean)
+    )
+  );
   const cleanMemberId = String(options?.memberId || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '');
@@ -9723,15 +9729,20 @@ export async function fetchMemberRoutinesFromCloud(
     }
     const hydrated = data
       .map(hydrateMemberRoutineRow)
-      .filter((r) =>
-        r.is_general
-          ? isLegacyDefaultTenant
-            ? templateGymCandidates.includes(resolveCanonicalGymId(r.gym_id)) ||
-              r.gym_id === 'black-horse'
-            : resolveCanonicalGymId(r.gym_id) === canonicalGymId
-          : resolveCanonicalGymId(r.gym_id) === canonicalGymId &&
-            (!cleanMemberId || String(r.member_id || '').trim() === cleanMemberId)
-      )
+      .filter((r) => {
+        const rCanonicalGym = resolveCanonicalGymId(r.gym_id);
+        if (r.is_general) {
+          return (
+            rCanonicalGym === canonicalGymId ||
+            rCanonicalGym === 'default' ||
+            (isLegacyDefaultTenant && r.gym_id === 'black-horse')
+          );
+        }
+        return (
+          rCanonicalGym === canonicalGymId &&
+          (!cleanMemberId || String(r.member_id || '').trim() === cleanMemberId)
+        );
+      })
       .sort((a, b) => {
         if (Boolean(a.is_general) !== Boolean(b.is_general)) {
           return a.is_general ? 1 : -1;

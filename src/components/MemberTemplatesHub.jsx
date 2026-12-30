@@ -23,11 +23,26 @@ import {
   X,
 } from 'lucide-react';
 import {
-  WEEKLY_PLANS_CATALOG,
   normalizeExerciseText,
   resolveScheduledTemplateEntry,
   splitCustomTemplatesAndPrograms,
 } from '../data/weeklyPlansCatalog';
+
+function cleanCloudRoutineTitle(rawTitle = '') {
+  return String(rawTitle || '')
+    .replace(/(\(\s*\d+\s*d[ií]as?\s*\))(?:\s*\1)+/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractCloudNonEmptyDays(tpl) {
+  const raw = Array.isArray(tpl?.days_config)
+    ? tpl.days_config
+    : Array.isArray(tpl?.days)
+    ? tpl.days
+    : [];
+  return raw.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0);
+}
 import { getMexicoDateString } from '../utils/memberEnrich';
 
 const DAY_SHORT_CODE = {
@@ -88,7 +103,7 @@ export default function MemberTemplatesHub({
   useCustomWeek = false,
   customTemplates = [],
   customWeekSchedule = {},
-  readyGymTemplates = [],
+  cloudGeneralTemplates = [],
   sharedRoutines = [],
   sharedRoutinesErrorMsg = '',
   isLoadingSharedRoutines = false,
@@ -136,13 +151,12 @@ export default function MemberTemplatesHub({
   onUseTemplateToday,
   onPreviewTemplate,
   onAssignTemplateToDay,
-  onApplyWeeklyPlan,
-  onSaveWeeklyProgram,
   onApplySavedWeeklyProgram,
   onApplySharedWeekly,
   onSaveSharedWeekly,
   onDeleteSharedRoutine,
   onApplyCloudWeekly,
+  onSaveCloudWeekly,
   onUseSharedRoutine,
   onImportSingleDayToWeek,
   onLoadSharedRoutines,
@@ -192,7 +206,7 @@ export default function MemberTemplatesHub({
 
   const resolveDayAssignedTemplate = (weekKey) => {
     const assignedId = customWeekSchedule?.[weekKey] || null;
-    return resolveScheduledTemplateEntry(assignedId, customTemplates, readyGymTemplates);
+    return resolveScheduledTemplateEntry(assignedId, customTemplates, []);
   };
 
   const summaryAssignedTpl = resolveDayAssignedTemplate(summaryDayMeta.key);
@@ -301,40 +315,41 @@ export default function MemberTemplatesHub({
     return true;
   };
 
-  const filteredWeeklyPlans = useMemo(
+  const focusMatchedCloudTemplates = useMemo(
     () =>
-      WEEKLY_PLANS_CATALOG.filter((plan) => {
-        if (
-          plantillasDaysFilter !== 'todos' &&
-          String(plan.daysPerWeek) !== String(plantillasDaysFilter)
-        ) {
-          return false;
-        }
-        if (!matchesFocusFilter(plan.focus, `${plan.title} ${plan.subtitle}`)) {
+      (Array.isArray(cloudGeneralTemplates) ? cloudGeneralTemplates : []).filter((tpl) => {
+        const nonEmptyDays = extractCloudNonEmptyDays(tpl);
+        if (nonEmptyDays.length === 0) return false;
+        const dayAndExText = nonEmptyDays
+          .map(
+            (d) =>
+              `${d?.focus || d?.name || d?.label || ''} ${(d?.exercises || [])
+                .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
+                .join(' ')}`
+          )
+          .join(' ');
+        const fullText = `${tpl?.title || ''} ${tpl?.methodology || ''} ${tpl?.goal || ''} ${
+          tpl?.coach_name || tpl?.assigned_by_name || ''
+        } ${dayAndExText}`;
+        if (!matchesFocusFilter(tpl?.focus || '', fullText)) {
           return false;
         }
         if (!qPlantNorm) return true;
-        const dayNames = customWeekDays.map((wd) => plan.schedule?.[wd.key]?.name || '').join(' ');
-        const hay = normalizeExerciseText(
-          `${plan.title} ${plan.subtitle} ${plan.focusLabel} ${plan.daysPerWeek} dias ${plan.level} ${dayNames}`
-        );
-        return hay.includes(qPlantNorm);
+        return normalizeExerciseText(
+          `${fullText} ${nonEmptyDays.length} dias`
+        ).includes(qPlantNorm);
       }),
-    [plantillasDaysFilter, plantillasFocusFilter, qPlantNorm, customWeekDays]
+    [cloudGeneralTemplates, plantillasFocusFilter, qPlantNorm]
   );
 
-  const filteredReadyTemplates = useMemo(
+  const filteredCloudTemplates = useMemo(
     () =>
-      (Array.isArray(readyGymTemplates) ? readyGymTemplates : []).filter((tpl) => {
-        const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-        const textAll = `${tpl?.name || ''} ${tpl?.subtitle || ''} ${exList
-          .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
-          .join(' ')}`;
-        if (!matchesFocusFilter('', textAll)) return false;
-        if (!qPlantNorm) return true;
-        return normalizeExerciseText(textAll).includes(qPlantNorm);
+      focusMatchedCloudTemplates.filter((tpl) => {
+        if (plantillasDaysFilter === 'todos') return true;
+        const activeCount = extractCloudNonEmptyDays(tpl).length;
+        return String(activeCount) === String(plantillasDaysFilter);
       }),
-    [readyGymTemplates, plantillasFocusFilter, qPlantNorm]
+    [focusMatchedCloudTemplates, plantillasDaysFilter]
   );
 
   const filteredSharedRoutines = useMemo(
@@ -474,17 +489,17 @@ export default function MemberTemplatesHub({
       id: sourcePlan.id || `plan-${Date.now()}`,
       sourceKind,
       rawPlan: sourcePlan,
-      title: String(sourcePlan.title || 'Programa semanal').trim(),
+      title: cleanCloudRoutineTitle(sourcePlan.title || 'Programa semanal'),
       subtitle: String(
         sourcePlan.subtitle || sourcePlan.description || sourcePlan.goal || ''
       ).trim(),
       focusLabel: String(
-        sourcePlan.focusLabel || sourcePlan.focus || sourcePlan.methodology || 'Entrenamiento'
+        sourcePlan.focusLabel || sourcePlan.focus || sourcePlan.methodology || sourcePlan.goal || 'Entrenamiento'
       ).trim(),
       sourceAuthor:
         sourceKind === 'shared_weekly'
           ? String(sourcePlan.author_name || 'Comunidad')
-          : tenantBrandName,
+          : String(sourcePlan.coach_name || sourcePlan.assigned_by_name || tenantBrandName),
       days: resolvedDays,
     });
   };
@@ -500,8 +515,6 @@ export default function MemberTemplatesHub({
       const { sourceKind, rawPlan, title, days } = programPreview;
       if (sourceKind === 'saved_program') {
         await onApplySavedWeeklyProgram?.(rawPlan);
-      } else if (sourceKind === 'catalog') {
-        await onApplyWeeklyPlan?.(rawPlan);
       } else if (sourceKind === 'shared_weekly') {
         await onApplySharedWeekly?.(rawPlan);
       } else {
@@ -935,16 +948,20 @@ export default function MemberTemplatesHub({
         isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'
       } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
     >
-      {/* Barra superior del Hub: Mi Semana | Mis Rutinas | Explorar */}
+      {/* Barra superior del Hub: Mi Semana | Explorar | Mis Rutinas */}
       <div className="bh-glass-panel bh-specular-top rounded-2xl p-1.5 grid grid-cols-3 gap-1">
         {[
           { id: 'semana', label: 'Mi Semana' },
+          {
+            id: 'explorar',
+            label: 'Explorar',
+            count: cloudGeneralTemplates.length > 0 ? cloudGeneralTemplates.length : undefined,
+          },
           {
             id: 'mis',
             label: 'Mis Rutinas',
             count: savedWeeklyPrograms.length + savedSingleTemplates.length,
           },
-          { id: 'explorar', label: 'Explorar' },
         ].map((tabItem) => {
           const isTabActive = activeTab === tabItem.id;
           return (
@@ -1250,10 +1267,19 @@ export default function MemberTemplatesHub({
                   ))}
                 </div>
               ) : (
-                <div className="rounded-xl border border-dashed border-white/[0.1] bg-[#121216] px-4 py-4 text-center text-xs text-zinc-400 leading-relaxed">
-                  Sin rutina asignada para {summaryDayMeta.label}. Toca{' '}
-                  <strong className="text-white">Cambiar día</strong> para elegir una rutina o
-                  explora programas semanales.
+                <div className="rounded-xl border border-dashed border-white/[0.1] bg-[#121216] px-4 py-4 text-center space-y-2.5">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Sin rutina asignada para {summaryDayMeta.label}. Toca{' '}
+                    <strong className="text-white">Cambiar día</strong> para elegir una rutina o
+                    explora los programas oficiales del gimnasio.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onChangePlantillasTab?.('explorar')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#DC2626] hover:bg-[#EF4444] px-3.5 py-2 text-[11px] font-black text-white cursor-pointer transition"
+                  >
+                    <span>Explorar programas →</span>
+                  </button>
                 </div>
               )}
 
@@ -1906,18 +1932,10 @@ export default function MemberTemplatesHub({
             </div>
 
             {explorarCatalogMode === 'planes' && (() => {
-              const focusMatchedPlans = WEEKLY_PLANS_CATALOG.filter((plan) => {
-                if (!matchesFocusFilter(plan.focus, `${plan.title} ${plan.subtitle}`)) return false;
-                if (!qPlantNorm) return true;
-                const dayNames = customWeekDays.map((wd) => plan.schedule?.[wd.key]?.name || '').join(' ');
-                const hay = normalizeExerciseText(
-                  `${plan.title} ${plan.subtitle} ${plan.focusLabel} ${plan.daysPerWeek} dias ${plan.level} ${dayNames}`
-                );
-                return hay.includes(qPlantNorm);
-              });
               const dayCountMap = new Map();
-              focusMatchedPlans.forEach((p) => {
-                const k = String(p.daysPerWeek);
+              focusMatchedCloudTemplates.forEach((tpl) => {
+                const count = extractCloudNonEmptyDays(tpl).length;
+                const k = String(count);
                 dayCountMap.set(k, (dayCountMap.get(k) || 0) + 1);
               });
               return (
@@ -1926,7 +1944,7 @@ export default function MemberTemplatesHub({
                   className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
                 >
                   {[
-                    { id: 'todos', label: 'Todos', count: focusMatchedPlans.length },
+                    { id: 'todos', label: 'Todos', count: focusMatchedCloudTemplates.length },
                     { id: '3', label: '3 días', count: dayCountMap.get('3') || 0 },
                     { id: '4', label: '4 días', count: dayCountMap.get('4') || 0 },
                     { id: '5', label: '5 días', count: dayCountMap.get('5') || 0 },
@@ -1987,31 +2005,57 @@ export default function MemberTemplatesHub({
           {explorarCatalogMode === 'planes' ? (
             <div className="space-y-4">
               {(() => {
-                const renderExplorePlanCard = (plan, planIdx = 0) => {
+                const buildApplyDaysForCloud = (tpl) => {
+                  const nonEmptyDays = extractCloudNonEmptyDays(tpl);
+                  return nonEmptyDays.map((d, idx) => {
+                    const wKey = normalizeWeekKeySafe(
+                      d?.dayKey || `dia-${idx + 1}`,
+                      d?.label || d?.day || ''
+                    );
+                    const meta =
+                      customWeekDays.find((w) => w.key === wKey) || customWeekDays[idx % 7];
+                    return {
+                      key: meta?.key || customWeekDays[idx % 7]?.key || `d${idx + 1}`,
+                      label: d?.label || d?.day || meta?.label || `Día ${idx + 1}`,
+                      name: d?.focus || d?.name || d?.label || `Día ${idx + 1}`,
+                      exercises: Array.isArray(d?.exercises) ? d.exercises : [],
+                    };
+                  });
+                };
+
+                const renderCloudProgramCard = (tpl, planIdx = 0) => {
+                  const nonEmptyDays = extractCloudNonEmptyDays(tpl);
+                  const activeDaysCount = nonEmptyDays.length;
+                  const cleanTitle = cleanCloudRoutineTitle(
+                    tpl.title || tpl.methodology || 'Programa del Gym'
+                  );
+                  const applyDays = buildApplyDaysForCloud(tpl);
                   const isCurrentlyApplied = customWeekDays.some((wd) => {
                     const assignedVal = String(customWeekSchedule?.[wd.key] || '');
                     return (
-                      assignedVal.startsWith(`wp-prog-${plan.id}::`) ||
-                      assignedVal.startsWith(`wp-${plan.id}-`)
+                      assignedVal.startsWith(`cl-prog-${tpl.id}::`) ||
+                      assignedVal.startsWith(`cl-${tpl.id}-`)
                     );
                   });
                   const isSavedInLibrary = savedWeeklyPrograms.some(
                     (p) =>
-                      String(p?.sourceWeeklyPlanId || '') === String(plan.id) ||
-                      String(p?.id || '') === `wp-prog-${plan.id}`
+                      String(p?.sourceCloudId || '') === String(tpl.id) ||
+                      String(p?.id || '') === `cl-prog-${tpl.id}`
                   );
-                  const planDayList = customWeekDays
-                    .map((wd) => ({ wd, dayObj: plan.schedule?.[wd.key] || null }))
-                    .filter((item) => item.dayObj && Array.isArray(item.dayObj.exercises) && item.dayObj.exercises.length > 0);
-                  const activeDaysCount = planDayList.length;
-                  const firstDayExercises = (planDayList[0]?.dayObj?.exercises || [])
+                  const coachLabel = String(
+                    tpl.coach_name || tpl.assigned_by_name || ''
+                  ).trim();
+                  const badgeFocus = String(
+                    tpl.goal || tpl.methodology || 'Oficial Gym'
+                  ).trim();
+                  const firstDayExercises = (nonEmptyDays[0]?.exercises || [])
                     .slice(0, 3)
-                    .map((ex) => ex?.name || '')
+                    .map((ex) => ex?.name || ex?.ejercicio || '')
                     .filter(Boolean);
 
                   return (
                     <motion.div
-                      key={plan.id}
+                      key={tpl.id}
                       initial={{ opacity: 0, y: 16 }}
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.15 }}
@@ -2029,11 +2073,11 @@ export default function MemberTemplatesHub({
                       <div
                         role="button"
                         tabIndex={0}
-                        onClick={() => openProgramViewer(plan, 'catalog')}
+                        onClick={() => openProgramViewer({ ...tpl, title: cleanTitle }, 'cloud_routine')}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            openProgramViewer(plan, 'catalog');
+                            openProgramViewer({ ...tpl, title: cleanTitle }, 'cloud_routine');
                           }
                         }}
                         className="space-y-2 cursor-pointer text-left"
@@ -2041,14 +2085,16 @@ export default function MemberTemplatesHub({
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-full border border-[#EF4444]/35 bg-[#DC2626]/12 px-2.5 py-0.5 text-[10px] font-bold text-red-200">
-                              {plan.focusLabel}
+                              {badgeFocus}
                             </span>
                             <span className="rounded-full border border-white/[0.08] bg-[#18181D] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular">
-                              {activeDaysCount} días/sem
+                              {activeDaysCount} {activeDaysCount === 1 ? 'día/sem' : 'días/sem'}
                             </span>
-                            <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 capitalize">
-                              Nivel {plan.level}
-                            </span>
+                            {coachLabel && (
+                              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300">
+                                {coachLabel}
+                              </span>
+                            )}
                           </div>
                           {isCurrentlyApplied && (
                             <span className="rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
@@ -2058,18 +2104,17 @@ export default function MemberTemplatesHub({
                         </div>
 
                         <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words">
-                          {plan.title}
+                          {cleanTitle}
                         </h3>
-                        <p className="text-xs text-zinc-400 leading-relaxed">{plan.subtitle}</p>
 
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {planDayList.map((entry, idx) => (
+                          {nonEmptyDays.map((dayItem, idx) => (
                             <span
-                              key={`${plan.id}-pv-${idx}`}
+                              key={`${tpl.id}-pv-${idx}`}
                               className="rounded-lg border border-white/[0.07] bg-[#18181D] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 leading-snug"
                             >
                               <strong className="text-white font-mono mr-1">D{idx + 1}</strong>
-                              {entry.dayObj.name}
+                              {dayItem.focus || dayItem.name || dayItem.label || `Día ${idx + 1}`}
                             </span>
                           ))}
                         </div>
@@ -2085,7 +2130,7 @@ export default function MemberTemplatesHub({
                       <div className="grid grid-cols-[1fr_1fr_auto] gap-2 pt-1 border-t border-white/[0.06]">
                         <button
                           type="button"
-                          onClick={() => openProgramViewer(plan, 'catalog')}
+                          onClick={() => openProgramViewer({ ...tpl, title: cleanTitle }, 'cloud_routine')}
                           className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-2.5 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5 shrink-0" />
@@ -2095,9 +2140,13 @@ export default function MemberTemplatesHub({
                           type="button"
                           disabled={isSavingTemplate}
                           onClick={async () => {
-                            await onApplyWeeklyPlan?.(plan);
+                            await onApplyCloudWeekly?.({
+                              id: tpl.id,
+                              title: cleanTitle,
+                              days: applyDays,
+                            });
                             setHubActionToast({
-                              message: `✓ "${plan.title}" aplicado a Mi Semana`,
+                              message: `✓ "${cleanTitle}" aplicado a Mi Semana`,
                               actionLabel: 'Ver en Mi Semana',
                               targetDayKey: 'lun',
                             });
@@ -2112,10 +2161,15 @@ export default function MemberTemplatesHub({
                           disabled={isSavingTemplate}
                           title="Guardar en Mis Rutinas sin cambiar Mi Semana"
                           onClick={async () => {
-                            const res = await onSaveWeeklyProgram?.(plan);
+                            const res = await onSaveCloudWeekly?.({
+                              id: tpl.id,
+                              title: cleanTitle,
+                              days: applyDays,
+                              focusLabel: badgeFocus,
+                            });
                             if (res?.ok !== false) {
                               setHubActionToast({
-                                message: `✓ "${plan.title}" guardado en Mis Rutinas`,
+                                message: `✓ "${cleanTitle}" guardado en Mis Rutinas`,
                                 actionLabel: '',
                                 targetDayKey: '',
                               });
@@ -2141,221 +2195,53 @@ export default function MemberTemplatesHub({
                   );
                 };
 
-                if (filteredWeeklyPlans.length === 0) {
-                  const targetDaysNum = Number(plantillasDaysFilter) || 4;
-                  const closestPlans = [...WEEKLY_PLANS_CATALOG]
-                    .sort((a, b) => {
-                      const aFocus = matchesFocusFilter(a.focus, `${a.title} ${a.subtitle}`) ? 0 : 1;
-                      const bFocus = matchesFocusFilter(b.focus, `${b.title} ${b.subtitle}`) ? 0 : 1;
-                      if (aFocus !== bFocus) return aFocus - bFocus;
-                      return (
-                        Math.abs((a.daysPerWeek || 4) - targetDaysNum) -
-                        Math.abs((b.daysPerWeek || 4) - targetDaysNum)
-                      );
-                    })
-                    .slice(0, 3);
-
+                if (cloudGeneralTemplates.length === 0) {
                   return (
-                    <div className="space-y-4">
-                      <div className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-5 text-center space-y-2.5">
-                        <div className="text-sm font-black text-white">
-                          No hay programas exactos con esa combinación
-                        </div>
-                        <p className="text-xs text-zinc-400 leading-relaxed">
-                          Te mostramos abajo las opciones más cercanas, o puedes ver todo el catálogo.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onChangeSearchQuery?.('');
-                            onChangeDaysFilter?.('todos');
-                            onChangeFocusFilter?.('todos');
-                          }}
-                          className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] px-4 py-2 text-xs font-black text-white transition cursor-pointer"
-                        >
-                          Ver todos los programas ({WEEKLY_PLANS_CATALOG.length})
-                        </button>
+                    <div className="bh-glass-panel bh-specular-top rounded-[24px] p-6 text-center space-y-2.5">
+                      <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
+                        <Dumbbell className="h-4 w-4" />
                       </div>
+                      <div className="text-sm font-black text-white">
+                        Aún no hay programas oficiales publicados
+                      </div>
+                      <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
+                        Cuando tu gimnasio publique programas semanales o plantillas en la nube,
+                        aparecerán aquí automáticamente.
+                      </p>
+                    </div>
+                  );
+                }
 
-                      {closestPlans.length > 0 && (
-                        <div className="space-y-3">
-                          <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
-                            Programas cercanos recomendados
-                          </div>
-                          {closestPlans.map((plan, cIdx) => renderExplorePlanCard(plan, cIdx))}
-                        </div>
-                      )}
+                if (filteredCloudTemplates.length === 0) {
+                  return (
+                    <div className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-5 text-center space-y-2.5">
+                      <div className="text-sm font-black text-white">
+                        No hay programas exactos con esa combinación
+                      </div>
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        Prueba quitando los filtros para ver todos los programas oficiales del gym.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeSearchQuery?.('');
+                          onChangeDaysFilter?.('todos');
+                          onChangeFocusFilter?.('todos');
+                        }}
+                        className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] px-4 py-2 text-xs font-black text-white transition cursor-pointer"
+                      >
+                        Ver todos los programas ({cloudGeneralTemplates.length})
+                      </button>
                     </div>
                   );
                 }
 
                 return (
                   <div className="space-y-3">
-                    {filteredWeeklyPlans.map((plan, pIdx) => renderExplorePlanCard(plan, pIdx))}
+                    {filteredCloudTemplates.map((tpl, pIdx) => renderCloudProgramCard(tpl, pIdx))}
                   </div>
                 );
               })()}
-
-              {/* Sesiones individuales (1 día) */}
-              {filteredReadyTemplates.length > 0 && (
-                <div className="space-y-3 pt-1">
-                  <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
-                    Sesiones individuales ({filteredReadyTemplates.length})
-                  </div>
-                  {filteredReadyTemplates.map((readyTpl, rIdx) => {
-                    const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
-                    const totalSets = exList.reduce(
-                      (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                      0
-                    );
-                    const estMins =
-                      readyTpl.id === 'ready-fullbody'
-                        ? 45
-                        : Math.max(25, Math.round(totalSets * 2.5));
-                    const dist = computeMuscleDistributionPct
-                      ? computeMuscleDistributionPct(exList, readyTpl.name).slice(0, 3)
-                      : [];
-                    const readyTarget = {
-                      source: 'template',
-                      key: `ready:${readyTpl.id}`,
-                      templateId: readyTpl.id,
-                      dayKey: readyTpl.id,
-                      title: readyTpl.name,
-                      exercises: exList,
-                    };
-                    const alreadyCloned = customTemplates.some(
-                      (c) => String(c?.sourceReadyId || '') === readyTpl.id
-                    );
-
-                    return (
-                      <motion.div
-                        key={readyTpl.id}
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 0.15 }}
-                        transition={{
-                          duration: 0.26,
-                          delay: Math.min(rIdx, 5) * 0.045,
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                        className="bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug break-words flex-1">
-                              {readyTpl.name}
-                            </h3>
-                            {exList.length > 0 && onPreviewTemplate && (
-                              <button
-                                type="button"
-                                aria-label={`Ver ejercicios y animaciones de ${readyTpl.name}`}
-                                title="Ver ejercicios y animaciones"
-                                onClick={() => onPreviewTemplate(readyTarget)}
-                                className="h-8 w-8 rounded-full border border-white/[0.1] bg-[#18181D] text-zinc-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-xs font-medium text-zinc-400 bh-tabular">
-                            {exList.length}{' '}
-                            {exList.length === 1 ? 'ejercicio' : 'ejercicios'} · ~{estMins} min
-                          </div>
-                          {dist.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                              {dist.map((d) => (
-                                <span
-                                  key={`${readyTpl.id}-chip-${d.muscle}`}
-                                  className="rounded-full border border-white/[0.08] bg-[#18181D] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular"
-                                >
-                                  {d.muscle} {d.pct}%
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {dist.length > 0 && (
-                          <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
-                            {dist.map((d, dIdx) => (
-                              <motion.div
-                                key={`${readyTpl.id}-bar-${d.muscle}`}
-                                initial={{ width: 0 }}
-                                whileInView={{ width: `${d.pct}%` }}
-                                viewport={{ once: true, amount: 0.2 }}
-                                transition={{
-                                  type: 'spring',
-                                  stiffness: 260,
-                                  damping: 28,
-                                  delay: dIdx * 0.05,
-                                }}
-                                className={`h-full rounded-full bg-gradient-to-r ${
-                                  BAR_GRADIENTS[dIdx % BAR_GRADIENTS.length]
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-2 gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onUseTemplateToday?.(readyTarget)}
-                            className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                          >
-                            <Play className="h-3.5 w-3.5 fill-current shrink-0" />
-                            <span>Entrenar</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isSavingTemplate}
-                            onClick={async () => {
-                              const cloned = {
-                                id: `tpl-${Date.now()}`,
-                                sourceReadyId: readyTpl.id,
-                                name: readyTpl.name,
-                                updatedAt: new Date().toISOString(),
-                                exercises: exList.map((item, idx) => ({
-                                  ...item,
-                                  uid: `TPL-EX-${Date.now()}-${idx}`,
-                                })),
-                              };
-                              const saveRes = await onSaveCustomTemplates?.([
-                                cloned,
-                                ...customTemplates,
-                              ]);
-                              if (saveRes?.ok !== false) {
-                                setHubActionToast({
-                                  message: `✓ "${readyTpl.name}" guardada en Mis Rutinas`,
-                                  actionLabel: '',
-                                  targetDayKey: '',
-                                });
-                              }
-                            }}
-                            className={`rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
-                              alreadyCloned
-                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
-                                : 'border-white/[0.12] bg-[#18181D] text-zinc-100 hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            {alreadyCloned ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 shrink-0" />
-                                <span>Guardada</span>
-                              </>
-                            ) : (
-                              <>
-                                <Plus className="h-3.5 w-3.5 shrink-0" />
-                                <span>Guardar</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
           ) : (
             <div className="space-y-3">

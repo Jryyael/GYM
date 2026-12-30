@@ -895,9 +895,10 @@ export function resolveScheduledTemplateEntry(
 }
 
 /**
- * Separa `customTemplates` en:
- * - `programs`: programas semanales agrupados (nuevos `isWeeklyProgram: true` y agrupados legacy por `sourceWeeklyPlanId` / `sourceCloudId` / `sourceSharedId`)
- * - `singletons`: sesiones individuales de 1 solo día
+ * Separa `customTemplates` reales del socio en:
+ * - `programs`: programas semanales agrupados (`isWeeklyProgram: true` o legados `cl:` / `sh:`)
+ * - `singletons`: sesiones individuales creadas por el socio
+ * Excluye plantillas hardcodeadas heredadas (`wp-*` / `ready-*`) para mantener 100% fuentes reales.
  */
 export function splitCustomTemplatesAndPrograms(customTemplates = []) {
   const list = Array.isArray(customTemplates) ? customTemplates : [];
@@ -907,16 +908,23 @@ export function splitCustomTemplatesAndPrograms(customTemplates = []) {
 
   list.forEach((tpl) => {
     if (!tpl || typeof tpl !== 'object') return;
+    const rawId = String(tpl.id || '').trim();
+    if (
+      rawId.startsWith('wp-') ||
+      rawId.startsWith('ready-') ||
+      tpl.sourceWeeklyPlanId ||
+      tpl.sourceReadyId
+    ) {
+      return;
+    }
     if (tpl.isWeeklyProgram && Array.isArray(tpl.days) && tpl.days.length > 0) {
       programs.push(tpl);
       return;
     }
 
-    const legacySourceKey = tpl.sourceWeeklyPlanId
-      ? `wp:${tpl.sourceWeeklyPlanId}`
-      : tpl.sourceCloudId
+    const legacySourceKey = tpl.sourceCloudId
       ? `cl:${tpl.sourceCloudId}`
-      : tpl.sourceSharedId && String(tpl.id || '').includes('tpl-sh-')
+      : tpl.sourceSharedId && rawId.includes('tpl-sh-')
       ? `sh:${tpl.sourceSharedId}`
       : '';
 
@@ -936,8 +944,6 @@ export function splitCustomTemplatesAndPrograms(customTemplates = []) {
       singletons.push(...items);
       return;
     }
-    const wpId = items[0]?.sourceWeeklyPlanId || '';
-    const catalogPlan = wpId ? WEEKLY_PLANS_CATALOG.find((p) => p.id === wpId) : null;
     const sorted = [...items].sort((a, b) => {
       const idxA = WEEK_DAY_KEYS.indexOf(String(a?.sourceWeeklyDayKey || ''));
       const idxB = WEEK_DAY_KEYS.indexOf(String(b?.sourceWeeklyDayKey || ''));
@@ -955,15 +961,13 @@ export function splitCustomTemplatesAndPrograms(customTemplates = []) {
       };
     });
     programs.push({
-      id: catalogPlan ? `wp-prog-${catalogPlan.id}` : `legacy-prog-${groupKey}`,
+      id: `legacy-prog-${groupKey}`,
       isWeeklyProgram: true,
       isLegacyGrouped: true,
       legacyItemIds: sorted.map((it) => String(it.id)),
-      sourceWeeklyPlanId: wpId || undefined,
-      focusLabel: catalogPlan?.focusLabel || 'Programa',
-      level: catalogPlan?.level || '',
+      focusLabel: 'Programa',
       daysPerWeek: days.length,
-      name: catalogPlan?.title || String(sorted[0]?.name || 'Programa Semanal').split(' · ')[0],
+      name: String(sorted[0]?.name || 'Programa Semanal').split(' · ')[0],
       updatedAt: sorted[0]?.updatedAt || new Date().toISOString(),
       includeWarmupStretch: true,
       days,

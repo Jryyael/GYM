@@ -192,9 +192,7 @@ import VipSkinsArcCarousel from './VipSkinsArcCarousel';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
 import ExerciseMotionSVG from './ExerciseMotionSVG';
 import {
-  WEEKLY_PLANS_CATALOG,
   buildSequentialWeekScheduleForProgram,
-  buildWeeklyPlanApplicationPayload,
   normalizeExerciseText,
   resolveExerciseWithAliases,
   resolveScheduledTemplateEntry,
@@ -651,115 +649,6 @@ function computeMemberMuscleRankOverview(exerciseLoadSummary = {}, remoteExercis
       .length,
     avg1RM,
   };
-}
-
-function buildReadyGymTemplates(catalog = []) {
-  const pool = Array.isArray(catalog) ? catalog.filter((ex) => ex && (ex.name || ex.nombre)) : [];
-
-  const pickBySpecs = (specs = [], prefix = 'rt') => {
-    const used = new Set();
-    return specs.map((spec, idx) =>
-      resolveExerciseWithAliases(spec, pool, used, prefix, idx)
-    );
-  };
-
-  return [
-    {
-      id: 'ready-empuje',
-      name: 'Empuje (Pecho, Hombro y Tríceps)',
-      subtitle: 'Hipertrofia tren superior empuje',
-      exercises: pickBySpecs(
-        [
-          { match: /press inclinado|press.*mancuerna|pecho/, muscle: 'Pecho', fallback: 'Press inclinado con mancuernas', series: 4, reps: '8–10 reps' },
-          { match: /press plano|press de pecho|chest press|peck/, muscle: 'Pecho', fallback: 'Press plano en máquina o barra', series: 4, reps: '8–12 reps' },
-          { match: /aperturas|peck deck|cruce/, muscle: 'Pecho', fallback: 'Aperturas en máquina (Peck Deck)', series: 3, reps: '12–15 reps' },
-          { match: /press militar|press.*hombro/, muscle: 'Hombros', fallback: 'Press de hombro con mancuernas', series: 4, reps: '8–12 reps' },
-          { match: /elevaciones laterales|vuelos laterales|lateral raise/, muscle: 'Hombros', fallback: 'Elevaciones laterales con mancuernas', series: 4, reps: '12–15 reps' },
-          { match: /tricep|extension.*tricep|jalon.*tricep|copa.*tricep|fondo|rompecraneos/, muscle: 'Tríceps', name: 'Extensión de tríceps en polea alta con cuerda', fallback: 'Extensión de tríceps en polea alta con cuerda', series: 3, reps: '12–15 reps' },
-        ],
-        'empuje'
-      ),
-    },
-    {
-      id: 'ready-traccion',
-      name: 'Tracción (Espalda y Bíceps)',
-      subtitle: 'Amplitud, densidad de espalda y bíceps',
-      exercises: pickBySpecs(
-        [
-          { match: /jalon|dominada|lat pulldown/, muscle: 'Espalda', fallback: 'Jalón al pecho en polea', series: 4, reps: '8–12 reps' },
-          { match: /remo.*barra|remo.*t|t-bar/, muscle: 'Espalda', fallback: 'Remo en barra T o con barra', series: 4, reps: '8–10 reps' },
-          { match: /remo sentado|remo.*polea|remo.*maquina/, muscle: 'Espalda', fallback: 'Remo sentado en polea baja', series: 4, reps: '10–12 reps' },
-          { match: /face pull|deltoide posterior|pajaro/, muscle: 'Hombros', fallback: 'Face pull en polea alta', series: 3, reps: '12–15 reps' },
-          { match: /curl.*barra|curl.*z|bicep/, muscle: 'Bíceps', fallback: 'Curl de bíceps con barra Z', series: 3, reps: '10–12 reps' },
-          { match: /martillo|inclinado.*curl|predicador/, muscle: 'Bíceps', fallback: 'Curl martillo con mancuernas', series: 3, reps: '12 reps' },
-        ],
-        'traccion'
-      ),
-    },
-    {
-      id: 'ready-pierna',
-      name: 'Pierna Completa (Cuádriceps, Femoral y Glúteo)',
-      subtitle: 'Sesión integral de tren inferior',
-      exercises: pickBySpecs(
-        [
-          { match: /sentadilla|hack|squat/, muscle: 'Cuádriceps', fallback: 'Sentadilla guiada o Hack', series: 4, reps: '8–10 reps' },
-          { match: /prensa/, muscle: 'Cuádriceps', fallback: 'Prensa de piernas 45°', series: 4, reps: '10–12 reps' },
-          { match: /peso muerto rumano|rumano|rdl/, muscle: 'Femoral', fallback: 'Peso muerto rumano con mancuernas', series: 4, reps: '10 reps' },
-          { match: /extension.*cuadricep|extension de pierna/, muscle: 'Cuádriceps', fallback: 'Extensión de cuádriceps en máquina', series: 3, reps: '12–15 reps' },
-          { match: /curl femoral|femoral acostado|femoral sentado/, muscle: 'Femoral', fallback: 'Curl femoral sentado o acostado', series: 3, reps: '12 reps' },
-          { match: /pantorrilla|gemelo|talon/, muscle: 'Pantorrilla', fallback: 'Elevación de talones de pie', series: 4, reps: '15 reps' },
-        ],
-        'pierna'
-      ),
-    },
-    {
-      id: 'ready-gluteo',
-      name: 'Glúteo y Femoral Enfoque',
-      subtitle: 'Cadena posterior y volumen de glúteo',
-      exercises: pickBySpecs(
-        [
-          { match: /hip thrust|puente/, muscle: 'Glúteo', fallback: 'Hip thrust con barra', series: 4, reps: '8–12 reps' },
-          { match: /peso muerto rumano|rdl/, muscle: 'Femoral', fallback: 'Peso muerto rumano', series: 4, reps: '10 reps' },
-          { match: /bulgara|zancada|desplante/, muscle: 'Glúteo', fallback: 'Sentadilla búlgara con mancuernas', series: 3, reps: '10–12 reps' },
-          { match: /patada.*gluteo|polea.*gluteo|abductor/, muscle: 'Glúteo', fallback: 'Abducción de cadera en máquina', series: 4, reps: '15 reps' },
-          { match: /curl femoral|femoral/, muscle: 'Femoral', fallback: 'Curl femoral acostado', series: 3, reps: '12 reps' },
-        ],
-        'gluteo'
-      ),
-    },
-    {
-      id: 'ready-torso',
-      name: 'Torso Completo (Upper Body)',
-      subtitle: 'Balance de pecho, espalda, hombro y brazo',
-      exercises: pickBySpecs(
-        [
-          { match: /press.*pecho|press plano|press inclinado/, muscle: 'Pecho', fallback: 'Press plano con mancuernas', series: 4, reps: '8–12 reps' },
-          { match: /jalon|dominada/, muscle: 'Espalda', fallback: 'Jalón al pecho en polea', series: 4, reps: '8–12 reps' },
-          { match: /remo/, muscle: 'Espalda', fallback: 'Remo en polea sentado', series: 3, reps: '10–12 reps' },
-          { match: /elevaciones laterales|press militar/, muscle: 'Hombros', fallback: 'Elevaciones laterales con mancuernas', series: 4, reps: '12–15 reps' },
-          { match: /curl.*bicep|martillo/, muscle: 'Bíceps', fallback: 'Curl alterno con mancuernas', series: 3, reps: '12 reps' },
-          { match: /tricep|extension.*tricep|jalon.*tricep|fondo/, muscle: 'Tríceps', fallback: 'Extensión de tríceps en polea', series: 3, reps: '12 reps' },
-        ],
-        'torso'
-      ),
-    },
-    {
-      id: 'ready-fullbody',
-      name: 'Full Body Express (45 min)',
-      subtitle: 'Cuerpo completo eficiente en 45 minutos',
-      exercises: pickBySpecs(
-        [
-          { match: /prensa|sentadilla/, muscle: 'Piernas', fallback: 'Prensa de piernas', series: 3, reps: '10–12 reps', rest: 75 },
-          { match: /press.*pecho|press plano/, muscle: 'Pecho', fallback: 'Press de pecho en máquina', series: 3, reps: '10–12 reps', rest: 75 },
-          { match: /jalon|remo/, muscle: 'Espalda', fallback: 'Jalón al pecho en polea', series: 3, reps: '10–12 reps', rest: 75 },
-          { match: /curl femoral|rumano/, muscle: 'Femoral', fallback: 'Curl femoral en máquina', series: 3, reps: '12 reps', rest: 60 },
-          { match: /elevaciones laterales|hombro/, muscle: 'Hombros', fallback: 'Elevaciones laterales con mancuernas', series: 3, reps: '12–15 reps', rest: 60 },
-          { match: /plancha|crunch|abdom/, muscle: 'Core', fallback: 'Crunch abdominal en polea o tapete', series: 3, reps: '15 reps', rest: 45 },
-        ],
-        'fullbody'
-      ),
-    },
-  ];
 }
 
 const CUSTOM_WEEK_DAYS = [
@@ -6465,6 +6354,44 @@ export default function MemberPortalPage({
     rawMember?.coachAsignado,
   ]);
 
+  const cloudGeneralTemplates = useMemo(() => {
+    const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
+    const generalById = new Map();
+    [
+      ...(Array.isArray(remoteMemberRoutinesList) ? remoteMemberRoutinesList : []),
+      ...(remoteMemberRoutine ? [remoteMemberRoutine] : []),
+      ...localList,
+    ].forEach((r) => {
+      if (!r || r.is_general !== true) return;
+      const daysArr = Array.isArray(r.days)
+        ? r.days
+        : Array.isArray(r.days_config)
+        ? r.days_config
+        : [];
+      const nonEmptyDays = daysArr.filter(
+        (d) => Array.isArray(d?.exercises) && d.exercises.length > 0
+      );
+      if (nonEmptyDays.length === 0) return;
+      const rid = String(r.id || '').trim();
+      if (!rid) return;
+      const prev = generalById.get(rid);
+      if (
+        !prev ||
+        new Date(r?.updated_at || 0).getTime() >= new Date(prev?.updated_at || 0).getTime()
+      ) {
+        generalById.set(rid, {
+          ...r,
+          id: rid,
+          days: nonEmptyDays,
+          days_per_week: nonEmptyDays.length,
+        });
+      }
+    });
+    return Array.from(generalById.values()).sort(
+      (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+    );
+  }, [remoteMemberRoutinesList, remoteMemberRoutine, gymState?.memberRoutines, gymId]);
+
   const generalFallbackTemplate = useMemo(() => {
     const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
     const generalById = new Map();
@@ -8988,93 +8915,6 @@ export default function MemberPortalPage({
     return upRes;
   };
 
-  const handleApplyWeeklyPlan = async (plan) => {
-    if (!plan || isSavingTemplate) return;
-    setIsSavingTemplate(true);
-    try {
-      const catalog =
-        Array.isArray(remoteExercises) && remoteExercises.length > 0
-          ? remoteExercises
-          : machinesList;
-      const { nextTemplates, nextSchedule, orderedDays } = buildWeeklyPlanApplicationPayload(
-        plan,
-        catalog,
-        customTemplates
-      );
-      setActiveCustomTemplateId('');
-      applyTodayOverrideWorkout(null);
-      setActiveExerciseIdx(0);
-      setActiveSupersetPartIdx(0);
-      setEditingWeekDayKey('lun');
-      setWorkoutViewState('preview');
-      const saveRes = await persistRoutinePreferences({
-        nextTemplates,
-        nextSchedule,
-        nextUseCustomWeek: true,
-      });
-      const previewDaysList = CUSTOM_WEEK_DAYS.map((wd) => {
-        const assigned = nextSchedule?.[wd.key];
-        if (!assigned || assigned === 'rest') return null;
-        const resolved = resolveScheduledTemplateEntry(assigned, nextTemplates, readyGymTemplates);
-        if (!resolved || !Array.isArray(resolved.exercises) || resolved.exercises.length === 0) {
-          return null;
-        }
-        return {
-          key: wd.key,
-          label: wd.label,
-          name: resolved.name || wd.label,
-          exercises: resolved.exercises,
-        };
-      }).filter(Boolean);
-      const fallbackDays = (Array.isArray(orderedDays) ? orderedDays : []).map((d, dIdx) => {
-        const wd = CUSTOM_WEEK_DAYS[dIdx] || CUSTOM_WEEK_DAYS[0];
-        return {
-          key: wd.key,
-          label: wd.label,
-          name: d.name || wd.label,
-          exercises: d.exercises || [],
-        };
-      });
-      await syncMemberRoutineAuditToCloud({
-        replaceFullSchedule: previewDaysList.length > 0 ? previewDaysList : fallbackDays,
-        summaryText: `Socio aplicó rutina completa "${plan.title}"`,
-        planTitle: plan.title,
-      }).catch(() => {});
-      if (saveRes?.ok) {
-        setPlantillasToastMsg(
-          `✓ Plan "${plan.title}" (${plan.daysPerWeek}d) aplicado a Mi Semana y guardado en la nube`
-        );
-        setTimeout(() => setPlantillasToastMsg(''), 4500);
-      }
-    } finally {
-      setIsSavingTemplate(false);
-    }
-  };
-
-  const handleSaveWeeklyProgram = async (plan) => {
-    if (!plan || isSavingTemplate) return { ok: false };
-    setIsSavingTemplate(true);
-    try {
-      const catalog =
-        Array.isArray(remoteExercises) && remoteExercises.length > 0
-          ? remoteExercises
-          : machinesList;
-      const { nextTemplates } = buildWeeklyPlanApplicationPayload(
-        plan,
-        catalog,
-        customTemplates
-      );
-      const saveRes = await persistCustomTemplates(nextTemplates);
-      if (saveRes?.ok) {
-        setPlantillasToastMsg(`✓ "${plan.title}" guardado en Mis Rutinas`);
-        setTimeout(() => setPlantillasToastMsg(''), 4000);
-      }
-      return saveRes;
-    } finally {
-      setIsSavingTemplate(false);
-    }
-  };
-
   const handleApplySavedWeeklyProgram = async (prog) => {
     if (!prog || isSavingTemplate) return { ok: false };
     setIsSavingTemplate(true);
@@ -9096,7 +8936,7 @@ export default function MemberPortalPage({
       const orderedCloudDays = CUSTOM_WEEK_DAYS.map((wd) => {
         const assigned = nextSchedule[wd.key];
         if (!assigned || assigned === 'rest') return null;
-        const resolved = resolveScheduledTemplateEntry(assigned, customTemplates, readyGymTemplates);
+        const resolved = resolveScheduledTemplateEntry(assigned, customTemplates, []);
         if (!resolved || !Array.isArray(resolved.exercises) || resolved.exercises.length === 0) {
           return null;
         }
@@ -9120,6 +8960,58 @@ export default function MemberPortalPage({
         setTimeout(() => setPlantillasToastMsg(''), 4500);
       }
       return { ok: Boolean(saveRes?.ok || auditRes?.ok) };
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  };
+
+  const handleSaveCloudWeeklyFromHub = async ({
+    id,
+    title,
+    days = [],
+    focusLabel = 'Gym',
+  }) => {
+    if (!Array.isArray(days) || days.length === 0 || isSavingTemplate) return { ok: false };
+    const cleanDays = days
+      .filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+      .map((d, idx) => ({
+        key: d.key || CUSTOM_WEEK_DAYS[idx % 7]?.key || `d${idx + 1}`,
+        label: d.label || CUSTOM_WEEK_DAYS[idx % 7]?.label || `Día ${idx + 1}`,
+        name: d.name || d.label || `Día ${idx + 1}`,
+        includeWarmupStretch: true,
+        exercises: d.exercises,
+      }));
+    if (cleanDays.length === 0) return { ok: false };
+    setIsSavingTemplate(true);
+    try {
+      const progId = `cl-prog-${id}`;
+      const progEntry = {
+        id: progId,
+        isWeeklyProgram: true,
+        sourceCloudId: id,
+        focusLabel,
+        daysPerWeek: cleanDays.length,
+        name: String(title || 'Programa Semanal').trim(),
+        includeWarmupStretch: true,
+        updatedAt: new Date().toISOString(),
+        days: cleanDays,
+      };
+      const nextTemplates = [
+        progEntry,
+        ...(Array.isArray(customTemplates) ? customTemplates : []).filter(
+          (t) =>
+            t &&
+            String(t.id || '') !== progId &&
+            String(t.sourceCloudId || '') !== String(id) &&
+            !String(t.id || '').startsWith(`cl-${id}-`)
+        ),
+      ];
+      const saveRes = await persistCustomTemplates(nextTemplates);
+      if (saveRes?.ok) {
+        setPlantillasToastMsg(`✓ "${progEntry.name}" guardado en Mis Rutinas`);
+        setTimeout(() => setPlantillasToastMsg(''), 4000);
+      }
+      return saveRes;
     } finally {
       setIsSavingTemplate(false);
     }
@@ -9392,7 +9284,7 @@ export default function MemberPortalPage({
       const foundTpl = resolveScheduledTemplateEntry(
         assignedId,
         customTemplates,
-        readyGymTemplates
+        []
       );
       const exList = Array.isArray(foundTpl?.exercises) ? foundTpl.exercises : [];
       if (!foundTpl || exList.length === 0) {
@@ -9828,7 +9720,7 @@ export default function MemberPortalPage({
     const remainingActiveDays = CUSTOM_WEEK_DAYS.map((wd) => {
       const assigned = nextSchedule[wd.key];
       if (!assigned || assigned === 'rest') return null;
-      const tpl = resolveScheduledTemplateEntry(assigned, nextList, readyGymTemplates);
+      const tpl = resolveScheduledTemplateEntry(assigned, nextList, []);
       const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
       if (!tpl || exList.length === 0) return null;
       return {
@@ -10096,15 +9988,8 @@ export default function MemberPortalPage({
     monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
     monthlyDays[0] ||
     null;
-  const readyGymTemplates = useMemo(() => {
-    const catalog =
-      Array.isArray(remoteExercises) && remoteExercises.length > 0
-        ? remoteExercises
-        : machinesList;
-    return buildReadyGymTemplates(catalog);
-  }, [remoteExercises, machinesList]);
   const activeCustomTemplate = activeCustomTemplateId
-    ? resolveScheduledTemplateEntry(activeCustomTemplateId, customTemplates, readyGymTemplates)
+    ? resolveScheduledTemplateEntry(activeCustomTemplateId, customTemplates, [])
     : null;
   const activeCustomWeekShortKey = normalizeWeekDayKey(
     userPickedDayRef.current
@@ -10131,7 +10016,7 @@ export default function MemberPortalPage({
     const matchedTemplate = resolveScheduledTemplateEntry(
       assignedId,
       customTemplates,
-      readyGymTemplates
+      []
     );
     if (!matchedTemplate) {
       return {
@@ -10173,7 +10058,7 @@ export default function MemberPortalPage({
       const tplMatch = resolveScheduledTemplateEntry(
         todayOverrideWorkout.sourceId,
         customTemplates,
-        readyGymTemplates
+        []
       );
       const resolvedExercises = Array.isArray(tplMatch?.exercises)
         ? tplMatch.exercises
@@ -18255,13 +18140,53 @@ export default function MemberPortalPage({
                   ...(customWeekSchedule || {}),
                   [summaryDayMeta.key]: val,
                 };
+                let nextTemplatesForPick = customTemplates;
+                if (typeof val === 'string' && val.startsWith('cl-prog-') && val.includes('::')) {
+                  const progId = val.slice(0, val.indexOf('::'));
+                  const cloudId = progId.replace(/^cl-prog-/, '');
+                  if (!customTemplates.some((t) => String(t?.id || '') === progId)) {
+                    const cloudMatch = cloudGeneralTemplates.find(
+                      (c) => String(c?.id || '') === cloudId
+                    );
+                    if (cloudMatch) {
+                      const cleanDays = (Array.isArray(cloudMatch.days) ? cloudMatch.days : [])
+                        .filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+                        .map((d, dIdx) => ({
+                          key: d.key || CUSTOM_WEEK_DAYS[dIdx % 7]?.key || `d${dIdx + 1}`,
+                          label: d.label || CUSTOM_WEEK_DAYS[dIdx % 7]?.label || `Día ${dIdx + 1}`,
+                          name: d.focus || d.name || d.label || `Día ${dIdx + 1}`,
+                          includeWarmupStretch: true,
+                          exercises: d.exercises,
+                        }));
+                      if (cleanDays.length > 0) {
+                        nextTemplatesForPick = [
+                          {
+                            id: progId,
+                            isWeeklyProgram: true,
+                            sourceCloudId: cloudMatch.id,
+                            focusLabel: cloudMatch.goal || cloudMatch.methodology || 'Gym',
+                            daysPerWeek: cleanDays.length,
+                            name: String(cloudMatch.title || 'Programa Semanal').trim(),
+                            includeWarmupStretch: true,
+                            updatedAt: new Date().toISOString(),
+                            days: cleanDays,
+                          },
+                          ...customTemplates,
+                        ];
+                      }
+                    }
+                  }
+                }
                 setActiveCustomTemplateId('');
                 applyTodayOverrideWorkout(null);
                 const chosenTpl =
                   val && val !== 'rest'
-                    ? resolveScheduledTemplateEntry(val, customTemplates, readyGymTemplates)
+                    ? resolveScheduledTemplateEntry(val, nextTemplatesForPick, [])
                     : null;
                 const saveRes = await persistRoutinePreferences({
+                  ...(nextTemplatesForPick !== customTemplates
+                    ? { nextTemplates: nextTemplatesForPick }
+                    : {}),
                   nextSchedule: nextSched,
                   nextUseCustomWeek: true,
                 });
@@ -18273,8 +18198,8 @@ export default function MemberPortalPage({
                     if (!assigned || assigned === 'rest') return null;
                     const tplMatch = resolveScheduledTemplateEntry(
                       assigned,
-                      customTemplates,
-                      readyGymTemplates
+                      nextTemplatesForPick,
+                      []
                     );
                     const exList = Array.isArray(tplMatch?.exercises) ? tplMatch.exercises : [];
                     if (exList.length === 0) return null;
@@ -18351,15 +18276,27 @@ export default function MemberPortalPage({
               });
 
               const deduplicatedGymWeekOptions = [];
-              readyGymTemplates.forEach((tpl) => {
-                const idKey = String(tpl?.id || '').trim();
-                const nameKey = normalizeText(tpl?.name || '');
-                if (!nameKey || seenCustomKeys.has(`n:${nameKey}`) || (idKey && seenCustomKeys.has(`i:${idKey}`))) {
-                  return;
-                }
-                seenCustomKeys.add(`n:${nameKey}`);
-                if (idKey) seenCustomKeys.add(`i:${idKey}`);
-                deduplicatedGymWeekOptions.push(tpl);
+              cloudGeneralTemplates.forEach((tpl) => {
+                const daysArr = Array.isArray(tpl?.days) ? tpl.days : [];
+                daysArr.forEach((d, dIdx) => {
+                  const exList = Array.isArray(d?.exercises) ? d.exercises : [];
+                  if (exList.length === 0) return;
+                  const dayKeyPart = d.key || CUSTOM_WEEK_DAYS[dIdx % 7]?.key || `d${dIdx + 1}`;
+                  const optId = `cl-prog-${tpl.id}::${dayKeyPart}`;
+                  const optName = `${d.focus || d.name || d.label || `Día ${dIdx + 1}`}`;
+                  const nameKey = normalizeText(`${tpl.title || ''}-${optName}`);
+                  if (seenCustomKeys.has(`i:${optId}`) || seenCustomKeys.has(`n:${nameKey}`)) {
+                    return;
+                  }
+                  seenCustomKeys.add(`i:${optId}`);
+                  seenCustomKeys.add(`n:${nameKey}`);
+                  deduplicatedGymWeekOptions.push({
+                    ...d,
+                    id: optId,
+                    name: optName,
+                    subtitle: tpl.title || '',
+                  });
+                });
               });
 
               const renderWeekOptionRow = (tpl) => {
@@ -18538,7 +18475,7 @@ export default function MemberPortalPage({
                     useCustomWeek={useCustomWeek}
                     customTemplates={customTemplates}
                     customWeekSchedule={customWeekSchedule}
-                    readyGymTemplates={readyGymTemplates}
+                    cloudGeneralTemplates={cloudGeneralTemplates}
                     sharedRoutines={sharedRoutines}
                     sharedRoutinesErrorMsg={sharedRoutinesErrorMsg}
                     isLoadingSharedRoutines={isLoadingSharedRoutines}
@@ -18673,13 +18610,12 @@ export default function MemberPortalPage({
                       ]);
                       return { ok: Boolean(prefRes?.ok || auditRes?.ok) };
                     }}
-                    onApplyWeeklyPlan={handleApplyWeeklyPlan}
-                    onSaveWeeklyProgram={handleSaveWeeklyProgram}
                     onApplySavedWeeklyProgram={handleApplySavedWeeklyProgram}
                     onApplySharedWeekly={handleUseSharedRoutine}
                     onSaveSharedWeekly={(sr) => handleUseSharedRoutine(sr, { saveOnly: true })}
                     onDeleteSharedRoutine={handleUnpublishSharedRoutine}
                     onApplyCloudWeekly={handleApplyCloudWeeklyFromHub}
+                    onSaveCloudWeekly={handleSaveCloudWeeklyFromHub}
                     onUseSharedRoutine={handleUseSharedRoutine}
                     onImportSingleDayToWeek={handleImportSingleDayToWeekFromHub}
                     onLoadSharedRoutines={loadSharedRoutines}
@@ -25683,9 +25619,7 @@ export default function MemberPortalPage({
               const assignedId = customWeekSchedule?.[wd.key] || null;
               const tpl =
                 assignedId && assignedId !== 'rest'
-                  ? customTemplates.find((t) => String(t.id) === String(assignedId)) ||
-                    readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
-                    null
+                  ? resolveScheduledTemplateEntry(assignedId, customTemplates, [])
                   : null;
               return {
                 key: wd.key,
@@ -25742,6 +25676,26 @@ export default function MemberPortalPage({
         const seenSwapCustom = new Set();
         const swapCustomList = [];
         customTemplates.forEach((tpl) => {
+          if (tpl?.isWeeklyProgram && Array.isArray(tpl.days)) {
+            tpl.days.forEach((d, dIdx) => {
+              const exArr = Array.isArray(d?.exercises) ? d.exercises : [];
+              if (exArr.length === 0) return;
+              const optId = `${tpl.id}::${d.key || dIdx}`;
+              const optName = d.name || d.label || `Día ${dIdx + 1}`;
+              const nameKey = normalizeText(`${tpl.name || ''}-${optName}`);
+              if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || seenSwapCustom.has(`i:${optId}`)) {
+                return;
+              }
+              seenSwapCustom.add(`n:${nameKey}`);
+              seenSwapCustom.add(`i:${optId}`);
+              swapCustomList.push({
+                ...d,
+                id: optId,
+                name: optName,
+              });
+            });
+            return;
+          }
           const idKey = String(tpl?.id || '').trim();
           const nameKey = normalizeText(tpl?.name || '');
           if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || (idKey && seenSwapCustom.has(`i:${idKey}`))) {
@@ -25753,15 +25707,25 @@ export default function MemberPortalPage({
         });
 
         const swapGymList = [];
-        readyGymTemplates.forEach((tpl) => {
-          const idKey = String(tpl?.id || '').trim();
-          const nameKey = normalizeText(tpl?.name || '');
-          if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || (idKey && seenSwapCustom.has(`i:${idKey}`))) {
-            return;
-          }
-          seenSwapCustom.add(`n:${nameKey}`);
-          if (idKey) seenSwapCustom.add(`i:${idKey}`);
-          swapGymList.push(tpl);
+        cloudGeneralTemplates.forEach((tpl) => {
+          const daysArr = Array.isArray(tpl?.days) ? tpl.days : [];
+          daysArr.forEach((d, dIdx) => {
+            const exArr = Array.isArray(d?.exercises) ? d.exercises : [];
+            if (exArr.length === 0) return;
+            const idKey = `cl-prog-${tpl.id}::${d.key || dIdx}`;
+            const optName = `${d.focus || d.name || d.label || `Día ${dIdx + 1}`}`;
+            const nameKey = normalizeText(`${tpl.title || ''}-${optName}`);
+            if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || seenSwapCustom.has(`i:${idKey}`)) {
+              return;
+            }
+            seenSwapCustom.add(`n:${nameKey}`);
+            seenSwapCustom.add(`i:${idKey}`);
+            swapGymList.push({
+              ...d,
+              id: idKey,
+              name: optName,
+            });
+          });
         });
 
         const swapModalNode = (

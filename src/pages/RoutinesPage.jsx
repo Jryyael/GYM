@@ -1211,23 +1211,31 @@ export default function RoutinesPage({
     try {
       const isGen = !selectedMember;
       const isCreatingNewSlot = Boolean(!isGen && selectedRoutineId === '__new__');
-      const matchingSavedRoutine = isCreatingNewSlot
+      const explicitTemplateId = isGen ? String(selectedGeneralTemplateId || '').trim() : '';
+      const matchingSavedRoutine = isGen
+        ? explicitTemplateId
+          ? generalCloudTemplates.find((r) => String(r?.id || '') === explicitTemplateId) ||
+            (lastSavedRoutine?.is_general && String(lastSavedRoutine.id || '') === explicitTemplateId
+              ? lastSavedRoutine
+              : null)
+          : null
+        : isCreatingNewSlot
         ? null
-        : [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
-            if (!r) return false;
-            if (isGen) return Boolean(r.is_general);
-            return (
+        : [lastSavedRoutine, savedCloudRoutineForMember].find(
+            (r) =>
+              r &&
               !r.is_general &&
               !r.is_custom_week_virtual &&
               String(r.member_id || '') === String(selectedMember.id || '')
-            );
-          });
+          );
+      const forceNewGenTemplate = Boolean(isGen && !matchingSavedRoutine?.id);
       const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
       const methToSave = resolvedMethodologyName;
       const res = await onSaveMemberRoutine({
         id: matchingSavedRoutine?.id || '',
         gym_id: normalizedActiveGymId,
         is_general: isGen,
+        forceNewTemplate: forceNewGenTemplate,
         member_id: isGen ? null : selectedMember.id,
         member_name: isGen ? 'General' : String(selectedMember.nombre || selectedMember.name || 'Socio'),
         assigned_by_name: assigneeName,
@@ -1248,7 +1256,7 @@ export default function RoutinesPage({
         if (!isGen && res.routine.id) {
           setSelectedRoutineId(String(res.routine.id));
         }
-        setSelectedGeneralTemplateId('');
+        setSelectedGeneralTemplateId(isGen && res.routine.id ? String(res.routine.id) : '');
         setOverrideDays(null);
         setCloudUpdateNotice(false);
         setHighlightedEmptyDayIdx(null);
@@ -2928,30 +2936,14 @@ export default function RoutinesPage({
               </button>
             </div>
 
-            <div className="px-4 sm:px-5 pt-3 pb-2 border-b border-zinc-200 space-y-2.5">
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setTemplatesDrawerTab('base')}
-                  className={`rounded-lg py-1.5 text-xs font-extrabold transition cursor-pointer ${
-                    templatesDrawerTab === 'base'
-                      ? 'bg-white text-zinc-950 shadow-2xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  Metodologías base ({ROUTINE_METHODOLOGIES.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTemplatesDrawerTab('saved')}
-                  className={`rounded-lg py-1.5 text-xs font-extrabold transition cursor-pointer ${
-                    templatesDrawerTab === 'saved'
-                      ? 'bg-white text-zinc-950 shadow-2xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
+            <div className="px-4 sm:px-5 pt-3 pb-2.5 border-b border-zinc-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black uppercase tracking-wider text-zinc-800">
                   Plantillas del gym ({generalCloudTemplates.length})
-                </button>
+                </span>
+                <span className="text-[11px] font-semibold text-zinc-500">
+                  Sincronizado con Supabase
+                </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2973,7 +2965,7 @@ export default function RoutinesPage({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
-              {templatesDrawerTab === 'saved' && canEditCoach && (
+              {canEditCoach && (
                 <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-3 space-y-2">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-700">
                     Guardar rutina actual como plantilla
@@ -2999,44 +2991,13 @@ export default function RoutinesPage({
                 </div>
               )}
 
-              {templatesDrawerTab === 'saved' && templateDrawerNotice && (
+              {templateDrawerNotice && (
                 <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-800">
                   {templateDrawerNotice}
                 </div>
               )}
 
-              {templatesDrawerTab === 'base' ? (
-                filteredBaseTemplates.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-xs text-zinc-500">
-                    No hay plantillas base para {templatesDayFilter} días.
-                  </div>
-                ) : (
-                  filteredBaseTemplates.map((tpl) => {
-                    const isSelected = !selectedGeneralTemplateId && activeMethodology.id === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => handleSelectMethodologyTemplate(tpl)}
-                        className={`w-full text-left rounded-2xl border p-3.5 transition cursor-pointer space-y-2 ${
-                          isSelected
-                            ? 'border-[#E10600] bg-red-50/50 ring-1 ring-[#E10600]/40'
-                            : 'border-zinc-200 bg-slate-50/70 hover:border-zinc-400 hover:bg-white'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-black text-zinc-950">{tpl.name}</span>
-                          <span className="rounded-full bg-white border border-zinc-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-zinc-700">
-                            {tpl.daysPerWeek} días
-                          </span>
-                        </div>
-                        <p className="text-xs text-zinc-600">{tpl.description}</p>
-                        <div className="text-[11px] font-bold text-[#E10600]">{tpl.goal}</div>
-                      </button>
-                    );
-                  })
-                )
-              ) : filteredSavedTemplates.length === 0 ? (
+              {filteredSavedTemplates.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-xs text-zinc-500">
                   No hay plantillas guardadas con ese filtro.
                 </div>
