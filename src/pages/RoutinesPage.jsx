@@ -335,8 +335,9 @@ export default function RoutinesPage({
       : Boolean(selectedMember && !hasAssignedPersonalRoutine);
 
   const stripTemplatesList = useMemo(() => {
-    if (stripAudienceFilter === 'all') return generalCloudTemplates;
-    return generalCloudTemplates.filter((tpl) => {
+    const list = Array.isArray(generalCloudTemplates) ? generalCloudTemplates : [];
+    if (stripAudienceFilter === 'all') return list;
+    return list.filter((tpl) => {
       const explicitGender = normalizeRoutineTargetGender(
         tpl?.target_gender ?? tpl?.targetGender ?? tpl?.gender ?? tpl?.sexo
       );
@@ -389,7 +390,9 @@ export default function RoutinesPage({
 
   const nonEmptyDaysCount = useMemo(
     () =>
-      activeDays.filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0).length,
+      (Array.isArray(activeDays) ? activeDays : []).filter(
+        (d) => Array.isArray(d?.exercises) && d.exercises.length > 0
+      ).length,
     [activeDays]
   );
 
@@ -524,14 +527,15 @@ export default function RoutinesPage({
 
   const filteredMembers = useMemo(() => {
     const q = normalizeText(memberSearch);
-    const list = members || [];
+    const list = Array.isArray(members) ? members : [];
     if (!q) return list.slice(0, 12);
     return list
       .filter(
         (m) =>
-          normalizeText(m.nombre || m.name || '').includes(q) ||
-          normalizeText(m.id || '').includes(q) ||
-          normalizeText(m.telefono || '').includes(q)
+          m &&
+          (normalizeText(m.nombre || m.name || '').includes(q) ||
+            normalizeText(m.id || '').includes(q) ||
+            normalizeText(m.telefono || '').includes(q))
       )
       .slice(0, 12);
   }, [members, memberSearch]);
@@ -590,22 +594,25 @@ export default function RoutinesPage({
     waPreviewMode === 'monthly' ? monthlyTextBundle.plainText : weeklyTextBundle.plainText;
 
   const filteredSavedTemplates = useMemo(() => {
-    if (templatesDayFilter === 'all') return generalCloudTemplates;
-    return generalCloudTemplates.filter(
-      (t) => Number(t.days?.length || t.days_per_week || 0) === Number(templatesDayFilter)
+    const list = Array.isArray(generalCloudTemplates) ? generalCloudTemplates : [];
+    if (templatesDayFilter === 'all') return list;
+    return list.filter(
+      (t) => Number(t?.days?.length || t?.days_per_week || 0) === Number(templatesDayFilter)
     );
   }, [generalCloudTemplates, templatesDayFilter]);
 
   const quickPickerItems = useMemo(() => {
     const q = normalizeText(quickPickerSearch);
-    return (exerciseCatalog.all || []).filter((item) => {
+    const list = Array.isArray(exerciseCatalog?.all) ? exerciseCatalog.all : [];
+    return list.filter((item) => {
+      if (!item) return false;
       if (quickPickerMuscle !== 'Todos' && item.muscle_group !== quickPickerMuscle) return false;
       if (!q) return true;
       return normalizeText(
         `${item.name} ${item.muscle_group || ''} ${item.machine_name || ''} ${item.equipment_type || ''}`
       ).includes(q);
     });
-  }, [exerciseCatalog.all, quickPickerSearch, quickPickerMuscle]);
+  }, [exerciseCatalog?.all, quickPickerSearch, quickPickerMuscle]);
 
   const handleSafeSelectMember = (nextId, targetViewMode = null) => {
     const targetStr = String(nextId || 'general');
@@ -1344,8 +1351,9 @@ export default function RoutinesPage({
   }, [machines]);
 
   const filteredCatalogList = useMemo(() => {
-    const baseList = exerciseCatalog.all || [];
+    const baseList = Array.isArray(exerciseCatalog?.all) ? exerciseCatalog.all : [];
     return baseList.filter((item) => {
+      if (!item) return false;
       if (catalogMuscleFilter !== 'Todos' && item.muscle_group !== catalogMuscleFilter) {
         return false;
       }
@@ -2287,8 +2295,11 @@ export default function RoutinesPage({
               </div>
             ) : (
               (() => {
-                const dayExList = currentDayPlan.exercises || [];
-                const daySsMeta = resolveSupersetSequenceMeta(dayExList);
+                const dayExList = Array.isArray(currentDayPlan?.exercises) ? currentDayPlan.exercises : [];
+                const daySsMeta = resolveSupersetSequenceMeta(dayExList) || {};
+                const daySsMetaList = Array.isArray(daySsMeta)
+                  ? daySsMeta
+                  : Object.values(daySsMeta);
                 const units = [];
                 dayExList.forEach((ex, idx) => {
                   const ss = daySsMeta[idx] || null;
@@ -2338,7 +2349,7 @@ export default function RoutinesPage({
                       !/\s+VS\s+/i.test(
                         String(nextEx?.name || nextEx?.ejercicio || nextEx?.exercise_name || '')
                       ) &&
-                      (!ss || daySsMeta.filter((m) => m && m.group === ss.group).length < 3)
+                      (!ss || daySsMetaList.filter((m) => m && m.group === ss.group).length < 3)
                   );
                   const badgeText = ss
                     ? `${ss.label} ${ss.group}${ss.position}`

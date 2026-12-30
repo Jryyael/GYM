@@ -2253,8 +2253,11 @@ export default function GuidedRoutineBuilder({
               </div>
             ) : (
               (() => {
-                const dayExList = activeDay.exercises || [];
-                const daySsMeta = resolveSupersetSequenceMeta(dayExList);
+                const dayExList = Array.isArray(activeDay?.exercises) ? activeDay.exercises : [];
+                const daySsMeta = resolveSupersetSequenceMeta(dayExList) || {};
+                const daySsMetaList = Array.isArray(daySsMeta)
+                  ? daySsMeta
+                  : Object.values(daySsMeta);
                 const units = [];
                 dayExList.forEach((ex, exIdx) => {
                   const ss = daySsMeta[exIdx] || null;
@@ -2280,7 +2283,7 @@ export default function GuidedRoutineBuilder({
                   const currentIsCompound = /\s+VS\s+/i.test(String(ex?.name || ''));
                   const nextIsCompound = /\s+VS\s+/i.test(String(nextEx?.name || ''));
                   const currentGroupCount = ss
-                    ? daySsMeta.filter((m) => m && m.group === ss.group).length
+                    ? daySsMetaList.filter((m) => m && m.group === ss.group).length
                     : 1;
                   const canOfferLinkNext =
                     isLinkedWithNext ||
