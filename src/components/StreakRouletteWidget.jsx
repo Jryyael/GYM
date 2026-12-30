@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   ChevronDown,
@@ -545,32 +546,53 @@ export default function StreakRouletteWidget({
     targetScheduleDate.toDateString() === new Date(nowMs).toDateString();
   const isDrawLiveNow = Boolean(isSpinningLive || countdown.expired || isDrawToday);
 
-  const modalNode =
-    canOpenRouletteModal && isModalOpen ? (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={seasonTitle}
-        style={{
-          paddingTop: 'max(env(safe-area-inset-top, 0px), 0.75rem)',
-          paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 0.75rem)',
-        }}
-        className="fixed inset-0 z-[90] flex items-center justify-center px-3 sm:px-4 bg-black/85 backdrop-blur-md"
-        onClick={() => {
-          if (!isSpinningLive) setIsModalOpen(false);
-        }}
-      >
-        <style>{`
-          @keyframes bh-confetti-fall {
-            0% { transform: translateY(-16px) rotate(0deg); opacity: 1; }
-            100% { transform: translateY(420px) rotate(520deg); opacity: 0; }
-          }
-        `}</style>
+  const top10CutStreak =
+    top100Pool.length >= 10
+      ? Number(top100Pool[9]?.streak || top100Pool[top100Pool.length - 1]?.streak || 1)
+      : 1;
+  const top10ProgressPct = memberInTop100
+    ? Math.max(22, Math.min(100, Math.round(((11 - Math.min(10, Math.max(1, resolvedRank))) / 10) * 100)))
+    : memberStreakDisplay > 0
+    ? Math.max(12, Math.min(92, Math.round((memberStreakDisplay / Math.max(1, top10CutStreak)) * 90)))
+    : 4;
 
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-3xl border border-amber-400/25 bg-[#0b0b0e] text-white shadow-2xl"
+  const modalNode = (
+    <AnimatePresence>
+      {canOpenRouletteModal && isModalOpen ? (
+        <motion.div
+          key="vip-raffle-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={seasonTitle}
+          style={{
+            paddingTop: 'max(env(safe-area-inset-top, 0px), 0.75rem)',
+            paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 0.75rem)',
+          }}
+          className="fixed inset-0 z-[90] flex items-center justify-center px-3 sm:px-4 bg-black/85 backdrop-blur-md"
+          onClick={() => {
+            if (!isSpinningLive) setIsModalOpen(false);
+          }}
         >
+          <style>{`
+            @keyframes bh-confetti-fall {
+              0% { transform: translateY(-16px) rotate(0deg); opacity: 1; }
+              100% { transform: translateY(420px) rotate(520deg); opacity: 0; }
+            }
+          `}</style>
+
+          <motion.div
+            key="vip-raffle-panel"
+            initial={{ opacity: 0, scale: 0.92, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 12 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto overscroll-contain rounded-3xl border border-amber-400/30 bg-[#0b0b0e] text-white shadow-[0_24px_70px_rgba(0,0,0,0.85),0_0_40px_rgba(245,158,11,0.16)]"
+          >
           {showConfetti && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-3xl">
               {CONFETTI_PIECES.map((c) => (
@@ -669,11 +691,23 @@ export default function StreakRouletteWidget({
                 {renderHorizontalRouletteTrack()}
               </div>
             ) : (
-              /* Vitrina animada 60 FPS como protagonista superior (sin carrusel duplicado) */
-              <div className="relative overflow-hidden rounded-[26px] border border-amber-400/20 bg-gradient-to-b from-[#13110A] via-[#08090C] to-[#070709] px-4 py-6 text-center">
+              /* Vitrina VIP animada 60 FPS con rayos de luz giratorios, ruleta luminosa y brillo metálico */
+              <div className="relative overflow-hidden rounded-[26px] border border-amber-400/25 bg-gradient-to-b from-[#171308] via-[#090A0E] to-[#070709] px-4 py-6 text-center">
+                {/* Rayos de luz dorados giratorios detrás del premio */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 h-40 w-56 rounded-full bg-amber-400/18 blur-3xl bh-pulse-glow-soft"
+                  className="bh-spin-slow pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-80 w-80 opacity-40"
+                  style={{
+                    background:
+                      'repeating-conic-gradient(from 0deg, rgba(251, 191, 36, 0.24) 0deg 10deg, transparent 10deg 28deg)',
+                    WebkitMaskImage: 'radial-gradient(circle, #000 18%, transparent 70%)',
+                    maskImage: 'radial-gradient(circle, #000 18%, transparent 70%)',
+                    animationDuration: '28s',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 h-44 w-60 rounded-full bg-amber-400/22 blur-3xl bh-pulse-glow-soft"
                 />
 
                 {/* 5 destellos sutiles en CSS puro */}
@@ -697,29 +731,43 @@ export default function StreakRouletteWidget({
                   />
                 ))}
 
-                {/* Anillo dorado giratorio lento detrás del premio */}
-                <div className="relative mx-auto flex h-36 w-36 items-center justify-center">
+                {/* Anillo de ruleta luminoso giratorio detrás del premio */}
+                <div className="relative mx-auto flex h-40 w-40 items-center justify-center">
                   <div
                     aria-hidden="true"
-                    className="bh-spin-slow pointer-events-none absolute inset-0 rounded-full border border-dashed border-amber-400/35"
+                    className="bh-spin-slow pointer-events-none absolute inset-0 rounded-full p-[2px] opacity-85"
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg, rgba(251,191,36,0.95), rgba(220,38,38,0.65), rgba(251,191,36,0.12), rgba(253,224,71,0.95), rgba(251,191,36,0.2), rgba(251,191,36,0.95))',
+                      WebkitMask:
+                        'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
+                      WebkitMaskComposite: 'xor',
+                      maskComposite: 'exclude',
+                      filter: 'drop-shadow(0 0 12px rgba(251, 191, 36, 0.5))',
+                      animationDuration: '10s',
+                    }}
                   />
                   <div
                     aria-hidden="true"
-                    className="bh-spin-slow pointer-events-none absolute inset-2.5 rounded-full border border-amber-300/20"
-                    style={{ animationDirection: 'reverse', animationDuration: '22s' }}
+                    className="bh-spin-slow pointer-events-none absolute inset-2.5 rounded-full border border-dashed border-amber-300/45"
+                    style={{ animationDirection: 'reverse', animationDuration: '20s' }}
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-5 rounded-full bg-amber-400/15 blur-xl"
+                    className="pointer-events-none absolute inset-5 rounded-full bg-amber-400/20 blur-xl"
                   />
 
-                  <div className="bh-float-slow relative z-10 h-28 w-28 rounded-2xl border border-amber-400/55 bg-black/95 p-1 shadow-[0_14px_34px_rgba(245,158,11,0.34)]">
+                  <div className="bh-float-slow relative z-10 h-28 w-28 rounded-2xl border border-amber-300/65 bg-black/95 p-1 shadow-[0_14px_38px_rgba(245,158,11,0.42)] overflow-hidden">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-transparent via-white/30 to-transparent bh-shimmer-sweep z-10"
+                    />
                     <img
                       src={prizeImageSrc}
                       alt={displayRoulette?.prize_name || 'Premio Temporada'}
                       className="h-full w-full rounded-xl object-cover"
                     />
-                    <span className="absolute -top-2 -right-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow bh-tabular">
+                    <span className="absolute -top-0.5 -right-0.5 z-20 rounded-bl-xl rounded-tr-xl bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow bh-tabular">
                       {seasonLabel}
                     </span>
                   </div>
@@ -737,7 +785,7 @@ export default function StreakRouletteWidget({
               </div>
             )}
 
-            {/* Reloj en 4 pastillas minimalistas y compactas */}
+            {/* Tarjetas digitales de cuenta regresiva */}
             <div className="space-y-2">
               <div className="flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-amber-300/90">
                 <Clock className="h-3.5 w-3.5 text-amber-400" />
@@ -752,18 +800,45 @@ export default function StreakRouletteWidget({
                 ].map((unit) => (
                   <div
                     key={unit.lbl}
-                    className="rounded-2xl border border-white/10 bg-white/[0.04] py-2.5 text-center"
+                    className="relative overflow-hidden rounded-2xl border border-amber-400/20 bg-gradient-to-b from-white/[0.08] to-white/[0.02] py-2.5 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
                   >
-                    <div className="font-mono text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
+                    <div className="font-mono text-xl sm:text-2xl font-black text-white bh-tabular leading-none drop-shadow-[0_0_10px_rgba(251,191,36,0.28)]">
                       {unit.val}
                     </div>
-                    <div className="text-[10px] font-bold tracking-wider text-amber-300/80 mt-1">
+                    <div className="text-[10px] font-black tracking-wider text-amber-300/85 mt-1">
                       {unit.lbl}
                     </div>
                   </div>
                 ))}
               </div>
             </div>
+
+            {/* Barra animada de posición en el Top 10 */}
+            {!isExcludedStaff && (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                  <span className="text-zinc-300 inline-flex items-center gap-1.5">
+                    <Flame className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span>Tu posición en el Top 10</span>
+                  </span>
+                  <span className="font-mono font-black text-amber-300 bh-tabular">
+                    {memberInTop100
+                      ? `#${resolvedRank} de 10 · Clasificado`
+                      : resolvedRank > 0
+                      ? `Puesto #${resolvedRank}`
+                      : `Racha ${memberStreakDisplay}d`}
+                  </span>
+                </div>
+                <div className="relative h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${top10ProgressPct}%` }}
+                    transition={{ type: 'spring', stiffness: 120, damping: 20, delay: 0.1 }}
+                    className="h-full rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-200 shadow-[0_0_12px_rgba(251,191,36,0.7)]"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Boleto Dorado con shimmer metálico sutil */}
             {isExcludedStaff ? (
@@ -979,9 +1054,11 @@ export default function StreakRouletteWidget({
                 : 'Seguir sumando racha'}
             </button>
           </div>
-        </div>
-      </div>
-    ) : null;
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
 
   return (
     <>

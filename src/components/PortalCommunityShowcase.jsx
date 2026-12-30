@@ -88,7 +88,7 @@ export function RaffleShowcaseBanner({
     <div
       role="region"
       aria-label="Escaparate del Sorteo del Mes"
-      className="relative overflow-hidden rounded-[24px] border border-amber-400/25 bg-gradient-to-r from-[#161209] via-[#0D0E12] to-[#0D0E12] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(254,243,199,0.12)]"
+      className="bh-specular-top relative overflow-hidden rounded-[24px] border border-amber-400/25 bg-gradient-to-r from-[#161209] via-[#0D0E12] to-[#0D0E12] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.5)]"
     >
       <div
         aria-hidden="true"
@@ -154,63 +154,76 @@ function LeaguePodiumStage({ activeTop3 }) {
     {
       entry: activeTop3[1] || null,
       rank: 2,
-      code: '02',
+      code: '2',
       leftPct: '24.8%',
       athleteBottomPct: '34.5%',
-      badgeTopPct: '75.5%',
+      badgeTopPct: '76.5%',
       avatarBoxCls: 'h-[50px] w-[50px] sm:h-[62px] sm:w-[62px]',
       ringColor: '#E2E8F0',
       ringGlow: '0 0 20px rgba(226, 232, 240, 0.36)',
-      badgeStyle: {
-        borderColor: 'rgba(226, 232, 240, 0.65)',
-        background:
-          'linear-gradient(180deg, rgba(226, 232, 240, 0.3) 0%, rgba(226, 232, 240, 0.14) 100%)',
-        color: '#F8FAFC',
-        boxShadow: '0 0 14px rgba(226, 232, 240, 0.22)',
-      },
-      badgeCls: 'backdrop-blur-md',
+      numeralCls: 'text-2xl sm:text-3xl',
+      numeralGradient: 'linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 48%, #64748B 100%)',
+      numeralShadow: '0 2px 10px rgba(226, 232, 240, 0.38), 0 3px 6px rgba(0, 0, 0, 0.92)',
       streakTextCls: 'text-slate-100',
       orderDelay: '60ms',
     },
     {
       entry: activeTop3[0] || null,
       rank: 1,
-      code: '01',
+      code: '1',
       leftPct: '50%',
       athleteBottomPct: '38.5%',
-      badgeTopPct: '74%',
+      badgeTopPct: '74.5%',
       avatarBoxCls: 'h-[62px] w-[62px] sm:h-[76px] sm:w-[76px]',
       ringColor: '#F5C451',
       ringGlow: '0 0 28px rgba(245, 196, 81, 0.55)',
-      badgeStyle: undefined,
-      badgeCls:
-        'border-amber-300/80 bg-amber-400 text-zinc-950 shadow-[0_0_14px_rgba(245,196,81,0.45)]',
+      numeralCls: 'text-3xl sm:text-4xl',
+      numeralGradient: 'linear-gradient(180deg, #FEF9C3 0%, #FACC15 48%, #B45309 100%)',
+      numeralShadow: '0 2px 14px rgba(250, 204, 21, 0.52), 0 4px 8px rgba(0, 0, 0, 0.95)',
       streakTextCls: 'text-amber-300',
       orderDelay: '0ms',
     },
     {
       entry: activeTop3[2] || null,
       rank: 3,
-      code: '03',
+      code: '3',
       leftPct: '75.2%',
       athleteBottomPct: '31.5%',
-      badgeTopPct: '77%',
+      badgeTopPct: '78%',
       avatarBoxCls: 'h-[50px] w-[50px] sm:h-[62px] sm:w-[62px]',
       ringColor: '#CD7F32',
       ringGlow: '0 0 20px rgba(205, 127, 50, 0.36)',
-      badgeStyle: undefined,
-      badgeCls: 'border-orange-300/55 bg-[#2A180D]/90 text-orange-100',
+      numeralCls: 'text-2xl sm:text-3xl',
+      numeralGradient: 'linear-gradient(180deg, #FED7AA 0%, #F97316 50%, #7C2D12 100%)',
+      numeralShadow: '0 2px 10px rgba(249, 115, 22, 0.38), 0 3px 6px rgba(0, 0, 0, 0.92)',
       streakTextCls: 'text-amber-400/95',
       orderDelay: '110ms',
     },
   ];
 
   return (
-    <section
-      ref={stageRef}
-      aria-label="Podio Top 3 de Temporada"
-      className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0A0B0F] shadow-[0_18px_45px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
-    >
+    <div ref={stageRef} className="relative">
+      {/* Resplandor difuso bajo el marco para derramar luz dorada y de skin hacia Clasificados Top 10 */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-14 inset-x-0 h-32 z-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 82% 76% at 50% 14%, rgba(245, 180, 36, 0.32) 0%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.18) 46%, transparent 80%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-6 left-1/2 -translate-x-1/2 h-16 w-3/4 rounded-full blur-2xl opacity-35 z-0"
+        style={{
+          background:
+            'linear-gradient(90deg, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.35), rgba(245, 180, 36, 0.5), rgba(var(--bh-accent-rgb, 220, 38, 38), 0.35))',
+        }}
+      />
+      <section
+        aria-label="Podio Top 3 de Temporada"
+        className="bh-glass-panel bh-specular-top relative z-10 overflow-hidden rounded-[28px] border border-white/10 shadow-[0_18px_45px_rgba(0,0,0,0.65)]"
+      >
       <div className="relative w-full aspect-[4/3] overflow-hidden">
         {/* Render real 4:3 de Arena 3D con paralaje sutil ligado al scroll */}
         <motion.div
@@ -302,12 +315,16 @@ function LeaguePodiumStage({ activeTop3 }) {
                     </span>
                   </div>
                   <span
+                    aria-hidden="true"
                     style={{
                       left: slot.leftPct,
                       top: slot.badgeTopPct,
-                      ...(slot.badgeStyle || {}),
+                      backgroundImage: slot.numeralGradient,
+                      WebkitBackgroundClip: 'text',
+                      WebkitTextFillColor: 'transparent',
+                      filter: `drop-shadow(${slot.numeralShadow})`,
                     }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black tracking-wider bh-tabular opacity-65 ${slot.badgeCls}`}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 font-black tracking-tight leading-none select-none pointer-events-none bh-tabular opacity-45 ${slot.numeralCls}`}
                   >
                     {slot.code}
                   </span>
@@ -371,14 +388,18 @@ function LeaguePodiumStage({ activeTop3 }) {
                   </div>
                 </div>
 
-                {/* Badge 01 / 02 / 03 alineado al frente de cada pedestal hexagonal */}
+                {/* Numeral metálico 1 / 2 / 3 grabado limpio al frente de cada pedestal */}
                 <span
+                  aria-hidden="true"
                   style={{
                     left: slot.leftPct,
                     top: slot.badgeTopPct,
-                    ...(slot.badgeStyle || {}),
+                    backgroundImage: slot.numeralGradient,
+                    WebkitBackgroundClip: 'text',
+                    WebkitTextFillColor: 'transparent',
+                    filter: `drop-shadow(${slot.numeralShadow})`,
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 rounded-full border px-2.5 py-0.5 font-mono text-[10px] sm:text-[11px] font-black tracking-wider bh-tabular ${slot.badgeCls}`}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 font-black tracking-tight leading-none select-none pointer-events-none bh-tabular ${slot.numeralCls}`}
                 >
                   {slot.code}
                 </span>
@@ -387,7 +408,8 @@ function LeaguePodiumStage({ activeTop3 }) {
           })}
         </motion.div>
       </div>
-    </section>
+      </section>
+    </div>
   );
 }
 

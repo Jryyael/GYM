@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Calendar,
   Check,
@@ -687,8 +687,15 @@ export default function MemberTemplatesHub({
                       />
                     </button>
 
+                    <AnimatePresence initial={false}>
                     {isOpen && (
-                      <div className="border-t border-white/[0.08] bg-[#0B0B0F] divide-y divide-white/[0.06]">
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        className="overflow-hidden border-t border-white/[0.08] bg-[#0B0B0F] divide-y divide-white/[0.06]"
+                      >
                         {d.exercises.map((ex, eIdx) => (
                           <div
                             key={`prog-ex-${d.key}-${eIdx}`}
@@ -703,8 +710,9 @@ export default function MemberTemplatesHub({
                             </span>
                           </div>
                         ))}
-                      </div>
+                      </motion.div>
                     )}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -924,11 +932,11 @@ export default function MemberTemplatesHub({
     <div
       key="plantillas"
       className={`space-y-4 ${
-        isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'
+        isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'
       } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
     >
       {/* Barra superior del Hub: Mi Semana | Mis Rutinas | Explorar */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#121216] p-1.5 grid grid-cols-3 gap-1">
+      <div className="bh-glass-panel bh-specular-top rounded-2xl p-1.5 grid grid-cols-3 gap-1">
         {[
           { id: 'semana', label: 'Mi Semana' },
           {
@@ -1012,9 +1020,17 @@ export default function MemberTemplatesHub({
       )}
 
       {/* ==================== 1. SUB-VISTA: MI SEMANA ==================== */}
+      <AnimatePresence mode="wait">
       {activeTab === 'semana' && (
-        <div className="space-y-4 animate-bh-tab">
-          <section className="rounded-[26px] border border-white/[0.08] bg-[#121216] p-4 sm:p-5 space-y-4">
+        <motion.div
+          key="hub-tab-semana"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+          className="space-y-4"
+        >
+          <section className="bh-glass-panel bh-specular-top rounded-[26px] p-4 sm:p-5 space-y-4">
             {/* Header compacto */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1136,9 +1152,14 @@ export default function MemberTemplatesHub({
             </div>
 
             {/* Tarjeta protagonista del día seleccionado */}
-            <div
+            <AnimatePresence mode="wait">
+            <motion.div
               key={`hero-${summaryDayMeta.key}`}
-              className="rounded-2xl border border-white/[0.08] bg-[#18181D] p-4 space-y-3.5 animate-bh-pop"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="bh-glass-panel bh-specular-top rounded-2xl p-4 space-y-3.5"
             >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -1204,10 +1225,18 @@ export default function MemberTemplatesHub({
               )}
 
               {summaryAssignedTpl && assignedExercises.length > 0 ? (
-                <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] divide-y divide-white/[0.06]">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F]/80 divide-y divide-white/[0.06]">
                   {assignedExercises.map((ex, idx) => (
-                    <div
+                    <motion.div
                       key={ex.uid || `${summaryDayMeta.key}-ex-${idx}`}
+                      initial={{ opacity: 0, y: 12 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.15 }}
+                      transition={{
+                        duration: 0.24,
+                        delay: Math.min(idx, 6) * 0.035,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
                       className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs"
                     >
                       <span className="font-semibold text-zinc-100 leading-snug break-words flex-1">
@@ -1217,7 +1246,7 @@ export default function MemberTemplatesHub({
                       <span className="font-mono text-[11px] font-bold text-zinc-300 shrink-0 pt-0.5 bh-tabular">
                         {ex.series || 4}×{ex.reps || '10-12'}
                       </span>
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               ) : (
@@ -1257,11 +1286,18 @@ export default function MemberTemplatesHub({
                   Cambiar día
                 </button>
               </div>
-            </div>
+            </motion.div>
+            </AnimatePresence>
           </section>
 
           {/* Panorama semanal compacto debajo (Lun..Dom) */}
-          <section className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-3.5 space-y-2">
+          <motion.section
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+            className="bh-glass-panel bh-specular-top rounded-[24px] p-3.5 space-y-2"
+          >
             <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
               Panorama semanal
             </div>
@@ -1312,13 +1348,20 @@ export default function MemberTemplatesHub({
                 );
               })}
             </div>
-          </section>
-        </div>
+          </motion.section>
+        </motion.div>
       )}
 
       {/* ==================== 2. SUB-VISTA: MIS RUTINAS ==================== */}
       {activeTab === 'mis' && (
-        <div className="space-y-4 animate-bh-tab">
+        <motion.div
+          key="hub-tab-mis"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+          className="space-y-4"
+        >
           <div className="flex items-center justify-between gap-2 px-0.5">
             <div>
               <h2 className="text-base font-black text-white tracking-tight">Mis Rutinas</h2>
@@ -1337,7 +1380,7 @@ export default function MemberTemplatesHub({
           </div>
 
           {savedWeeklyPrograms.length === 0 && savedSingleTemplates.length === 0 ? (
-            <div className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-6 text-center space-y-3">
+            <div className="bh-glass-panel bh-specular-top rounded-[24px] p-6 text-center space-y-3">
               <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
                 <Layers className="h-4 w-4" />
               </div>
@@ -1363,7 +1406,7 @@ export default function MemberTemplatesHub({
                       Programas Semanales ({savedWeeklyPrograms.length})
                     </span>
                   </div>
-                  {savedWeeklyPrograms.map((prog) => {
+                  {savedWeeklyPrograms.map((prog, progIdx) => {
                     const progDays = Array.isArray(prog?.days) ? prog.days : [];
                     const totalExercises = progDays.reduce(
                       (acc, d) => acc + (Array.isArray(d?.exercises) ? d.exercises.length : 0),
@@ -1384,10 +1427,18 @@ export default function MemberTemplatesHub({
                     });
 
                     return (
-                      <div
+                      <motion.div
                         key={prog.id}
-                        className={`rounded-[24px] border bg-[#121216] p-4 space-y-3 transition ${
-                          isProgActive ? 'border-emerald-500/45' : 'border-white/[0.08]'
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.15 }}
+                        transition={{
+                          duration: 0.26,
+                          delay: Math.min(progIdx, 5) * 0.045,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className={`bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3 transition ${
+                          isProgActive ? '!border-emerald-500/45' : ''
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2.5">
@@ -1535,7 +1586,7 @@ export default function MemberTemplatesHub({
                             <span>Publicar en Comunidad</span>
                           </button>
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -1548,7 +1599,7 @@ export default function MemberTemplatesHub({
                       Sesiones Individuales ({savedSingleTemplates.length})
                     </span>
                   </div>
-                  {savedSingleTemplates.map((tpl) => {
+                  {savedSingleTemplates.map((tpl, tplIdx) => {
                     const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
                     const totalSets = exList.reduce(
                       (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
@@ -1571,9 +1622,17 @@ export default function MemberTemplatesHub({
                     const isAssignOpen = assignMenuTplId === tpl.id;
 
                     return (
-                      <div
+                      <motion.div
                         key={tpl.id}
-                        className="relative rounded-[24px] border border-white/[0.08] bg-[#121216] p-4 space-y-3"
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.15 }}
+                        transition={{
+                          duration: 0.26,
+                          delay: Math.min(tplIdx, 5) * 0.045,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="bh-glass-panel bh-specular-top relative rounded-[24px] p-4 space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2.5">
                           <div className="min-w-0 flex-1 space-y-1.5">
@@ -1677,9 +1736,17 @@ export default function MemberTemplatesHub({
                         {dist.length > 0 && (
                           <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
                             {dist.map((d, dIdx) => (
-                              <div
+                              <motion.div
                                 key={`${tpl.id}-bar-${d.muscle}`}
-                                style={{ width: `${d.pct}%` }}
+                                initial={{ width: 0 }}
+                                whileInView={{ width: `${d.pct}%` }}
+                                viewport={{ once: true, amount: 0.2 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 260,
+                                  damping: 28,
+                                  delay: dIdx * 0.05,
+                                }}
                                 className={`h-full rounded-full bg-gradient-to-r ${
                                   BAR_GRADIENTS[dIdx % BAR_GRADIENTS.length]
                                 }`}
@@ -1714,8 +1781,15 @@ export default function MemberTemplatesHub({
                           </button>
                         </div>
 
+                        <AnimatePresence initial={false}>
                         {isAssignOpen && (
-                          <div className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3 space-y-2 animate-bh-pop">
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                            className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0B0F] p-3 space-y-2"
+                          >
                             <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                               Elige en qué día de Mi Semana poner esta rutina:
                             </div>
@@ -1757,22 +1831,30 @@ export default function MemberTemplatesHub({
                                 );
                               })}
                             </div>
-                          </div>
+                          </motion.div>
                         )}
-                      </div>
+                        </AnimatePresence>
+                      </motion.div>
                     );
                   })}
                 </div>
               )}
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {/* ==================== 3. SUB-VISTA: EXPLORAR ==================== */}
       {activeTab === 'explorar' && (
-        <div className="space-y-3.5 animate-bh-tab">
-          <div className="rounded-2xl border border-white/[0.08] bg-[#121216] p-1 grid grid-cols-2 gap-1">
+        <motion.div
+          key="hub-tab-explorar"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+          className="space-y-3.5"
+        >
+          <div className="bh-glass-panel bh-specular-top rounded-2xl p-1 grid grid-cols-2 gap-1">
             {[
               { id: 'planes', label: 'Programas' },
               { id: 'comunidad', label: 'Comunidad' },
@@ -1905,7 +1987,7 @@ export default function MemberTemplatesHub({
           {explorarCatalogMode === 'planes' ? (
             <div className="space-y-4">
               {(() => {
-                const renderExplorePlanCard = (plan) => {
+                const renderExplorePlanCard = (plan, planIdx = 0) => {
                   const isCurrentlyApplied = customWeekDays.some((wd) => {
                     const assignedVal = String(customWeekSchedule?.[wd.key] || '');
                     return (
@@ -1928,12 +2010,20 @@ export default function MemberTemplatesHub({
                     .filter(Boolean);
 
                   return (
-                    <div
+                    <motion.div
                       key={plan.id}
-                      className={`w-full rounded-[24px] border bg-[#121216] p-4 space-y-3 transition ${
+                      initial={{ opacity: 0, y: 16 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, amount: 0.15 }}
+                      transition={{
+                        duration: 0.26,
+                        delay: Math.min(planIdx, 5) * 0.045,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
+                      className={`bh-glass-panel bh-specular-top w-full rounded-[24px] p-4 space-y-3 transition ${
                         isCurrentlyApplied
-                          ? 'border-emerald-500/45'
-                          : 'border-white/[0.08] hover:border-white/20'
+                          ? '!border-emerald-500/45'
+                          : 'hover:!border-white/20'
                       }`}
                     >
                       <div
@@ -2047,7 +2137,7 @@ export default function MemberTemplatesHub({
                           </span>
                         </button>
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 };
 
@@ -2092,7 +2182,7 @@ export default function MemberTemplatesHub({
                           <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
                             Programas cercanos recomendados
                           </div>
-                          {closestPlans.map((plan) => renderExplorePlanCard(plan))}
+                          {closestPlans.map((plan, cIdx) => renderExplorePlanCard(plan, cIdx))}
                         </div>
                       )}
                     </div>
@@ -2101,7 +2191,7 @@ export default function MemberTemplatesHub({
 
                 return (
                   <div className="space-y-3">
-                    {filteredWeeklyPlans.map((plan) => renderExplorePlanCard(plan))}
+                    {filteredWeeklyPlans.map((plan, pIdx) => renderExplorePlanCard(plan, pIdx))}
                   </div>
                 );
               })()}
@@ -2112,7 +2202,7 @@ export default function MemberTemplatesHub({
                   <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
                     Sesiones individuales ({filteredReadyTemplates.length})
                   </div>
-                  {filteredReadyTemplates.map((readyTpl) => {
+                  {filteredReadyTemplates.map((readyTpl, rIdx) => {
                     const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
                     const totalSets = exList.reduce(
                       (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
@@ -2138,9 +2228,17 @@ export default function MemberTemplatesHub({
                     );
 
                     return (
-                      <div
+                      <motion.div
                         key={readyTpl.id}
-                        className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-4 space-y-3"
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.15 }}
+                        transition={{
+                          duration: 0.26,
+                          delay: Math.min(rIdx, 5) * 0.045,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3"
                       >
                         <div className="space-y-1.5">
                           <div className="flex items-start justify-between gap-2">
@@ -2180,9 +2278,17 @@ export default function MemberTemplatesHub({
                         {dist.length > 0 && (
                           <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
                             {dist.map((d, dIdx) => (
-                              <div
+                              <motion.div
                                 key={`${readyTpl.id}-bar-${d.muscle}`}
-                                style={{ width: `${d.pct}%` }}
+                                initial={{ width: 0 }}
+                                whileInView={{ width: `${d.pct}%` }}
+                                viewport={{ once: true, amount: 0.2 }}
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 260,
+                                  damping: 28,
+                                  delay: dIdx * 0.05,
+                                }}
                                 className={`h-full rounded-full bg-gradient-to-r ${
                                   BAR_GRADIENTS[dIdx % BAR_GRADIENTS.length]
                                 }`}
@@ -2245,7 +2351,7 @@ export default function MemberTemplatesHub({
                             )}
                           </button>
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -2302,7 +2408,7 @@ export default function MemberTemplatesHub({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {filteredSharedRoutines.map((sr) => {
+                  {filteredSharedRoutines.map((sr, srIdx) => {
                     const isCoach = String(sr.author_role || '').toLowerCase() === 'coach';
                     const isWeekly = String(sr.routine_type || '').toLowerCase() === 'weekly';
                     const copies = Math.max(0, Number(sr.copies_count) || 0);
@@ -2343,10 +2449,18 @@ export default function MemberTemplatesHub({
                       : [];
 
                     return (
-                      <div
+                      <motion.div
                         key={sr.id}
-                        className={`rounded-[24px] border bg-[#121216] p-4 space-y-3 ${
-                          isCoach ? 'border-amber-400/25' : 'border-white/[0.08]'
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.15 }}
+                        transition={{
+                          duration: 0.26,
+                          delay: Math.min(srIdx, 5) * 0.045,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className={`bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3 ${
+                          isCoach ? '!border-amber-400/30' : ''
                         }`}
                       >
                         <div className="space-y-2">
@@ -2497,15 +2611,16 @@ export default function MemberTemplatesHub({
                             </span>
                           </button>
                         )}
-                      </div>
+                      </motion.div>
                     );
                   })}
                 </div>
               )}
             </div>
           )}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {renderImportModals()}
     </div>

@@ -399,11 +399,58 @@ function resolveMovementPatternKey(name = '', muscleGroup = '') {
 }
 
 export function normalizeExerciseEquipmentLabel(rawType = '', name = '') {
-  const txt = `${rawType} ${name}`
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  if (/peso\s*corporal|calistenia|sin\s*equipo|lagartija|flexion|plancha|dominada|fondo|crunch|burpee|zancada/.test(txt)) {
+  const norm = (v = '') =>
+    String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const nName = norm(name);
+  const nRaw = norm(rawType);
+  const hasMachineOrFreeInName =
+    /\b(maquina|smith|prensa|hack|peck|pec fly|polea|cable|cuerda|mancuerna|barra|olimpic|disco)\b/.test(
+      nName
+    );
+
+  // 1. El nombre del ejercicio tiene prioridad estricta para evitar etiquetas heredadas ("Máquinas Guiadas", etc.)
+  if (
+    nName &&
+    ((/\b(banda|bandas|elastica|ligas?)\b/.test(nName) && /\b(peso\s*corporal|sin\s*peso|sin\s*equipo)\b/.test(nName)))
+  ) {
+    return 'Banda / Peso corporal';
+  }
+  if (nName && /\b(banda|bandas|elastica|ligas?)\b/.test(nName) && !/\b(maquina|polea|cable)\b/.test(nName)) {
+    return 'Banda elástica';
+  }
+  if (
+    nName &&
+    (/\b(peso\s*corporal|sin\s*peso|sin\s*equipo|calistenia|con\s*salto|lagartijas?|planchas?|dominadas?|burpees?)\b/.test(
+      nName
+    ) ||
+      (/\b(sentadilla\s*libre|zancadas?|desplantes?|flexion[a-z]*|fondos?|crunch[a-z]*)\b/.test(
+        nName
+      ) &&
+        !hasMachineOrFreeInName))
+  ) {
+    return 'Peso corporal';
+  }
+  if (nName && /\b(polea|cable|cuerda|jalon|face\s*pull|crossover|tobillera)\b/.test(nName)) {
+    return 'Polea';
+  }
+  if (nName && /\b(mancuerna|mancuernas|kettlebell|pesa\s*rusa|goblet)\b/.test(nName)) {
+    return 'Mancuernas';
+  }
+  if (nName && /\b(maquina|smith|prensa|hack|peck|pec fly|mariposa|hammer|abductor|aductor|pendulo|costurera)\b/.test(nName)) {
+    return 'Máquina';
+  }
+  if (nName && /\b(barra|olimpic|scott|predicador|peso\s*muerto)\b/.test(nName)) {
+    return 'Barra';
+  }
+
+  // 2. Respaldo desde `equipment_type` si el nombre no especifica modalidad
+  const txt = `${nRaw} ${nName}`;
+  if (/banda|elastica|liga/.test(txt)) return 'Banda elástica';
+  if (/peso\s*corporal|calistenia|sin\s*equipo|sin\s*peso|lagartija|flexion|plancha|dominada|fondo|crunch|burpee|zancada/.test(txt)) {
     return 'Peso corporal';
   }
   if (/polea|cable|cuerda|jalon|face\s*pull|crossover/.test(txt)) return 'Polea';

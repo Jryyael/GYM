@@ -401,6 +401,97 @@ input:-webkit-autofill:active {
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
+.bh-glass-panel {
+  position: relative;
+  background-image: linear-gradient(
+    180deg,
+    rgba(26, 27, 34, 0.76) 0%,
+    rgba(11, 12, 16, 0.88) 54%,
+    rgba(7, 8, 12, 0.94) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: blur(18px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.bh-specular-top {
+  position: relative;
+}
+
+.bh-specular-top::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes bhCtaShimmer {
+  0%,
+  60% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.78;
+  }
+  92%,
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.bh-cta-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.bh-cta-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 100%
+  );
+  animation: bhCtaShimmer 4.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes bhFoilAutoGlide {
+  0%,
+  100% {
+    transform: translate3d(-12%, -6%, 0) rotate(10deg);
+    opacity: 0.28;
+  }
+  50% {
+    transform: translate3d(14%, 6%, 0) rotate(10deg);
+    opacity: 0.56;
+  }
+}
+
+.bh-foil-auto {
+  animation: bhFoilAutoGlide 6.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* ==================== MOTOR VISUAL V3.5 (SKINS DINÁMICAS + TEXTURAS) ==================== */
 .bh-noise-overlay {
   pointer-events: none;
@@ -786,6 +877,8 @@ input:-webkit-autofill:active {
   .bh-machine-float,
   .bh-machine-holo-sweep,
   .bh-sheen,
+  .bh-cta-shimmer::after,
+  .bh-foil-auto,
   .bh-orbital-ring,
   .animate-prize-float,
   .animate-prize-shadow,

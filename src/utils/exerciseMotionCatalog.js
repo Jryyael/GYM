@@ -20,6 +20,7 @@ export const MOTION_ARCHETYPES = [
   { id: 'leg_extension', label: 'Extensión de cuádriceps', defaultTempo: 'Sube 1s · Baja 2s', defaultZone: 'Cuádriceps', cameraView: 'side' },
   { id: 'leg_curl', label: 'Curl femoral acostado', defaultTempo: 'Flexiona 1s · Baja 2s', defaultZone: 'Femoral', cameraView: 'side' },
   { id: 'seated_leg_curl', label: 'Curl femoral sentado', defaultTempo: 'Baja 1s · Sube 2s', defaultZone: 'Femoral', cameraView: 'side' },
+  { id: 'standing_leg_curl', label: 'Femoral parado en máquina', defaultTempo: 'Flexiona atrás · Controla regreso', defaultZone: 'Femoral', cameraView: 'side' },
   { id: 'hip_abduction', label: 'Abductor en máquina', defaultTempo: 'Abre hacia afuera · Controla el regreso', defaultZone: 'Glúteos', cameraView: 'front' },
   { id: 'hip_adduction', label: 'Aducción en máquina sentado', defaultTempo: 'Cierra hacia adentro · Aprieta al juntar', defaultZone: 'Aductores', cameraView: 'front' },
   { id: 'calf_raise', label: 'Pantorrilla parado en máquina / escalón', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
@@ -34,7 +35,7 @@ const ARCHETYPE_BY_ID = Object.freeze(
   }, {})
 );
 
-const VALID_EQUIPMENT_PROPS = new Set(['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight']);
+const VALID_EQUIPMENT_PROPS = new Set(['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight', 'band']);
 
 function cleanMotionText(raw = '') {
   try {
@@ -52,7 +53,23 @@ function cleanMotionText(raw = '') {
 
 function detectEquipmentFromName(normalizedName) {
   if (!normalizedName) return null;
-  if (/\b(peso corporal|bodyweight|lagartijas?|planchas?|dominadas?|chin ups?|pull ups?|escalador[a-z]*|mountain climbers?|sissy|colgado)\b/.test(normalizedName)) {
+  if (
+    /\b(banda|bandas|elastica|ligas?)\b/.test(normalizedName) &&
+    !/\b(maquina|machine|polea|cable|barra|smith|mancuerna)\b/.test(normalizedName)
+  ) {
+    return 'band';
+  }
+  if (
+    /\b(peso corporal|bodyweight|sin peso|sin equipo|con salto|saltos?|pliometric[a-z]*|lagartijas?|planchas?|dominadas?|chin ups?|pull ups?|escalador[a-z]*|mountain climbers?|sissy|colgado|burpees?)\b/.test(
+      normalizedName
+    )
+  ) {
+    return 'bodyweight';
+  }
+  if (
+    /\b(sentadilla libre|zancadas?|desplantes?|lunges?)\b/.test(normalizedName) &&
+    !/\b(barra|barras|mancuerna|mancuernas|smith|maquina|polea|disco|goblet)\b/.test(normalizedName)
+  ) {
     return 'bodyweight';
   }
   if (/\b(mancuerna|mancuernas|dumbbell|dumbbells|kettlebell|pesa rusa|goblet)\b/.test(normalizedName)) {
@@ -61,7 +78,7 @@ function detectEquipmentFromName(normalizedName) {
   if (/\b(polea|poleas|cuerda|cuerdas|jaula|cable|cables|tobillera|crossover|face ?pulls?|pull through)\b/.test(normalizedName)) {
     return 'cable';
   }
-  if (/\b(maquina|maquinas|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente|chest press|press de pecho)\b/.test(normalizedName) && !/\b(barra|mancuerna|smith)\b/.test(normalizedName)) {
+  if (/\b(maquina|maquinas|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente|chest press|press de pecho|elevacion de pelvis.*maquina)\b/.test(normalizedName) && !/\b(barra|mancuerna|smith)\b/.test(normalizedName)) {
     return 'machine';
   }
   if (/\b(barra|barras|barbell|olimpica|smith|scott|rueda)\b/.test(normalizedName)) {
@@ -74,7 +91,7 @@ function detectEquipmentFromName(normalizedName) {
     !/\b(polea|cuerda|cable|maquina|machine|barra|barbell|smith|mancuerna|dumbbell|disco|placa)\b/.test(
       normalizedName
     ) &&
-    /\b(abdom[a-z]*|crunch[a-z]*|sit ups?|elevacion[a-z]* de piernas|leg raises?|dead ?bug|oblicuos?|hiperextension[a-z]*|hyperextension[a-z]*|burpees?)\b/.test(
+    /\b(abdom[a-z]*|crunch[a-z]*|sit ups?|elevacion[a-z]* de piernas|leg raises?|dead ?bug|oblicuos?|hiperextension[a-z]*|hyperextension[a-z]*)\b/.test(
       normalizedName
     )
   ) {
@@ -85,7 +102,8 @@ function detectEquipmentFromName(normalizedName) {
 
 function detectEquipmentFromMeta(normalizedEquip) {
   if (!normalizedEquip) return null;
-  if (/\b(peso corporal|bodyweight)\b/.test(normalizedEquip)) return 'bodyweight';
+  if (/\b(banda|bandas|elastica|ligas?)\b/.test(normalizedEquip)) return 'band';
+  if (/\b(peso corporal|bodyweight|sin peso|sin equipo)\b/.test(normalizedEquip)) return 'bodyweight';
   if (/\b(mancuerna|mancuernas|dumbbell|kettlebell|pesa rusa)\b/.test(normalizedEquip)) return 'dumbbell';
   if (/\b(polea|cuerda|jaula|cable|tobillera|crossover|gironda)\b/.test(normalizedEquip)) return 'cable';
   if (/\b(maquina|machine|hammer|pec fly|peck deck|pec deck|mariposa|predicador|hack|prensa|leg press|pendulo|costurera|abductor|aductor|kickback|convergente)\b/.test(normalizedEquip)) return 'machine';
@@ -143,8 +161,8 @@ function detectArchetypeId(nName, nMuscle) {
     return 'core_crunch';
   }
 
-  // 3. Glúteos específicos (Hip Thrust, Patada Kickback, Abducción)
-  if (/\b(hip thrust|empuje de cadera|puente.*gluteo|glute bridge)\b/.test(nName)) {
+  // 3. Glúteos específicos (Hip Thrust / Elevación de pelvis, Patada Kickback, Abducción)
+  if (/\b(hip thrust|elevacion de pelvis|empuje de cadera|puente.*gluteo|glute bridge)\b/.test(nName)) {
     return 'hip_thrust';
   }
   if (/\b(patada.*gluteo|patada trasera.*gluteo|gluteo kickback|kickback)\b/.test(nName) && !/tricep/.test(`${nName} ${nMuscle}`)) {
@@ -162,9 +180,15 @@ function detectArchetypeId(nName, nMuscle) {
     return 'hinge_deadlift';
   }
 
-  // 5. Extensión de cuádriceps & Curl femoral (sentado vs acostado)
+  // 5. Extensión de cuádriceps & Curl femoral (parado vs sentado vs acostado)
   if (/\b(extension[a-z]*.*cuadriceps?|extension de piernas?|extension[a-z]* a [12] piernas?|leg extensions?)\b/.test(nName)) {
     return 'leg_extension';
+  }
+  if (
+    (/\b(femoral|isquio|hamstring)\b/.test(nName) && /\b(parado|de pie|standing|unilateral.*maquina)\b/.test(nName)) ||
+    /\b(curl femoral parado|femoral parado)\b/.test(nName)
+  ) {
+    return 'standing_leg_curl';
   }
   if (/\b(curl femoral|femoral.*nordico|leg curls?)\b/.test(nName) ||
       (/\b(femoral|isquio|hamstring)\b/.test(nName) && /\b(sentado|seated|acostado|tumbado|lying)\b/.test(nName))) {
@@ -221,9 +245,13 @@ function detectArchetypeId(nName, nMuscle) {
     return 'bench_press';
   }
 
-  // Fallbacks por grupo muscular
+  // Fallbacks por grupo muscular y patrón biomecánico limpio
   if (/aductor/.test(nMuscle)) return 'hip_adduction';
-  if (/femoral|isquio|hamstring/.test(nMuscle)) return 'leg_curl';
+  if (/femoral|isquio|hamstring/.test(nMuscle)) {
+    if (/\b(parado|de pie|standing)\b/.test(nName)) return 'standing_leg_curl';
+    if (/\b(sentado|seated)\b/.test(nName)) return 'seated_leg_curl';
+    return 'leg_curl';
+  }
   if (/gluteo|glute/.test(nMuscle)) return 'hip_thrust';
   if (/cuadricep|pierna|quad|leg/.test(nMuscle)) return 'squat';
   if (/pantorrilla|gemelo|calf/.test(nMuscle)) return 'calf_raise';
@@ -233,8 +261,11 @@ function detectArchetypeId(nName, nMuscle) {
   if (/tricep/.test(nMuscle)) return 'tricep_pushdown';
   if (/bicep/.test(nMuscle)) return 'bicep_curl';
   if (/abdom|abs|core/.test(nMuscle)) return 'core_crunch';
+  if (/empuje|press/.test(nName)) return 'bench_press';
+  if (/jalon|traccion|jale/.test(nName)) return 'lat_pulldown';
+  if (/bisagra|cadera|pelvis/.test(nName)) return 'hinge_deadlift';
 
-  return 'bicep_curl';
+  return 'squat';
 }
 
 const ARCHETYPE_EXECUTION_CUE = {
@@ -254,8 +285,9 @@ const ARCHETYPE_EXECUTION_CUE = {
   leg_extension: 'Extiende firme · Baja controlado',
   leg_curl: 'Flexiona firme · Retorna suave',
   seated_leg_curl: 'Flexiona atrás · Controla subida',
-  hip_abduction: 'Abre hacia afuera · Controla el regreso',
-  hip_adduction: 'Cierra hacia adentro · Aprieta al juntar',
+  standing_leg_curl: 'Rodilla fija · Lleva talón al glúteo',
+  hip_abduction: 'Abre hacia afuera · Glúteo medio',
+  hip_adduction: 'Cierra hacia adentro · Cara interna del muslo',
   calf_raise: 'Rango completo · Sube con control',
   seated_calf_raise: 'Rango completo · Sube con control',
   core_crunch: 'Exhala al contraer · Zona lumbar firme',
@@ -281,12 +313,19 @@ export function resolveExerciseMotion(exercise) {
   const nMuscle = cleanMotionText(rawMuscle);
   const nEquip = cleanMotionText(rawEquip);
 
-  // Prioridad 1: override explícito (listo para edición futura desde /super-admin)
+  // Prioridad 1: override explícito (listo para edición futura desde /super-admin) o códigos oficiales EX-015 / EX-103
   const explicitArchetype = cleanMotionText(
     safeEx.motionArchetype || safeEx.motion_archetype || ''
   );
+  const catalogCode = String(safeEx.exerciseId || safeEx.exercise_id || safeEx.id || '')
+    .trim()
+    .toUpperCase();
   const archetypeId = ARCHETYPE_BY_ID[explicitArchetype]
     ? explicitArchetype
+    : catalogCode === 'EX-015'
+    ? 'hip_abduction'
+    : catalogCode === 'EX-103'
+    ? 'hip_adduction'
     : detectArchetypeId(nName, nMuscle);
 
   const meta = ARCHETYPE_BY_ID[archetypeId] || ARCHETYPE_BY_ID.bicep_curl;

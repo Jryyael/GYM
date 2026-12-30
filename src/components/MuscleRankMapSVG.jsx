@@ -175,6 +175,32 @@ export default function MuscleRankMapSVG({
           className="h-full w-full object-contain pointer-events-none select-none"
         />
 
+        {/* Escáner biométrico de pasada única (~0.85s) al montar o girar Frontal <-> Posterior */}
+        <motion.div
+          key={`biometric-scan-${viewKey}`}
+          aria-hidden="true"
+          initial={{ y: '-4%', opacity: 0 }}
+          animate={{ y: ['-4%', '104%'], opacity: [0, 0.95, 0.95, 0] }}
+          transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1], times: [0, 0.14, 0.84, 1] }}
+          className="pointer-events-none absolute inset-0 z-30 will-change-transform"
+        >
+          <div
+            className="h-[2px] w-full rounded-full"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 6%, var(--bh-accent-bright, #EF4444) 50%, transparent 94%)',
+              boxShadow: '0 0 14px var(--bh-accent-bright, #EF4444)',
+            }}
+          />
+          <div
+            className="h-10 w-full -mt-5"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.24) 0%, transparent 100%)',
+            }}
+          />
+        </motion.div>
+
         {/* Capa de fibras anatómicas con mix-blend-mode: color-dodge para mantener relieve 3D */}
         <svg
           viewBox="0 0 300 400"

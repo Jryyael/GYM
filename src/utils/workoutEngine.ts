@@ -1761,20 +1761,45 @@ export function getEquivalentSwapVariantsInEngine({
       currentExercise?.ejercicio || currentExercise?.name || '',
       currentExercise?.reps || '12'
     );
-    const singleRepsFallback =
+    const rawOrigReps =
       currentExercise?.methodBadge === 'BISERIE VS' || currentExercise?.methodBadge === 'TRISERIE VS'
-        ? parsedOrigReps.repsA || '12'
-        : String(currentExercise?.reps || '12').split(/\s+VS\s+/i)[0].trim() || '12';
+        ? parsedOrigReps.repsA || '10–12 reps'
+        : String(currentExercise?.reps || '10–12 reps').split(/\s+VS\s+/i)[0].trim() || '10–12 reps';
+    const candHaystack = normText(`${safeCandidate.name} ${equipLabel} ${safeCandidate.muscle_group || ''}`);
+    const isIsoCand = /(plancha|plank|isometr|wall\s*sit|dead\s*hang|aguante)/.test(candHaystack);
+    const isCardioCand = /(cardio|caminadora|bicicleta|bici|eliptica|escaladora|trote|hiit)/.test(candHaystack);
+    const isHighRepModality = /(banda|peso corporal|pantorrilla|talon|crunch|abdom|caminata)/.test(candHaystack);
+    const origRepsNums = String(rawOrigReps).match(/\d+/g)?.map((n) => Number(n)) || [];
+    const maxOrigRepNum = origRepsNums.length > 0 ? Math.max(...origRepsNums) : 0;
+    const isOrigTimeBased = /\b(?:seg|segs|segundo|segundos|min|mins|minuto|minutos)\b/i.test(rawOrigReps);
+    let singleRepsFallback = rawOrigReps;
+    if (isIsoCand) {
+      singleRepsFallback = isOrigTimeBased ? rawOrigReps : '45 seg';
+    } else if (isCardioCand) {
+      singleRepsFallback = /\bmin\b/i.test(rawOrigReps) ? rawOrigReps : '15 min';
+    } else if (isOrigTimeBased || (maxOrigRepNum >= 25 && !isHighRepModality)) {
+      singleRepsFallback = /(polea|cable|mancuerna|aislamiento|elevacion|extension|curl|apertura|pec|abduct|aduct)/.test(candHaystack)
+        ? '12–15 reps'
+        : '10–12 reps';
+    }
 
     return {
       ...currentExercise,
       uid: `SWAP-${Date.now().toString(36)}-${safeCandidate.id}`,
       id: String(safeCandidate.id),
+      exerciseId: String(safeCandidate.id),
+      exercise_id: String(safeCandidate.id),
+      machineId: null,
+      machine_id: null,
+      machine_key: safeCandidate.machine_key || null,
+      enMantenimiento: false,
+      maintenanceMachineName: '',
       ejercicio: safeCandidate.name,
       name: safeCandidate.name,
       muscle_group: safeCandidate.muscle_group || rawMuscle || 'General',
       category: safeCandidate.muscle_group || rawMuscle || 'General',
       grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
+      muscles: safeCandidate.muscle_group ? [safeCandidate.muscle_group] : undefined,
       equipment_type: equipLabel,
       machine_name: String(safeCandidate.machine_name || ''),
       patronMovimiento: getMovementPatternKey(safeCandidate.name) || equipLabel,
@@ -1797,8 +1822,7 @@ export function getEquivalentSwapVariantsInEngine({
           }
         : {}),
       machine: {
-        ...(currentExercise.machine || {}),
-        id: String(safeCandidate.id),
+        id: String(safeCandidate.machine_key || safeCandidate.id),
         nombre: safeCandidate.name,
         zonaMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
         grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',

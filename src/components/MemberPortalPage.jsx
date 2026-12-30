@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import {
+  AnimatePresence,
+  MotionConfig,
+  animate,
+  motion,
+  useInView,
+  useMotionValue,
+  useScroll,
+  useTransform,
+} from 'framer-motion';
 import MobileOfflineBanner from './MobileOfflineBanner';
 import {
   Activity,
@@ -178,6 +187,7 @@ import {
 import StreakRouletteWidget from './StreakRouletteWidget';
 import { LeaguePodiumShowcase, RaffleShowcaseBanner } from './PortalCommunityShowcase';
 import CommunityAmbientCanvas from './CommunityAmbientCanvas';
+import PortalAmbientStage from './PortalAmbientStage';
 import VipSkinsArcCarousel from './VipSkinsArcCarousel';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
 import ExerciseMotionSVG from './ExerciseMotionSVG';
@@ -944,25 +954,356 @@ const VIP_SKIN_THEME_MAP = {
   },
 };
 
-const INICIO_STAGGER_VARIANTS = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.045,
-      delayChildren: 0.01,
-    },
-  },
-};
+function AnimatedNumber({
+  value = 0,
+  duration = 0.55,
+  decimals = 0,
+  prefix = '',
+  suffix = '',
+  className = '',
+}) {
+  const num = Number(value);
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const target = decimals > 0 ? Number(safeNum.toFixed(decimals)) : Math.round(safeNum);
+  const formatDisplay = (v) =>
+    decimals > 0 ? Number(v).toFixed(decimals) : String(Math.round(v));
 
-const INICIO_ITEM_VARIANTS = {
-  hidden: { opacity: 0, y: 10 },
-  show: {
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.14, ease: [0.16, 1, 0.3, 1] },
-  },
-};
+  const numRef = useRef(null);
+  const isInView = useInView(numRef, { once: true, amount: 0.2 });
+  const motionVal = useMotionValue(target);
+  const hasStartedRef = useRef(false);
+
+  useEffect(() => {
+    const node = numRef.current;
+    if (!node) return undefined;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion) {
+      node.textContent = `${prefix}${formatDisplay(target)}${suffix}`;
+      return undefined;
+    }
+    if (!isInView) return undefined;
+    const startVal = !hasStartedRef.current ? 0 : motionVal.get();
+    hasStartedRef.current = true;
+    motionVal.set(startVal);
+    const controls = animate(motionVal, target, {
+      duration,
+      ease: [0.16, 1, 0.3, 1],
+      onUpdate: (latest) => {
+        if (numRef.current) {
+          numRef.current.textContent = `${prefix}${formatDisplay(latest)}${suffix}`;
+        }
+      },
+    });
+    return () => controls.stop();
+  }, [isInView, target, duration, decimals, prefix, suffix, motionVal]);
+
+  return (
+    <span ref={numRef} className={className}>
+      {prefix}
+      {formatDisplay(target)}
+      {suffix}
+    </span>
+  );
+}
+
+function HolographicBlackCard({ className = '', children }) {
+  const cardRef = useRef(null);
+
+  const updateFoilCoords = (clientX, clientY) => {
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const xPct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
+    el.style.setProperty('--foil-x', `${xPct.toFixed(1)}%`);
+    el.style.setProperty('--foil-y', `${yPct.toFixed(1)}%`);
+    el.style.setProperty('--foil-active', '1');
+  };
+
+  const resetFoilCoords = () => {
+    const el = cardRef.current;
+    if (!el) return;
+    el.style.setProperty('--foil-active', '0');
+  };
+
+  return (
+    <motion.section
+      ref={cardRef}
+      whileTap={{ scale: 0.985 }}
+      onPointerMove={(e) => updateFoilCoords(e.clientX, e.clientY)}
+      onTouchMove={(e) => {
+        const t = e.touches?.[0];
+        if (t) updateFoilCoords(t.clientX, t.clientY);
+      }}
+      onPointerLeave={resetFoilCoords}
+      onTouchEnd={resetFoilCoords}
+      style={{ '--foil-x': '50%', '--foil-y': '35%', '--foil-active': '0' }}
+      className={`bh-specular-top relative overflow-hidden ${className}`}
+    >
+      {/* Brillo foil metálico interactivo con seguimiento de dedo/mouse */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[1] transition-opacity duration-300"
+        style={{
+          opacity: 'calc(0.28 + var(--foil-active, 0) * 0.55)',
+          mixBlendMode: 'screen',
+          background:
+            'radial-gradient(circle 220px at var(--foil-x, 50%) var(--foil-y, 35%), rgba(255, 255, 255, 0.22) 0%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.16) 36%, rgba(148, 163, 184, 0.08) 60%, transparent 78%)',
+        }}
+      />
+      {/* Reflejo diagonal sutil automático en móvil */}
+      <div
+        aria-hidden="true"
+        className="bh-foil-auto pointer-events-none absolute -inset-12 z-[1]"
+        style={{
+          background:
+            'linear-gradient(115deg, transparent 34%, rgba(255, 255, 255, 0.06) 46%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.08) 52%, transparent 64%)',
+        }}
+      />
+      {children}
+    </motion.section>
+  );
+}
+
+const VICTORY_SPARK_VECTORS = [
+  { x: -88, y: -56, size: 7, delay: 0.02 },
+  { x: 86, y: -58, size: 6, delay: 0.04 },
+  { x: -104, y: -8, size: 5, delay: 0.06 },
+  { x: 104, y: -12, size: 7, delay: 0.05 },
+  { x: -72, y: -88, size: 6, delay: 0.08 },
+  { x: 70, y: -90, size: 5, delay: 0.09 },
+  { x: -92, y: 42, size: 6, delay: 0.07 },
+  { x: 92, y: 40, size: 5, delay: 0.04 },
+  { x: -46, y: -96, size: 4, delay: 0.1 },
+  { x: 46, y: -96, size: 4, delay: 0.11 },
+  { x: -48, y: 66, size: 5, delay: 0.08 },
+  { x: 52, y: 68, size: 6, delay: 0.06 },
+  { x: 0, y: -104, size: 7, delay: 0.03 },
+  { x: 0, y: 76, size: 5, delay: 0.09 },
+];
+
+function WorkoutVictoryCelebrationModal({
+  victoryState,
+  onClose,
+  onShareWall,
+  canShareWall = false,
+}) {
+  const modalNode = (
+    <AnimatePresence>
+      {victoryState && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rutina completada"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-[130] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9, y: 24 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.92, y: 18 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+            onClick={(e) => e.stopPropagation()}
+            className="bh-glass-panel bh-specular-top relative w-full max-w-sm rounded-[30px] p-6 text-center space-y-5 overflow-hidden"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 h-48 w-64 rounded-full"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.34) 0%, transparent 72%)',
+              }}
+            />
+
+            {/* Explosión ligera de chispas en el color de la skin + Trofeo con resorte */}
+            <div className="relative mx-auto h-24 w-24 flex items-center justify-center">
+              {VICTORY_SPARK_VECTORS.map((sp, sIdx) => (
+                <motion.span
+                  key={`vic-sp-${sIdx}`}
+                  aria-hidden="true"
+                  initial={{ x: 0, y: 0, scale: 0.4, opacity: 1 }}
+                  animate={{ x: sp.x, y: sp.y, scale: [0.6, 1.15, 0], opacity: [1, 0.95, 0] }}
+                  transition={{
+                    duration: 0.85,
+                    delay: sp.delay,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  style={{
+                    width: `${sp.size}px`,
+                    height: `${sp.size}px`,
+                    backgroundColor:
+                      sIdx % 3 === 0
+                        ? '#FBBF24'
+                        : sIdx % 2 === 0
+                        ? '#FFFFFF'
+                        : 'var(--bh-accent-bright, #EF4444)',
+                    boxShadow: '0 0 10px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.8)',
+                  }}
+                  className="pointer-events-none absolute rounded-full"
+                />
+              ))}
+
+              <motion.div
+                initial={{ scale: 0.4, rotate: -14, opacity: 0 }}
+                animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 18, delay: 0.06 }}
+                style={{
+                  borderColor: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.55)',
+                  background:
+                    'linear-gradient(145deg, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.28) 0%, rgba(24, 24, 30, 0.95) 100%)',
+                  boxShadow: '0 0 32px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.36)',
+                }}
+                className="relative h-20 w-20 rounded-3xl border flex items-center justify-center"
+              >
+                <Trophy className="h-10 w-10 text-amber-300 drop-shadow-[0_4px_12px_rgba(251,191,36,0.5)]" />
+              </motion.div>
+            </div>
+
+            <div className="relative space-y-1">
+              <div
+                style={{ color: 'var(--bh-accent-bright)' }}
+                className="text-[11px] font-black uppercase tracking-[0.2em]"
+              >
+                ¡ENTRENO COMPLETADO!
+              </div>
+              <h3 className="text-xl font-black tracking-tight text-white leading-snug">
+                {victoryState.title || 'Sesión finalizada'}
+              </h3>
+            </div>
+
+            <div className="relative grid grid-cols-3 gap-2">
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-2 py-3">
+                <div className="text-lg font-black text-white bh-tabular leading-none">
+                  <AnimatedNumber value={victoryState.setsOrExercises || 0} />
+                </div>
+                <div className="mt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  {victoryState.hasSets ? 'Series' : 'Ejercicios'}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-2 py-3">
+                <div className="text-lg font-black text-white bh-tabular leading-none">
+                  <AnimatedNumber
+                    value={
+                      victoryState.volumeKg > 0
+                        ? victoryState.volumeKg
+                        : victoryState.durationMins || 0
+                    }
+                  />
+                  <span className="text-[10px] font-semibold text-zinc-400 ml-0.5">
+                    {victoryState.volumeKg > 0 ? 'kg' : 'm'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  {victoryState.volumeKg > 0 ? 'Volumen' : 'Duración'}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-2 py-3">
+                <div className="text-lg font-black text-amber-300 bh-tabular leading-none">
+                  🔥<AnimatedNumber value={victoryState.streakDays || 0} />d
+                </div>
+                <div className="mt-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Racha
+                </div>
+              </div>
+            </div>
+
+            <div className="relative space-y-2 pt-1">
+              {canShareWall && onShareWall && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => {
+                    onClose?.();
+                    onShareWall();
+                  }}
+                  className="bh-cta-skin bh-cta-shimmer w-full rounded-2xl py-3 px-4 text-xs font-black text-white cursor-pointer"
+                >
+                  📸 Compartir entreno en el Muro
+                </motion.button>
+              )}
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={onClose}
+                className="w-full rounded-2xl border border-white/15 bg-white/[0.07] hover:bg-white/[0.12] py-3 px-4 text-xs font-bold text-white cursor-pointer"
+              >
+                Continuar
+              </motion.button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
+}
+
+function InicioHeroParallaxSection({ children }) {
+  const { scrollY } = useScroll();
+  const cardScale = useTransform(scrollY, [0, 260], [1, 0.96]);
+  const cardY = useTransform(scrollY, [0, 260], [0, -8]);
+  const cardOpacity = useTransform(scrollY, [0, 260], [1, 0.88]);
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 14, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+      style={{ scale: cardScale, y: cardY, opacity: cardOpacity }}
+      className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[26px] p-5 origin-top will-change-transform"
+    >
+      {/* Barrido especular sutil de bienvenida al montarse */}
+      <motion.div
+        aria-hidden="true"
+        initial={{ x: '-130%', opacity: 0 }}
+        animate={{ x: '230%', opacity: [0, 0.52, 0] }}
+        transition={{ duration: 1.05, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+        className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/[0.14] to-transparent z-20"
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          background:
+            'radial-gradient(circle at 86% 35%, rgba(var(--bh-accent-rgb), 0.22), transparent 62%)',
+        }}
+        className="pointer-events-none absolute inset-0"
+      />
+      {children}
+    </motion.section>
+  );
+}
+
+function InicioMachineParallax({ focusKey, children }) {
+  const { scrollY } = useScroll();
+  const machineY = useTransform(scrollY, [0, 260], [0, 14]);
+
+  return (
+    <motion.div
+      style={{ y: machineY }}
+      className="relative flex items-center justify-center shrink-0 will-change-transform"
+    >
+      <motion.div
+        key={focusKey || 'default'}
+        aria-hidden="true"
+        initial={{ opacity: 0, scale: 0.9, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+        className="relative flex items-center justify-center shrink-0 select-none w-44 h-44 sm:w-52 sm:h-52 -mr-5 sm:-mr-6 -my-4 pointer-events-none"
+      >
+        {children}
+      </motion.div>
+    </motion.div>
+  );
+}
 
 const SWAP_EQUIPMENT_CHIPS = ['Todos', 'Mancuernas', 'Barra', 'Disco', 'Máquina', 'Polea', 'Peso Corporal'];
 
@@ -1831,25 +2172,12 @@ export default function MemberPortalPage({
     return remoteAccessLogs.length > 0 ? remoteAccessLogs : accessLogsList;
   }, [hasCloudPortal, accessLogsList, remoteAccessLogs]);
 
-  const MAIN_TAB_ORDER = { inicio: 0, rutinas: 1, comunidad: 2, perfil: 3, timer: 4 };
   const [activeTab, setActiveTabRaw] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
   const activeTabRef = useRef(initialTab);
-  const [tabSlideMeta, setTabSlideMeta] = useState({ dir: 'none', dist: 0 });
   const setActiveTab = useCallback((nextOrUpdater) => {
     const prevTab = activeTabRef.current;
     const resolvedNext =
       typeof nextOrUpdater === 'function' ? nextOrUpdater(prevTab) : nextOrUpdater;
-    const oldIdx = MAIN_TAB_ORDER[prevTab];
-    const newIdx = MAIN_TAB_ORDER[resolvedNext];
-    if (resolvedNext !== prevTab && oldIdx !== undefined && newIdx !== undefined) {
-      const delta = newIdx - oldIdx;
-      setTabSlideMeta({
-        dir: delta > 0 ? 'right' : delta < 0 ? 'left' : 'none',
-        dist: Math.abs(delta),
-      });
-    } else if (resolvedNext !== prevTab) {
-      setTabSlideMeta({ dir: 'none', dist: 0 });
-    }
     activeTabRef.current = resolvedNext;
     setActiveTabRaw(resolvedNext);
   }, []);
@@ -3578,6 +3906,9 @@ export default function MemberPortalPage({
   const [readOnlyPreviewPartIdx, setReadOnlyPreviewPartIdx] = useState(0);
   const [sponsoredPosts, setSponsoredPosts] = useState([]);
   const [todaySummaryModalOpen, setTodaySummaryModalOpen] = useState(false);
+  const [lastPoppedSetKey, setLastPoppedSetKey] = useState('');
+  const poppedSetTimerRef = useRef(null);
+  const [workoutVictoryState, setWorkoutVictoryState] = useState(null);
   const [pendingCoachInviteBusyId, setPendingCoachInviteBusyId] = useState('');
   const [coachInviteFeedback, setCoachInviteFeedback] = useState('');
   const [finishGuardPrompt, setFinishGuardPrompt] = useState(null);
@@ -7796,6 +8127,9 @@ export default function MemberPortalPage({
           // ignore
         }
         stopRestTimer();
+        const ownElapsedMins = sessionStartedAt
+          ? Math.max(1, Math.round((Date.now() - Number(sessionStartedAt)) / 60000))
+          : 40;
         setSessionStartedAt(null);
         setOwnRoutineMode(false);
         setActiveWorkoutContext(null);
@@ -7806,6 +8140,16 @@ export default function MemberPortalPage({
         setLocalRoutineCompletedToday(true);
         setExternalWorkoutMsg(extRes?.message || 'Entreno con rutina propia guardado hoy.');
         setRoutineCompleteMessage('✓ Rutina propia finalizada hoy');
+        if (!skipWorkoutSessionInsert) {
+          setWorkoutVictoryState({
+            title: 'Rutina propia',
+            hasSets: false,
+            setsOrExercises: 1,
+            volumeKg: 0,
+            durationMins: ownElapsedMins,
+            streakDays: wallStreakVal,
+          });
+        }
         const nextMember = sanitizeMemberForClientPortal({
           ...(rawMember || member),
           routine: extRes?.routine || (rawMember?.routine ?? member?.routine),
@@ -7932,6 +8276,24 @@ export default function MemberPortalPage({
       } catch {
         // ignore
       }
+      let sessionCompletedSets = completedSetsInSession;
+      let sessionVolumeKg = 0;
+      const dayKeyPrefix = targetDayKey ? `${targetDayKey}::` : '';
+      Object.entries(workoutRowsByEx || {}).forEach(([k, rowsArr]) => {
+        if (dayKeyPrefix && !String(k || '').startsWith(dayKeyPrefix)) return;
+        if (!Array.isArray(rowsArr)) return;
+        rowsArr.forEach((r) => {
+          if (r?.completed) {
+            const kgN = Number(String(r.kg ?? '').replace(',', '.')) || 0;
+            const repsN = Number(r.reps) || 0;
+            if (kgN > 0 && repsN > 0) sessionVolumeKg += kgN * repsN;
+          }
+        });
+      });
+      const victoryDurationMins = sessionStartedAt
+        ? Math.max(1, Math.round((Date.now() - Number(sessionStartedAt)) / 60000))
+        : Math.max(20, doneTotal * 7);
+
       stopRestTimer();
       setSessionStartedAt(null);
       setActiveWorkoutContext(null);
@@ -7943,6 +8305,16 @@ export default function MemberPortalPage({
       setCompletedSignaturesToday(nextCompletedSignatures);
       setLocalRoutineCompletedToday(true);
       setRoutineCompleteMessage('✓ Entrenamiento de hoy finalizado');
+      if (!skipWorkoutSessionInsert) {
+        setWorkoutVictoryState({
+          title: dayPlan?.focusLabel || dayPlan?.dayLabel || 'Sesión completada',
+          hasSets: sessionCompletedSets > 0,
+          setsOrExercises: sessionCompletedSets > 0 ? sessionCompletedSets : doneTotal,
+          volumeKg: Math.round(sessionVolumeKg),
+          durationMins: victoryDurationMins,
+          streakDays: Math.max(0, Number(currentStreak) || 0),
+        });
+      }
       const nextMember = sanitizeMemberForClientPortal({
         ...rawMember,
         routine: updatedRoutine,
@@ -10091,7 +10463,7 @@ export default function MemberPortalPage({
       ? 'pb-44'
       : 'pb-36'
     : isFloatingWorkoutBarVisible
-    ? 'pb-48'
+    ? 'pb-56'
     : 'pb-36';
   const baseActiveExercises = activeDayPlan?.exercises ?? [];
   const activeExercises = useMemo(() => {
@@ -10102,7 +10474,23 @@ export default function MemberPortalPage({
     return (Array.isArray(rawList) ? rawList : []).map((ex) => {
       if (!ex) return ex;
       const maint = matchMaintenanceMachine(ex, machinesList);
-      if (!maint.matched) return ex;
+      if (!maint.matched) {
+        if (!ex.enMantenimiento && !ex.maintenanceMachineName && ex.machine?.estado !== 'mantenimiento') {
+          return ex;
+        }
+        return {
+          ...ex,
+          enMantenimiento: false,
+          maintenanceMachineName: '',
+          machine: ex.machine
+            ? {
+                ...ex.machine,
+                is_active: true,
+                estado: 'activa',
+              }
+            : ex.machine,
+        };
+      }
       return {
         ...ex,
         enMantenimiento: true,
@@ -11638,93 +12026,194 @@ export default function MemberPortalPage({
     const candidateCleanNote = String(
       candidate?.notas || candidate?.notes || candidate?.tip || candidate?.description || ''
     ).trim();
-    const singleReps =
-      String(parsedOrig.repsA || candidate?.reps || '12')
+
+    const resolveCoherentSwapReps = (origRepsRaw, cand) => {
+      const baseRaw = String(origRepsRaw || cand?.reps || cand?.defaultReps || '10–12 reps')
         .split(/\s+VS\s+/i)[0]
-        .trim() || '12';
+        .trim();
+      const candHay = normalizeText(
+        `${cand?.name || cand?.ejercicio || ''} ${cand?.equipment_type || ''} ${cand?.machine_name || ''} ${cand?.muscle_group || ''}`
+      );
+      const isIso = /(plancha|plank|isometr|wall\s*sit|dead\s*hang|aguante)/.test(candHay);
+      const isCardio = /(cardio|caminadora|bicicleta|bici|eliptica|escaladora|trote|hiit)/.test(candHay);
+      const isHighRepKind = /(banda|peso corporal|pantorrilla|talon|crunch|abdom|caminata)/.test(candHay);
+      const isOrigTime = /\b(?:seg|segs|segundo|segundos|min|mins|minuto|minutos)\b/i.test(baseRaw);
+      const nums = baseRaw.match(/\d+/g)?.map((n) => Number(n)) || [];
+      const maxNum = nums.length > 0 ? Math.max(...nums) : 0;
+
+      if (isIso) return isOrigTime ? baseRaw : '45 seg';
+      if (isCardio) return /\bmin\b/i.test(baseRaw) ? baseRaw : '15 min';
+
+      const candOwnReps = String(cand?.reps || cand?.defaultReps || '').trim();
+      const candNums = candOwnReps.match(/\d+/g)?.map((n) => Number(n)) || [];
+      const candMax = candNums.length > 0 ? Math.max(...candNums) : 0;
+      const candHasSensibleOwn =
+        candOwnReps &&
+        !/\b(?:seg|min)\b/i.test(candOwnReps) &&
+        candMax > 0 &&
+        candMax <= 22 &&
+        candOwnReps !== String(origRepsRaw || '').trim();
+
+      if (isOrigTime || (maxNum >= 25 && !isHighRepKind)) {
+        if (candHasSensibleOwn) return candOwnReps;
+        return /(polea|cable|mancuerna|aislamiento|elevacion|extension|curl|apertura|pec|abduct|aduct)/.test(candHay)
+          ? '12–15 reps'
+          : '10–12 reps';
+      }
+      if (candHasSensibleOwn && !baseRaw) return candOwnReps;
+      return baseRaw || '10–12 reps';
+    };
+
+    const singleReps = resolveCoherentSwapReps(parsedOrig.repsA || origEx?.reps, candidate);
+    const candMuscle = String(
+      candidate?.muscle_group || candidate?.category || candidate?.grupoMuscular || origEx?.muscle_group || 'Entrenamiento'
+    ).trim();
+    const candEquip = String(
+      candidate?.equipment_type || candidate?.equipment || origEx?.equipment_type || 'Máquina'
+    ).trim();
+    const candMachineName = String(candidate?.machine_name || '').trim();
+    const candMusclesList =
+      Array.isArray(candidate?.muscles) && candidate.muscles.length > 0
+        ? candidate.muscles
+        : [candMuscle];
 
     let finalExercise;
     if (parsedOrig.isBiserie && swapMode === 'part1') {
       const nextName = `${candidateName} VS ${parsedOrig.partB}`.trim();
-      const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
+      const repsPart1 = resolveCoherentSwapReps(parsedOrig.repsA, candidate);
+      const nextReps = `${repsPart1} VS ${parsedOrig.repsB || repsPart1}`;
       finalExercise = {
         ...origEx,
         uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
         slotKey: baseSlotKey,
         id: chosenExerciseId || origEx?.id,
+        exerciseId: chosenExerciseId || null,
+        exercise_id: chosenExerciseId || null,
+        machineId: candidate?.machineId ?? candidate?.machine_id ?? candidate?.machine_key ?? null,
+        machine_id: candidate?.machine_id ?? candidate?.machineId ?? candidate?.machine_key ?? null,
+        machine_key: candidate?.machine_key ?? null,
+        enMantenimiento: false,
+        maintenanceMachineName: '',
         ejercicio: nextName,
         name: nextName,
+        exercise_name: nextName,
         reps: nextReps,
-        muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
-        category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        muscle_group: candMuscle,
+        grupoMuscular: candMuscle,
+        category: candMuscle,
+        muscles: candMusclesList,
         movement_pattern: candidate?.movement_pattern ?? origEx?.movement_pattern ?? null,
-        equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
-        machine_name: candidate?.machine_name || origEx?.machine_name || '',
+        equipment_type: candEquip,
+        machine_name: candMachineName,
+        video_url: String(candidate?.video_url || candidate?.videoUrl || '').trim(),
+        animation_url: String(candidate?.animation_url || '').trim(),
         notas: candidateCleanNote,
         notes: candidateCleanNote,
         methodBadge: 'BISERIE VS',
         supersetGroup: 'BISERIE',
         supersetLabel: null,
         machine: {
-          ...(origEx?.machine || {}),
+          id: String(candidate?.machine_key || chosenExerciseId || `SWAP-${exIdx}`),
           nombre: nextName,
-          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          zonaMuscular: candMuscle,
+          grupoMuscular: candMuscle,
+          zona: candEquip,
           is_active: true,
           estado: 'activa',
         },
       };
     } else if (parsedOrig.isBiserie && swapMode === 'part2') {
       const nextName = `${parsedOrig.partA} VS ${candidateName}`.trim();
-      const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
+      const repsPart2 = resolveCoherentSwapReps(parsedOrig.repsB || parsedOrig.repsA, candidate);
+      const nextReps = `${parsedOrig.repsA || '10–12 reps'} VS ${repsPart2}`;
       finalExercise = {
         ...origEx,
         uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
         slotKey: baseSlotKey,
         id: chosenExerciseId || origEx?.id,
+        exerciseId: chosenExerciseId || null,
+        exercise_id: chosenExerciseId || null,
+        machineId: candidate?.machineId ?? candidate?.machine_id ?? candidate?.machine_key ?? null,
+        machine_id: candidate?.machine_id ?? candidate?.machineId ?? candidate?.machine_key ?? null,
+        machine_key: candidate?.machine_key ?? null,
+        enMantenimiento: false,
+        maintenanceMachineName: '',
         ejercicio: nextName,
         name: nextName,
+        exercise_name: nextName,
         reps: nextReps,
-        muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
-        category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        muscle_group: candMuscle,
+        grupoMuscular: candMuscle,
+        category: candMuscle,
+        muscles: candMusclesList,
         movement_pattern: candidate?.movement_pattern ?? origEx?.movement_pattern ?? null,
-        equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
-        machine_name: candidate?.machine_name || origEx?.machine_name || '',
+        equipment_type: candEquip,
+        machine_name: candMachineName,
+        video_url: String(candidate?.video_url || candidate?.videoUrl || '').trim(),
+        animation_url: String(candidate?.animation_url || '').trim(),
         notas: candidateCleanNote,
         notes: candidateCleanNote,
         methodBadge: 'BISERIE VS',
         supersetGroup: 'BISERIE',
         supersetLabel: null,
         machine: {
-          ...(origEx?.machine || {}),
+          id: String(candidate?.machine_key || chosenExerciseId || `SWAP-${exIdx}`),
           nombre: nextName,
-          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          zonaMuscular: candMuscle,
+          grupoMuscular: candMuscle,
+          zona: candEquip,
           is_active: true,
           estado: 'activa',
         },
       };
     } else {
-      // Ejercicio normal o conversión de biserie a ejercicio individual limpio (sin VS ni notas viejas)
+      // Ejercicio normal o conversión de biserie a ejercicio individual limpio (sin VS ni metadata de la máquina anterior)
       finalExercise = {
-        ...origEx,
-        ...candidate,
         uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
         slotKey: baseSlotKey,
-        id: chosenExerciseId || origEx?.id,
+        id: chosenExerciseId || candidate?.id || `SWAP-${exIdx}`,
+        exerciseId: chosenExerciseId || null,
+        exercise_id: chosenExerciseId || null,
+        machineId: candidate?.machineId ?? candidate?.machine_id ?? candidate?.machine_key ?? null,
+        machine_id: candidate?.machine_id ?? candidate?.machineId ?? candidate?.machine_key ?? null,
+        machine_key: candidate?.machine_key ?? null,
+        enMantenimiento: false,
+        maintenanceMachineName: '',
         ejercicio: candidateName,
         name: candidateName,
+        exercise_name: candidateName,
+        series: origEx?.series ?? origEx?.sets ?? candidate?.series ?? 4,
+        sets: origEx?.sets ?? origEx?.series ?? candidate?.sets ?? 4,
         reps: singleReps,
+        descansoSeg: origEx?.descansoSeg ?? origEx?.rest_seconds ?? candidate?.descansoSeg ?? 75,
+        rest_seconds: origEx?.rest_seconds ?? origEx?.descansoSeg ?? candidate?.rest_seconds ?? 75,
+        tempo: origEx?.tempo || candidate?.tempo || '',
+        dropset: Boolean(origEx?.dropset || origEx?.drop_set),
+        muscle_group: candMuscle,
+        grupoMuscular: candMuscle,
+        category: candMuscle,
+        muscles: candMusclesList,
+        movement_pattern: candidate?.movement_pattern ?? null,
+        equipment_type: candEquip,
+        machine_name: candMachineName,
+        patronMovimiento: candidate?.patronMovimiento || candEquip,
+        video_url: String(candidate?.video_url || candidate?.videoUrl || '').trim(),
+        animation_url: String(candidate?.animation_url || '').trim(),
         notas: candidateCleanNote,
         notes: candidateCleanNote,
+        description: String(candidate?.description || '').trim(),
+        tip: String(candidate?.tip || '').trim(),
         methodBadge: '',
         supersetGroup: null,
         supersetLabel: null,
+        swappedFromName: origName,
         machine: {
-          ...(candidate?.machine || {}),
-          id: String(candidate?.machine_key || chosenExerciseId || origEx?.machine?.id || `SWAP-${exIdx}`),
+          id: String(candidate?.machine_key || chosenExerciseId || `SWAP-${exIdx}`),
           nombre: candidateName,
-          zonaMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
-          grupoMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
-          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          equipoDetalle: candMachineName,
+          zonaMuscular: candMuscle,
+          grupoMuscular: candMuscle,
+          zona: candEquip,
           estado: 'activa',
           is_active: true,
           ...(candidate?.ocupacionActual !== undefined && candidate?.ocupacionActual !== null
@@ -11810,7 +12299,30 @@ export default function MemberPortalPage({
     if (applyScope === 'persist') {
       await persistSwappedExerciseToCloud(dayKey, nextList, finalExercise);
     } else {
-      setSwapFeedbackMsg('🔄 Cambio aplicado solo para tu sesión de hoy.');
+      const todayShortKey = normalizeWeekDayKey(
+        realTodayKey || getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`))
+      );
+      const targetShortKey = normalizeWeekDayKey(
+        activeDayPlan?.dayKey === dayKey
+          ? activeDayPlan?.shortKey || activeDayPlan?.dayKey
+          : dayKey,
+        activeDayPlan?.dayKey === dayKey ? activeDayPlan?.dayLabel : ''
+      );
+      const isViewingTodaySession =
+        Boolean(activeDayPlan?.isTodayOverride) ||
+        Boolean(activeCustomTemplate) ||
+        !targetShortKey ||
+        !todayShortKey ||
+        targetShortKey === todayShortKey;
+      if (isViewingTodaySession) {
+        setSwapFeedbackMsg('🔄 Cambio aplicado solo para tu sesión de hoy.');
+      } else {
+        const dayShortMeta = CUSTOM_WEEK_DAYS.find((w) => w.key === targetShortKey);
+        const dayLabelClean = String(
+          dayShortMeta?.label || activeDayPlan?.dayLabel || dayKey
+        ).trim();
+        setSwapFeedbackMsg(`🔄 Cambio aplicado solo para este ${dayLabelClean}.`);
+      }
       setTimeout(() => setSwapFeedbackMsg(''), 3000);
     }
 
@@ -12657,7 +13169,14 @@ export default function MemberPortalPage({
     };
 
     return (
-      <section key={isMiMuro ? 'mi-muro' : 'muro-gym'} className="space-y-3.5 animate-bh-tab">
+      <motion.section
+        key={isMiMuro ? 'mi-muro' : 'muro-gym'}
+        initial={isMiMuro ? { opacity: 0, y: 12 } : { opacity: 0, y: 22, scale: 0.97 }}
+        whileInView={{ opacity: 1, y: 0, scale: 1 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+        className="space-y-3.5"
+      >
         {/* Cabecera limpia que nunca se trunca con '...' */}
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2 shrink-0">
@@ -12682,7 +13201,7 @@ export default function MemberPortalPage({
         </div>
 
         {/* Barra rápida estilo Facebook: [Avatar] ¿Qué estás pensando? [Galería] */}
-        <div className="bh-glass rounded-3xl px-3.5 py-2.5 flex items-center gap-2.5">
+        <div className="bh-glass-panel bh-specular-top rounded-3xl px-3.5 py-2.5 flex items-center gap-2.5">
           {memberAvatarUrl ? (
             <SafeImage
               src={memberAvatarUrl}
@@ -12799,7 +13318,7 @@ export default function MemberPortalPage({
                   <React.Fragment key={`cp-wrap-${meta.pid}`}>
                   <article
                     key={`cp-${meta.pid}`}
-                    className="bh-glass rounded-3xl overflow-visible"
+                    className="bh-glass-panel bh-specular-top rounded-3xl overflow-visible"
                   >
                     {/* Cabecera compacta */}
                     <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
@@ -13036,7 +13555,7 @@ export default function MemberPortalPage({
             )}
           </div>
         )}
-      </section>
+      </motion.section>
     );
   };
 
@@ -13047,11 +13566,10 @@ export default function MemberPortalPage({
       className="relative min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
-      {/* Grano cinematográfico + Luz ambiental dinámica por Skin activa (V3.5) */}
+      {/* Atmósfera global viva por pestaña + grano cinematográfico + lienzo de Comunidad */}
+      <PortalAmbientStage activeTab={activeTab} />
       <div aria-hidden="true" className="bh-noise-overlay fixed inset-0 z-[1]" />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
-        <div className="bh-ambient-skin absolute -top-28 left-1/2 -translate-x-1/2 h-96 w-[38rem] max-w-[140vw] rounded-full blur-3xl" />
-      </div>
+      <CommunityAmbientCanvas active={activeTab === 'comunidad'} />
       {/* Escudo Safe-Area Superior iOS */}
       <div
         aria-hidden="true"
@@ -13207,7 +13725,7 @@ export default function MemberPortalPage({
                 return (
                   <div className="flex items-center gap-2 min-w-0 flex-nowrap">
                     <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.14)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-0.5 text-[10px] font-black text-white bh-tabular">
-                      🔥 {currentStreak} {currentStreak === 1 ? 'día' : 'días'}
+                      🔥 <AnimatedNumber value={currentStreak} /> {currentStreak === 1 ? 'día' : 'días'}
                     </span>
                     <span className="text-[11px] font-medium text-white/55 truncate min-w-0">
                       Hoy toca superarse · {headerFocusTxt}
@@ -13412,23 +13930,17 @@ export default function MemberPortalPage({
           );
         })()}
 
-        <div
+        <AnimatePresence mode="wait">
+        <motion.div
           key={activeTab}
-          className={
-            tabSlideMeta.dir === 'right' && tabSlideMeta.dist >= 2
-              ? 'animate-[bhSlideInRightFar_140ms_cubic-bezier(0.22,1,0.36,1)_both]'
-              : tabSlideMeta.dir === 'right'
-              ? 'animate-[bhSlideInRightNear_180ms_cubic-bezier(0.22,1,0.36,1)_both]'
-              : tabSlideMeta.dir === 'left' && tabSlideMeta.dist >= 2
-              ? 'animate-[bhSlideInLeftFar_140ms_cubic-bezier(0.22,1,0.36,1)_both]'
-              : tabSlideMeta.dir === 'left'
-              ? 'animate-[bhSlideInLeftNear_180ms_cubic-bezier(0.22,1,0.36,1)_both]'
-              : 'animate-[bhFadeUp_0.22s_cubic-bezier(0.16,1,0.3,1)]'
-          }
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
         >
         {/* ==================== TAB 1: INICIO V3.5 (CENTRO DE MANDO) ==================== */}
         {activeTab === 'inicio' && (
-          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
+          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'}`}>
             {renderCoachInvitationCard()}
 
             {/* 1) Frase del día flotante (sin caja ni botón recargar) */}
@@ -13586,16 +14098,14 @@ export default function MemberPortalPage({
 
               return (
                 <div className="space-y-4">
-                <motion.div
-                  variants={INICIO_STAGGER_VARIANTS}
-                  initial="hidden"
-                  animate="show"
-                  className="space-y-4"
-                >
-                  {/* 2) Franja única de 4 métricas (sin cuadros separados ni truncado) */}
+                <div className="space-y-4">
+                  {/* 2) Franja única de 4 métricas (cristal táctico especular + entrada con resorte) */}
                   <motion.section
-                    variants={INICIO_ITEM_VARIANTS}
-                    className="rounded-2xl bg-white/[0.03] border border-white/[0.08] grid grid-cols-4 divide-x divide-white/[0.08]"
+                    initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                    viewport={{ once: true, amount: 0.2 }}
+                    transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                    className="bh-glass-panel bh-specular-top rounded-2xl grid grid-cols-4 divide-x divide-white/[0.08]"
                   >
                     {/* Columna 1: Membresía */}
                     <div className="px-1.5 sm:px-2.5 py-3 flex flex-col items-center justify-between gap-1 text-center">
@@ -13641,7 +14151,7 @@ export default function MemberPortalPage({
                         EN EL GYM
                       </span>
                       <span className="text-base sm:text-lg font-black text-white bh-tabular leading-none whitespace-nowrap">
-                        {currentOccupancyCount}
+                        <AnimatedNumber value={currentOccupancyCount} />
                         <span className="text-[10px] font-semibold text-white/45 ml-0.5">
                           /{maxGymCapacity}
                         </span>
@@ -13663,7 +14173,7 @@ export default function MemberPortalPage({
                         ENTRENOS
                       </span>
                       <span className="text-base sm:text-lg font-black text-white bh-tabular leading-none whitespace-nowrap">
-                        {diasEntrenadosMes}
+                        <AnimatedNumber value={diasEntrenadosMes} />
                       </span>
                       <span className="text-[10px] font-medium text-white/50 whitespace-nowrap leading-none">
                         este mes
@@ -13703,19 +14213,8 @@ export default function MemberPortalPage({
                     </motion.button>
                   </motion.section>
 
-                  {/* 3) Tarjeta protagonista asimétrica "TU RUTINA DE HOY" + Máquina 3D Wireframe */}
-                  <motion.section
-                    variants={INICIO_ITEM_VARIANTS}
-                    className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#0B0C10]/95 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.06)]"
-                  >
-                    <div
-                      aria-hidden="true"
-                      style={{
-                        background:
-                          'radial-gradient(circle at 86% 35%, rgba(var(--bh-accent-rgb), 0.22), transparent 62%)',
-                      }}
-                      className="pointer-events-none absolute inset-0"
-                    />
+                  {/* 3) Tarjeta protagonista asimétrica "TU RUTINA DE HOY" + Máquina 3D con paralaje 2.5D */}
+                  <InicioHeroParallaxSection>
 
                     {isTodayRoutineHydrating ? (
                       <div
@@ -13832,7 +14331,7 @@ export default function MemberPortalPage({
                               <button
                                 type="button"
                                 onClick={handleResumeActiveWorkout}
-                                className="bh-cta-skin bh-press mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
+                                className="bh-cta-skin bh-cta-shimmer bh-press mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
                               >
                                 <Play className="h-3.5 w-3.5 fill-white shrink-0" />
                                 <span>Continuar entreno</span>
@@ -13898,7 +14397,8 @@ export default function MemberPortalPage({
                                   {`${totalTodayEx} ${totalTodayEx === 1 ? 'ejercicio' : 'ejercicios'}`}
                                 </span>
                                 <span className="rounded-full bg-white/[0.06] border border-white/10 px-3 py-1 text-xs font-medium text-white/75 bh-tabular">
-                                  {`⏱ ~${estimatedTodayMins} min · ${estimatedTodayKcal} kcal`}
+                                  ⏱ ~<AnimatedNumber value={estimatedTodayMins} /> min ·{' '}
+                                  <AnimatedNumber value={estimatedTodayKcal} /> kcal
                                 </span>
                               </div>
 
@@ -13930,12 +14430,8 @@ export default function MemberPortalPage({
                                   setRoutineSubTab('entrenar');
                                   setWorkoutViewState('preview');
                                 }}
-                                className="bh-cta-skin mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
+                                className="bh-cta-skin bh-cta-shimmer mt-3 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm font-bold text-white shadow-lg relative overflow-hidden cursor-pointer"
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-transparent via-white/25 to-transparent bh-sheen"
-                                />
                                 <Play className="relative h-3.5 w-3.5 fill-white shrink-0" />
                                 <span className="relative">Iniciar rutina</span>
                               </motion.button>
@@ -13943,19 +14439,12 @@ export default function MemberPortalPage({
                           )}
                         </div>
 
-                        {/* Columna derecha: máquina 3D con transparencia alpha real y mask-image en color de skin */}
+                        {/* Columna derecha: máquina 3D con transparencia alpha real, mask-image y paralaje 2.5D */}
                         {(() => {
                           const heroMachineUrl =
                             HERO_MACHINE_WEBP_BY_FOCUS[heroWireframeFocus] || machineFullbodyWebp;
                           return (
-                            <motion.div
-                              key={heroWireframeFocus || 'default'}
-                              aria-hidden="true"
-                              initial={{ opacity: 0, scale: 0.9, y: 10 }}
-                              animate={{ opacity: 1, scale: 1, y: 0 }}
-                              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                              className="relative flex items-center justify-center shrink-0 select-none w-44 h-44 sm:w-52 sm:h-52 -mr-5 sm:-mr-6 -my-4 pointer-events-none"
-                            >
+                            <InicioMachineParallax focusKey={heroWireframeFocus}>
                               <div
                                 className="pointer-events-none absolute inset-4 rounded-full blur-2xl opacity-75"
                                 style={{
@@ -13992,7 +14481,7 @@ export default function MemberPortalPage({
                                   }}
                                 />
                               </div>
-                            </motion.div>
+                            </InicioMachineParallax>
                           );
                         })()}
                       </div>
@@ -14033,12 +14522,15 @@ export default function MemberPortalPage({
                           : ''}
                       </p>
                     ) : null}
-                  </motion.section>
+                  </InicioHeroParallaxSection>
 
-                  {/* 4) Gráfica Semanal con curva luminosa spline SVG y nodos */}
+                  {/* 4) Gráfica Semanal con curva luminosa spline SVG y barras animadas */}
                   <motion.section
-                    variants={INICIO_ITEM_VARIANTS}
-                    className="rounded-[24px] border border-white/[0.08] bg-[#0B0C10]/95 px-4 py-4 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-3"
+                    initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                    viewport={{ once: true, amount: 0.2 }}
+                    transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                    className="bh-glass-panel bh-specular-top rounded-[24px] px-4 py-4 space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -14065,23 +14557,31 @@ export default function MemberPortalPage({
                     </div>
 
                     <div className="relative">
-                      {/* Columnas verticales sutiles de fondo */}
+                      {/* Columnas verticales animadas de fondo (scaleY 0 -> 1 escalonadas) */}
                       <div
                         aria-hidden="true"
                         className="absolute inset-0 grid grid-cols-7 gap-1.5 pointer-events-none"
                       >
-                        {splinePoints.map(({ bar }) => (
-                          <div
+                        {splinePoints.map(({ bar }, barIdx) => (
+                          <motion.div
                             key={`col-${bar.iso}`}
-                            className="h-full rounded-xl"
+                            initial={{ scaleY: 0, opacity: 0.3 }}
+                            whileInView={{ scaleY: 1, opacity: 1 }}
+                            viewport={{ once: true, amount: 0.2 }}
+                            transition={{
+                              duration: 0.44,
+                              delay: barIdx * 0.04,
+                              ease: [0.16, 1, 0.3, 1],
+                            }}
+                            className="h-full rounded-xl origin-bottom"
                             style={{
                               background: bar.isToday
-                                ? 'linear-gradient(to bottom, rgba(var(--bh-accent-rgb), 0.14), rgba(var(--bh-accent-rgb), 0.02))'
+                                ? 'linear-gradient(to bottom, rgba(var(--bh-accent-rgb), 0.16), rgba(var(--bh-accent-rgb), 0.03))'
                                 : bar.kind === 'completed'
-                                ? 'linear-gradient(to bottom, rgba(var(--bh-accent-rgb), 0.08), transparent)'
+                                ? 'linear-gradient(to bottom, rgba(var(--bh-accent-rgb), 0.09), transparent)'
                                 : bar.kind === 'quick'
-                                ? 'linear-gradient(to bottom, rgba(16, 185, 129, 0.08), transparent)'
-                                : 'linear-gradient(to bottom, rgba(255, 255, 255, 0.03), transparent)',
+                                ? 'linear-gradient(to bottom, rgba(16, 185, 129, 0.09), transparent)'
+                                : 'linear-gradient(to bottom, rgba(255, 255, 255, 0.035), transparent)',
                             }}
                           />
                         ))}
@@ -14197,11 +14697,17 @@ export default function MemberPortalPage({
                       ))}
                     </div>
                   </motion.section>
-                </motion.div>
+                </div>
 
                   {/* Aviso de renovación compacto */}
                   {shouldShowRenewCta && (
-                    <div className="bh-glass rounded-[28px] p-5 space-y-3">
+                    <motion.div
+                      initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                      viewport={{ once: true, amount: 0.2 }}
+                      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                      className="bh-glass-panel bh-specular-top rounded-[28px] p-5 space-y-3"
+                    >
                       <button
                         type="button"
                         disabled={hasPendingNotice}
@@ -14371,7 +14877,7 @@ export default function MemberPortalPage({
                           </div>
                         </form>
                       )}
-                    </div>
+                    </motion.div>
                   )}
                 </div>
               );
@@ -14379,7 +14885,13 @@ export default function MemberPortalPage({
 
             {/* Banner compacto de Notificaciones Push (si aún no está suscrito) */}
             {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
-              <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <motion.section
+                initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                className="bh-glass-panel bh-specular-top rounded-3xl p-5 space-y-2"
+              >
                 {pushUiState.isIosSafariPrompt ? (
                   <div className="flex flex-col items-center text-center gap-2">
                     <span className="h-9 w-9 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center">
@@ -14432,7 +14944,7 @@ export default function MemberPortalPage({
                     )}
                   </div>
                 )}
-              </section>
+              </motion.section>
             )}
 
             {/* 5) Anuncios oficiales del gym y Publicidad / Promociones (directamente encima de Muro del gym) */}
@@ -14476,7 +14988,7 @@ export default function MemberPortalPage({
                   return (
                     <article
                       key={entry.key}
-                      className={`bh-glass rounded-[28px] border border-amber-400/25 overflow-hidden flex flex-col justify-between ${
+                      className={`bh-glass-panel bh-specular-top rounded-[28px] border border-amber-400/25 overflow-hidden flex flex-col justify-between ${
                         showcaseItems.length > 1
                           ? 'w-[88%] max-w-[340px] shrink-0 snap-center'
                           : 'w-full'
@@ -14551,7 +15063,7 @@ export default function MemberPortalPage({
                 return (
                   <article
                     key={entry.key}
-                    className={`bh-glass rounded-[28px] overflow-hidden ${
+                    className={`bh-glass-panel bh-specular-top rounded-[28px] overflow-hidden ${
                       showcaseItems.length > 1
                         ? 'w-[88%] max-w-[340px] shrink-0 snap-center'
                         : 'w-full'
@@ -14617,7 +15129,13 @@ export default function MemberPortalPage({
               };
 
               return (
-                <section className="space-y-3 pt-1">
+                <motion.section
+                  initial={{ opacity: 0, y: 22, scale: 0.97 }}
+                  whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                  className="space-y-3 pt-1"
+                >
                   <div className="flex items-center justify-between px-1">
                     <h2 className="bh-kicker text-zinc-200 flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
@@ -14647,7 +15165,7 @@ export default function MemberPortalPage({
                       </div>
                     </>
                   )}
-                </section>
+                </motion.section>
               );
             })()}
 
@@ -14682,7 +15200,7 @@ export default function MemberPortalPage({
                   ? 'progreso'
                   : 'entrenar';
               return (
-                <div className="bh-glass rounded-2xl p-1 grid grid-cols-4 gap-1">
+                <div className="bh-glass-panel bh-specular-top rounded-2xl p-1 grid grid-cols-4 gap-1">
                   {[
                     { id: 'entrenar', label: 'Entrenar' },
                     { id: 'plantillas', label: 'Plantillas' },
@@ -14717,6 +15235,20 @@ export default function MemberPortalPage({
               );
             })()}
 
+            <AnimatePresence mode="wait">
+            <motion.div
+              key={
+                routineSubTab === 'plantillas' ||
+                routineSubTab === 'rangos' ||
+                routineSubTab === 'progreso'
+                  ? routineSubTab
+                  : 'entrenar'
+              }
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
             {/* Sub-tab 1: Entrenar (V3.0 Hevy / Apple Fitness Experience) */}
             {(routineSubTab !== 'plantillas' &&
               routineSubTab !== 'rangos' &&
@@ -14725,7 +15257,7 @@ export default function MemberPortalPage({
                 key="entrenar"
                 className={`${
                   isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'
-                } ${routineBottomPadClass} animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
+                } ${routineBottomPadClass}`}
               >
                 {/* Tira limpia de 7 días Lun–Dom en grid-cols-7 */}
                 {!isFocusWorkoutMode && (
@@ -14881,8 +15413,15 @@ export default function MemberPortalPage({
                           )}
                         </div>
 
+                        <AnimatePresence initial={false}>
                         {warmupExpandedInFocus && (
-                          <div className="bh-glass rounded-2xl p-3.5 space-y-2.5 animate-bh-pop">
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                            className="bh-glass-panel bh-specular-top overflow-hidden rounded-2xl p-3.5 space-y-2.5"
+                          >
                             <div className="space-y-1.5">
                               {smartWarmupData.warmup.map((wStep, wIdx) => (
                                 <div
@@ -14906,8 +15445,9 @@ export default function MemberPortalPage({
                                 </div>
                               ))}
                             </div>
-                          </div>
+                          </motion.div>
                         )}
+                        </AnimatePresence>
                       </div>
                     );
                   })()}
@@ -15251,8 +15791,8 @@ export default function MemberPortalPage({
 
                     return (
                       <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
-                        {/* Tarjeta Hero del día V3.5 (.bh-glass rounded-[28px] p-5 space-y-4) */}
-                        <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 text-center space-y-4">
+                        {/* Tarjeta Hero del día V3.5 (.bh-glass-panel .bh-specular-top rounded-[28px] p-5 space-y-4) */}
+                        <section className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[28px] p-5 text-center space-y-4">
                           <div
                             aria-hidden="true"
                             className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-36 w-60 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] blur-3xl bh-pulse-glow"
@@ -15347,9 +15887,16 @@ export default function MemberPortalPage({
                             <div className="relative space-y-2 pt-0.5">
                               <div className="h-2 w-full rounded-full overflow-hidden flex bg-white/[0.06] p-[1px] gap-[2px]">
                                 {distribution.map((item, dIdx) => (
-                                  <div
+                                  <motion.div
                                     key={`bar-${item.muscle}`}
-                                    style={{ width: `${item.pct}%` }}
+                                    initial={{ width: 0 }}
+                                    animate={{ width: `${item.pct}%` }}
+                                    transition={{
+                                      type: 'spring',
+                                      stiffness: 240,
+                                      damping: 26,
+                                      delay: dIdx * 0.055,
+                                    }}
                                     className={`h-full rounded-full ${
                                       barGradients[dIdx % barGradients.length]
                                     }`}
@@ -15673,27 +16220,45 @@ export default function MemberPortalPage({
                                   }
                                 });
 
-                                return previewUnits.map((unit) => {
+                                return previewUnits.map((unit, unitIdx) => {
                                   if (unit.type === 'superset') {
                                     const { firstIdx, ssInfo, members } = unit;
                                     const firstEx = members[0]?.ex;
-                                    const sets = Math.max(1, Number(firstEx?.series ?? firstEx?.sets ?? 4) || 4);
+                                    const memberSetCounts = members.map((m) =>
+                                      Math.max(1, Number(m.ex?.series ?? m.ex?.sets ?? 4) || 4)
+                                    );
+                                    const minSets = Math.min(...memberSetCounts);
+                                    const maxSets = Math.max(...memberSetCounts);
+                                    const setsLabel =
+                                      minSets === maxSets
+                                        ? `${minSets} series`
+                                        : `${minSets}–${maxSets} series`;
                                     const allDone = members.every(
                                       (m) => getExerciseStatus(m.ex, activeDayPlan?.dayKey, m.ssIdx) === 'hecho'
                                     );
-                                    const numBadge = String(firstIdx + 1).padStart(2, '0');
+                                    const numBadge = String(unitIdx + 1);
                                     const lettersText = members.map((m) => m.letter).join(' | ');
                                     const ssKindLabel = ssInfo.label === 'TRISERIE' ? 'TRISERIE' : 'BISERIE';
                                     return (
-                                      <div
+                                      <motion.div
                                         key={firstEx?.uid || `prev-ss-${firstIdx}`}
-                                        className="bh-glass rounded-2xl border-l-4 border-l-[var(--bh-accent)] overflow-hidden"
+                                        initial={{ opacity: 0, y: 16 }}
+                                        whileInView={{ opacity: 1, y: 0 }}
+                                        viewport={{ once: true, amount: 0.15 }}
+                                        transition={{
+                                          duration: 0.25,
+                                          delay: Math.min(unitIdx, 7) * 0.04,
+                                          ease: [0.16, 1, 0.3, 1],
+                                        }}
+                                        className="bh-glass-panel bh-specular-top rounded-2xl border-l-4 border-l-[var(--bh-accent)] overflow-hidden"
                                       >
                                         <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.07] flex items-center justify-between gap-2">
                                           <div className="flex items-center gap-2 min-w-0">
                                             <span
-                                              className={`bh-tabular text-xs font-bold shrink-0 ${
-                                                allDone ? 'text-emerald-400' : 'text-zinc-300'
+                                              className={`bh-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-lg border px-1.5 text-sm font-black shrink-0 ${
+                                                allDone
+                                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                                  : 'border-white/12 bg-white/[0.06] text-white'
                                               }`}
                                             >
                                               {allDone ? '✓' : numBadge}
@@ -15705,7 +16270,7 @@ export default function MemberPortalPage({
                                           <div className="flex items-center gap-1.5 shrink-0">
                                             {allDone && <Check className="h-3.5 w-3.5 text-emerald-400 stroke-[3]" />}
                                             <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-bold text-zinc-100 bh-tabular">
-                                              {sets} series
+                                              {setsLabel}
                                             </span>
                                           </div>
                                         </div>
@@ -15799,41 +16364,51 @@ export default function MemberPortalPage({
                                                   </button>
                                                 )}
                                               </div>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    );
-                                  }
+                                              );
+                                            })}
+                                          </div>
+                                        </motion.div>
+                                      );
+                                    }
 
-                                  if (unit.type === 'combo') {
-                                    const { idx, ex, combo } = unit;
-                                    const exName = resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
-                                    const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
-                                    const done =
-                                      getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
-                                    const numBadge = String(idx + 1).padStart(2, '0');
-                                    const lettersText = combo.parts.map((p) => p.letter).join(' | ');
-                                    const comboKindUpper =
-                                      combo.kindLabel === 'Triserie' ? 'TRISERIE' : 'BISERIE';
-                                    const comboNote = extractValidExerciseNote(ex);
-                                    const comboMaint = Boolean(
-                                      ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
-                                    );
-                                    return (
-                                      <div
-                                        key={ex?.uid || `prev-combo-${idx}`}
-                                        className={`bh-glass rounded-2xl border-l-4 ${
-                                          comboMaint
-                                            ? 'border-l-red-500 border border-red-500/50'
-                                            : 'border-l-[var(--bh-accent)]'
-                                        } overflow-hidden`}
-                                      >
+                                    if (unit.type === 'combo') {
+                                      const { idx, ex, combo } = unit;
+                                      const exName = resolveExerciseDisplayName(ex) || `Ejercicio ${unitIdx + 1}`;
+                                      const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
+                                      const done =
+                                        getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
+                                      const numBadge = String(unitIdx + 1);
+                                      const lettersText = combo.parts.map((p) => p.letter).join(' | ');
+                                      const comboKindUpper =
+                                        combo.kindLabel === 'Triserie' ? 'TRISERIE' : 'BISERIE';
+                                      const comboNote = extractValidExerciseNote(ex);
+                                      const comboMaint = Boolean(
+                                        ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
+                                      );
+                                      return (
+                                        <motion.div
+                                          key={ex?.uid || `prev-combo-${idx}`}
+                                          initial={{ opacity: 0, y: 16 }}
+                                          whileInView={{ opacity: 1, y: 0 }}
+                                          viewport={{ once: true, amount: 0.15 }}
+                                          transition={{
+                                            duration: 0.25,
+                                            delay: Math.min(unitIdx, 7) * 0.04,
+                                            ease: [0.16, 1, 0.3, 1],
+                                          }}
+                                          className={`bh-glass-panel bh-specular-top rounded-2xl border-l-4 ${
+                                            comboMaint
+                                              ? 'border-l-red-500 border border-red-500/50'
+                                              : 'border-l-[var(--bh-accent)]'
+                                          } overflow-hidden`}
+                                        >
                                         <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.07] flex items-center justify-between gap-2">
                                           <div className="flex items-center gap-2 min-w-0">
                                             <span
-                                              className={`bh-tabular text-xs font-bold shrink-0 ${
-                                                done ? 'text-emerald-400' : 'text-zinc-300'
+                                              className={`bh-tabular inline-flex h-6 min-w-6 items-center justify-center rounded-lg border px-1.5 text-sm font-black shrink-0 ${
+                                                done
+                                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                                  : 'border-white/12 bg-white/[0.06] text-white'
                                               }`}
                                             >
                                               {done ? '✓' : numBadge}
@@ -15929,27 +16504,35 @@ export default function MemberPortalPage({
                                             </div>
                                           )}
                                         </button>
-                                      </div>
+                                      </motion.div>
                                     );
                                   }
 
                                   const { idx, ex } = unit;
                                   const exName =
-                                    resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
+                                    resolveExerciseDisplayName(ex) || `Ejercicio ${unitIdx + 1}`;
                                   const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
                                   const reps = String(ex?.reps || '10–12 reps');
                                   const done =
                                     getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
-                                  const numBadge = String(idx + 1).padStart(2, '0');
+                                  const numBadge = String(unitIdx + 1);
                                   const singleNote = extractValidExerciseNote(ex);
                                   const singleMaint = Boolean(
                                     ex?.enMantenimiento || isMachineRowInMaintenance(ex?.machine)
                                   );
                                   return (
-                                    <div
+                                    <motion.div
                                       key={ex?.uid || `prev-ex-${idx}`}
-                                      className={`bh-glass rounded-2xl overflow-hidden ${
-                                        singleMaint ? 'border border-red-500/55 bg-red-950/20' : ''
+                                      initial={{ opacity: 0, y: 16 }}
+                                      whileInView={{ opacity: 1, y: 0 }}
+                                      viewport={{ once: true, amount: 0.15 }}
+                                      transition={{
+                                        duration: 0.25,
+                                        delay: Math.min(unitIdx, 7) * 0.04,
+                                        ease: [0.16, 1, 0.3, 1],
+                                      }}
+                                      className={`bh-glass-panel bh-specular-top rounded-2xl overflow-hidden ${
+                                        singleMaint ? '!border-red-500/55 bg-red-950/20' : ''
                                       }`}
                                     >
                                       {singleMaint && (
@@ -15976,8 +16559,10 @@ export default function MemberPortalPage({
                                         className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
                                       >
                                         <span
-                                          className={`bh-tabular text-sm font-bold shrink-0 w-6 text-center ${
-                                            done ? 'text-emerald-400' : 'text-zinc-300'
+                                          className={`bh-tabular inline-flex h-7 min-w-7 items-center justify-center rounded-lg border px-1.5 text-sm font-black shrink-0 ${
+                                            done
+                                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                              : 'border-white/12 bg-white/[0.06] text-white'
                                           }`}
                                         >
                                           {done ? '✓' : numBadge}
@@ -16030,7 +16615,7 @@ export default function MemberPortalPage({
                                         )}
                                       </div>
                                       </div>
-                                    </div>
+                                    </motion.div>
                                   );
                                 });
                               })()}
@@ -16052,14 +16637,16 @@ export default function MemberPortalPage({
                         aria-valuemax={activeExercises.length}
                         className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
                       >
-                        <div
-                          className="h-full rounded-full bg-[var(--bh-accent)] transition-all duration-300"
-                          style={{
+                        <motion.div
+                          initial={false}
+                          animate={{
                             width: `${Math.min(
                               100,
                               Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
                             )}%`,
                           }}
+                          transition={{ type: 'spring', stiffness: 240, damping: 26 }}
+                          className="h-full rounded-full bg-[var(--bh-accent)]"
                         />
                       </div>
                     </div>
@@ -16888,13 +17475,18 @@ export default function MemberPortalPage({
                                       !rowChecked &&
                                       !exerciseButtonsDisabled &&
                                       rowIdx === firstPendingRowIdx;
-                                    const rowSaving = savingLoadUid === `${rowStorageKey}__r${rowIdx}`;
-                                    const rowPrBadge = Boolean(sessionPrBadges?.[`${rowStorageKey}__r${rowIdx}`]);
+                                    const rowKeyPopId = `${rowStorageKey}__r${rowIdx}`;
+                                    const rowSaving = savingLoadUid === rowKeyPopId;
+                                    const rowPrBadge = Boolean(sessionPrBadges?.[rowKeyPopId]);
+                                    const isFlashingRow = lastPoppedSetKey === rowKeyPopId;
                                     return (
-                                      <div
+                                      <motion.div
                                         key={row.id || `${rowStorageKey}-${rowIdx}`}
-                                        className={`grid grid-cols-[40px_48px_minmax(0,1fr)_14px_minmax(0,1fr)_44px] items-center gap-1.5 rounded-2xl border px-1.5 py-1.5 transition-all duration-200 bh-tabular ${
-                                          rowChecked
+                                        layout={false}
+                                        className={`grid grid-cols-[40px_48px_minmax(0,1fr)_14px_minmax(0,1fr)_44px] items-center gap-1.5 rounded-2xl border px-1.5 py-1.5 transition-all duration-300 bh-tabular ${
+                                          isFlashingRow
+                                            ? 'bg-emerald-500/25 border-emerald-300 shadow-[0_0_20px_rgba(52,211,153,0.45)]'
+                                            : rowChecked
                                             ? 'bg-emerald-500/15 border-emerald-400/40'
                                             : isNextPendingRow
                                             ? 'bh-glass-accent'
@@ -17020,17 +17612,29 @@ export default function MemberPortalPage({
                                           className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1 py-2 text-center font-mono text-base font-bold text-white placeholder:text-center placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
                                         />
 
-                                        <button
+                                        <motion.button
                                           type="button"
                                           disabled={exerciseButtonsDisabled || rowSaving}
                                           aria-pressed={rowChecked}
                                           aria-label={`Marcar serie ${rowIdx + 1}`}
+                                          whileTap={{ scale: 0.9 }}
+                                          animate={{ scale: isFlashingRow ? [1, 1.24, 1] : 1 }}
+                                          transition={{ type: 'spring', stiffness: 520, damping: 18 }}
                                           onClick={async () => {
                                             if (exerciseButtonsDisabled) return;
                                             if (!sessionStartedAt) {
                                               setSessionStartedAt(Date.now());
                                             }
                                             const nextCompleted = !rowChecked;
+                                            if (nextCompleted) {
+                                              setLastPoppedSetKey(rowKeyPopId);
+                                              if (poppedSetTimerRef.current) {
+                                                clearTimeout(poppedSetTimerRef.current);
+                                              }
+                                              poppedSetTimerRef.current = setTimeout(() => {
+                                                setLastPoppedSetKey('');
+                                              }, 320);
+                                            }
                                             const nextRows = activeRows.map((it, i) =>
                                               i === rowIdx ? { ...it, completed: nextCompleted } : it
                                             );
@@ -17282,8 +17886,8 @@ export default function MemberPortalPage({
                                               🏆PR
                                             </span>
                                           )}
-                                        </button>
-                                      </div>
+                                        </motion.button>
+                                      </motion.div>
                                     );
                                   });
                                   })()}
@@ -17508,8 +18112,15 @@ export default function MemberPortalPage({
                                         }`}
                                       />
                                     </button>
+                                    <AnimatePresence initial={false}>
                                     {stretchExpandedInFocus && (
-                                      <div className="bh-glass rounded-2xl p-3.5 space-y-1.5 animate-bh-pop">
+                                      <motion.div
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: 'auto', opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                                        className="bh-glass-panel bh-specular-top overflow-hidden rounded-2xl p-3.5 space-y-1.5"
+                                      >
                                         {smartStretchData.stretch.map((stStep, stIdx) => (
                                           <div
                                             key={`st-step-${stIdx}`}
@@ -17533,8 +18144,9 @@ export default function MemberPortalPage({
                                             </div>
                                           </div>
                                         ))}
-                                      </div>
+                                      </motion.div>
                                     )}
+                                    </AnimatePresence>
                                   </div>
                                 );
                               })()}
@@ -18165,11 +18777,11 @@ export default function MemberPortalPage({
                 <div
                   key="rangos"
                   className={`space-y-4 ${
-                    isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'
+                    isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'
                   } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
                 >
                   {/* Hero Rango Global Atlético */}
-                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
+                  <section className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[28px] p-5 space-y-4">
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute -top-14 -right-8 h-44 w-60 rounded-full blur-3xl opacity-30 bh-pulse-glow"
@@ -18187,7 +18799,12 @@ export default function MemberPortalPage({
                           <span
                             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-black bh-tabular ${gTier.colorClasses.badge}`}
                           >
-                            {muscleRankOverview.rankedExerciseCount} ej. · {globalAvg1RM} kg 1RM
+                            <AnimatedNumber value={muscleRankOverview.rankedExerciseCount} /> ej. ·{' '}
+                            <AnimatedNumber
+                              value={globalAvg1RM}
+                              decimals={Number.isInteger(globalAvg1RM) ? 0 : 1}
+                            />{' '}
+                            kg 1RM
                           </span>
                         </div>
                       </div>
@@ -18206,13 +18823,22 @@ export default function MemberPortalPage({
                         </span>
                       </div>
                       <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden p-[1px]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${gTier.colorClasses.bar}`}
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${globalRankPct}%` }}
+                          transition={{ type: 'spring', stiffness: 210, damping: 26 }}
+                          className={`relative h-full rounded-full ${gTier.colorClasses.bar}`}
                           style={{
-                            width: `${globalRankPct}%`,
-                            boxShadow: `0 0 10px ${globalGlowColor}88`,
+                            boxShadow: `0 0 12px ${globalGlowColor}88`,
                           }}
-                        />
+                        >
+                          {globalRankPct > 4 && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute right-0 top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_8px_#fff] animate-pulse"
+                            />
+                          )}
+                        </motion.div>
                       </div>
                     </div>
 
@@ -18229,7 +18855,7 @@ export default function MemberPortalPage({
                   </section>
 
                   {/* Escenario Modelo Anatómico 3D */}
-                  <section className="relative overflow-hidden rounded-[28px] border border-white/[0.09] bg-[#0B0D12] p-4 sm:p-5 space-y-3.5 shadow-[0_18px_45px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]">
+                  <section className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[28px] p-4 sm:p-5 space-y-3.5">
                     {/* Toggle Frontal | Posterior con resorte */}
                     <div className="grid grid-cols-2 max-w-[230px] mx-auto gap-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
                       {[
@@ -18345,7 +18971,7 @@ export default function MemberPortalPage({
                   </section>
 
                   {/* Desglose muscular compacto y directo */}
-                  <section className="bh-glass rounded-[28px] p-5 space-y-3.5">
+                  <section className="bh-glass-panel bh-specular-top rounded-[28px] p-5 space-y-3.5">
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="text-lg font-black tracking-tight text-white">
                         {selectedRankZone}
@@ -18357,7 +18983,17 @@ export default function MemberPortalPage({
                           ◆ {selectedZoneData.rankName}
                         </span>
                         <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white bh-tabular">
-                          {zone1RM > 0 ? `${zone1RM} kg 1RM` : '0 kg'}
+                          {zone1RM > 0 ? (
+                            <>
+                              <AnimatedNumber
+                                value={zone1RM}
+                                decimals={Number.isInteger(zone1RM) ? 0 : 1}
+                              />{' '}
+                              kg 1RM
+                            </>
+                          ) : (
+                            '0 kg'
+                          )}
                         </span>
                       </div>
                     </div>
@@ -18374,10 +19010,20 @@ export default function MemberPortalPage({
                         </span>
                       </div>
                       <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden p-[1px]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 ${currentZoneTier.colorClasses.bar}`}
-                          style={{ width: `${zoneRankPct}%` }}
-                        />
+                        <motion.div
+                          key={`zone-bar-${selectedRankZone}`}
+                          initial={{ width: 0 }}
+                          animate={{ width: `${zoneRankPct}%` }}
+                          transition={{ type: 'spring', stiffness: 210, damping: 26 }}
+                          className={`relative h-full rounded-full ${currentZoneTier.colorClasses.bar}`}
+                        >
+                          {zoneRankPct > 4 && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute right-0 top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_8px_#fff] animate-pulse"
+                            />
+                          )}
+                        </motion.div>
                       </div>
                     </div>
 
@@ -18430,7 +19076,7 @@ export default function MemberPortalPage({
               <div
                 key="progreso"
                 className={`space-y-4 ${
-                  isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
+                  isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-32'
                 } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
               >
                 {attendanceStats && (() => {
@@ -19405,12 +20051,14 @@ export default function MemberPortalPage({
                 )}
               </div>
             )}
+            </motion.div>
+            </AnimatePresence>
           </div>
         )}
 
         {/* ==================== TAB 3: ACCESO QR (BLACK CARD WALLET V3.0) ==================== */}
         {activeTab === 'qr' && (
-          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-32'}`}>
             <div className="text-center space-y-1">
               <h1 className="text-xl font-black tracking-tight text-white">Acceso QR</h1>
               <p className="text-xs text-zinc-400">
@@ -19626,9 +20274,9 @@ export default function MemberPortalPage({
                 )}
               </section>
             ) : (
-              <section
+              <HolographicBlackCard
                 key="pase"
-                className="bh-black-card rounded-[32px] p-6 space-y-5 relative overflow-hidden max-w-sm mx-auto animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]"
+                className="bh-black-card rounded-[32px] p-6 space-y-5 max-w-sm mx-auto animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]"
               >
                 {/* Destello metálico diagonal sutil */}
                 <div
@@ -19765,16 +20413,14 @@ export default function MemberPortalPage({
                     <span>Presenta este pase en recepción o torniquete</span>
                   </p>
                 </div>
-              </section>
+              </HolographicBlackCard>
             )}
           </div>
         )}
 
         {/* ==================== TAB 4: COMUNIDAD (MINIMALISTA + MI MURO) ==================== */}
         {activeTab === 'comunidad' && (
-          <>
-          <CommunityAmbientCanvas active={activeTab === 'comunidad'} />
-          <div className={`relative z-10 space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
+          <div className={`relative z-10 space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'}`}>
             {/* Nivel Superior: Pestañas underline minimalistas Ranking | Mi Muro (N) */}
             <div className="border-b border-white/10 grid grid-cols-2">
               <button
@@ -19928,7 +20574,7 @@ export default function MemberPortalPage({
                   return (
                     <div className="space-y-4">
                       {/* Campeones de Temporadas */}
-                      <section className="rounded-2xl border border-white/10 bg-[#0B0B0F] divide-y divide-white/[0.06] overflow-hidden">
+                      <section className="bh-glass-panel bh-specular-top rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
                         <div className="px-4 py-3 flex items-center justify-between">
                           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
                             <Crown className="h-3.5 w-3.5 text-amber-400" />
@@ -19984,17 +20630,33 @@ export default function MemberPortalPage({
                         </div>
 
                         {historicActiveRecords.length === 0 ? (
-                          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-4 py-6 text-xs text-zinc-400 text-center">
+                          <div className="bh-glass-panel bh-specular-top rounded-2xl px-4 py-6 text-xs text-zinc-400 text-center">
                             Aún no hay récords históricos de racha registrados.
                           </div>
                         ) : (
-                          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] divide-y divide-white/[0.06] overflow-hidden">
+                          <div className="space-y-2">
                             {historicActiveRecords.map((row, rIdx) => (
-                              <div
+                              <motion.div
                                 key={`hist-rec-${row.memberId}`}
-                                className={`px-4 py-2.5 flex items-center justify-between gap-2.5 ${
-                                  row.isCurrentMember ? 'bg-amber-500/[0.07]' : ''
-                                }`}
+                                initial={{ opacity: 0, y: 16 }}
+                                whileInView={{ opacity: 1, y: 0 }}
+                                viewport={{ once: true, amount: 0.2 }}
+                                transition={{
+                                  duration: 0.26,
+                                  delay: Math.min(rIdx, 8) * 0.04,
+                                  ease: [0.16, 1, 0.3, 1],
+                                }}
+                                whileTap={{ scale: 0.98 }}
+                                style={
+                                  row.isCurrentMember
+                                    ? {
+                                        borderColor: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.72)',
+                                        boxShadow:
+                                          '0 12px 28px rgba(0,0,0,0.55), 0 0 20px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.24), inset 0 1px 0 rgba(255,255,255,0.16)',
+                                      }
+                                    : undefined
+                                }
+                                className="bh-glass-panel bh-specular-top rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5"
                               >
                                 <div className="flex items-center gap-3 min-w-0">
                                   <span className="font-mono text-xs font-bold text-zinc-500 w-6 text-center shrink-0 bh-tabular">
@@ -20015,7 +20677,10 @@ export default function MemberPortalPage({
                                     <div className="text-xs font-semibold text-white truncate">
                                       {row.nombre}
                                       {row.isCurrentMember && (
-                                        <span className="ml-1.5 text-[10px] font-bold text-amber-300 uppercase">
+                                        <span
+                                          style={{ color: 'var(--bh-accent-bright)' }}
+                                          className="ml-1.5 text-[10px] font-black uppercase"
+                                        >
                                           (Tú)
                                         </span>
                                       )}
@@ -20029,7 +20694,7 @@ export default function MemberPortalPage({
                                 <span className="text-xs font-black text-amber-300 shrink-0 bh-tabular">
                                   🔥 {row.streakDays}d
                                 </span>
-                              </div>
+                              </motion.div>
                             ))}
                           </div>
                         )}
@@ -20063,27 +20728,53 @@ export default function MemberPortalPage({
                         </div>
 
                         {activeTop100.length === 0 ? (
-                          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-4 py-6 text-xs text-zinc-400 text-center">
+                          <div className="bh-glass-panel bh-specular-top rounded-2xl px-4 py-6 text-xs text-zinc-400 text-center">
                             Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 10.
                           </div>
                         ) : restTop100Rows.length === 0 ? (
-                          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-4 py-4 text-xs text-zinc-400 text-center">
+                          <div className="bh-glass-panel bh-specular-top rounded-2xl px-4 py-4 text-xs text-zinc-400 text-center">
                             Todos los atletas clasificados este mes están en el Podio superior.
                           </div>
                         ) : (
-                          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] divide-y divide-white/[0.06] overflow-hidden">
+                          <div className="space-y-2.5">
                             {restTop100Rows.map((p, idx) => {
                               const isSelf = member?.id && String(p.id) === String(member.id);
                               const displayRank = p.rank || monthActiveTop3.length + idx + 1;
                               return (
-                                <div
+                                <motion.div
                                   key={`top100-row-${p.id || idx}`}
-                                  className={`px-4 py-2.5 flex items-center justify-between gap-2.5 ${
-                                    isSelf ? 'bg-amber-500/[0.07]' : ''
-                                  }`}
+                                  initial={{ opacity: 0, y: 16 }}
+                                  whileInView={{ opacity: 1, y: 0 }}
+                                  viewport={{ once: true, amount: 0.2 }}
+                                  transition={{
+                                    duration: 0.28,
+                                    delay: Math.min(idx, 8) * 0.045,
+                                    ease: [0.16, 1, 0.3, 1],
+                                  }}
+                                  whileTap={{ scale: 0.98 }}
+                                  style={
+                                    isSelf
+                                      ? {
+                                          borderColor: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.72)',
+                                          boxShadow:
+                                            '0 14px 30px rgba(0,0,0,0.55), 0 0 22px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.28), inset 0 1px 0 rgba(255,255,255,0.18)',
+                                        }
+                                      : undefined
+                                  }
+                                  className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 select-none"
                                 >
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    <span className="font-mono text-xs font-bold text-zinc-500 w-6 text-center shrink-0 bh-tabular">
+                                  {isSelf && (
+                                    <div
+                                      aria-hidden="true"
+                                      style={{
+                                        background:
+                                          'radial-gradient(circle at 12% 50%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.16), transparent 65%)',
+                                      }}
+                                      className="pointer-events-none absolute inset-0"
+                                    />
+                                  )}
+                                  <div className="relative z-10 flex items-center gap-3 min-w-0">
+                                    <span className="font-mono text-xs font-bold text-zinc-400 w-6 text-center shrink-0 bh-tabular">
                                       #{displayRank}
                                     </span>
                                     {p.fotoUrl ? (
@@ -20101,22 +20792,25 @@ export default function MemberPortalPage({
                                       <div className="text-xs font-semibold text-white truncate">
                                         {p.nombre}
                                         {isSelf && (
-                                          <span className="ml-1.5 text-[10px] font-bold text-amber-300 uppercase">
+                                          <span
+                                            style={{ color: 'var(--bh-accent-bright)' }}
+                                            className="ml-1.5 text-[10px] font-black uppercase"
+                                          >
                                             (Tú)
                                           </span>
                                         )}
                                       </div>
-                                      <div className="text-[11px] text-zinc-500 bh-tabular">
+                                      <div className="text-[11px] text-zinc-400 bh-tabular">
                                         {p.diasMes || 0}{' '}
                                         {Number(p.diasMes || 0) === 1 ? 'entreno' : 'entrenos'} este mes
                                       </div>
                                     </div>
                                   </div>
 
-                                  <span className="text-xs font-black text-amber-300 shrink-0 bh-tabular">
+                                  <span className="relative z-10 text-xs font-black text-amber-300 shrink-0 bh-tabular">
                                     🔥 {p.streak}d
                                   </span>
-                                </div>
+                                </motion.div>
                               );
                             })}
                           </div>
@@ -20127,12 +20821,38 @@ export default function MemberPortalPage({
                 })()}
 
                 {/* Fila compacta Tú: #X */}
-                <div className="rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="rounded-lg bg-white text-black font-mono font-black text-xs px-2 py-1 shrink-0 bh-tabular">
+                <motion.div
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                  whileTap={{ scale: 0.98 }}
+                  style={{
+                    borderColor: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.65)',
+                    boxShadow:
+                      '0 14px 32px rgba(0,0,0,0.58), 0 0 22px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.24), inset 0 1px 0 rgba(255,255,255,0.16)',
+                  }}
+                  className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
+                >
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 14% 50%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.14), transparent 65%)',
+                    }}
+                    className="pointer-events-none absolute inset-0"
+                  />
+                  <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                    <span
+                      style={{
+                        backgroundColor: 'var(--bh-accent)',
+                        boxShadow: '0 4px 12px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.38)',
+                      }}
+                      className="rounded-lg text-white font-mono font-black text-xs px-2 py-1 shrink-0 bh-tabular"
+                    >
                       Tú: #{myPosition.rank}
                     </span>
-                    <div className="text-xs text-zinc-300 truncate">
+                    <div className="text-xs text-zinc-200 truncate">
                       {myPosition.rank === 1
                         ? 'Lideras el ranking mensual'
                         : !myPosition.inTop10 && myPosition.daysToTop10 > 0
@@ -20140,19 +20860,18 @@ export default function MemberPortalPage({
                         : `A ${myPosition.daysToNextRank}d de ${getFirstName(myPosition.nextTargetName)}`}
                     </div>
                   </div>
-                  <div className="font-mono text-xs font-black text-amber-300 shrink-0 bh-tabular">
+                  <div className="relative z-10 font-mono text-xs font-black text-amber-300 shrink-0 bh-tabular">
                     🔥 {myPosition.streakDays ?? currentStreak}d · {myPosition.totalMembers}
                   </div>
-                </div>
+                </motion.div>
               </div>
             )}
           </div>
-          </>
         )}
 
         {/* ==================== TAB 5: PERFIL ==================== */}
         {activeTab === 'perfil' && (
-          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-32'}`}>
             {/* Cabecera Hero de Identidad (Centrada + KPIs simétricos) */}
             {(() => {
               const rawJoinDate = String(
@@ -20177,12 +20896,38 @@ export default function MemberPortalPage({
                 Number(attendanceStats?.diasEntrenadosMes ?? 0)
               );
 
+              const activePerfilDays = Math.max(
+                Number(attendanceStats?.diasEntrenadosMes ?? 0),
+                Array.isArray(attendanceStats?.checkedInDates)
+                  ? attendanceStats.checkedInDates.length
+                  : 0
+              );
+
               return (
-                <section
-                  className={`relative overflow-hidden rounded-[28px] p-5 text-center space-y-4 ${
-                    activeVipSkinTheme ? `border ${activeVipSkinTheme.cardClass}` : 'bh-glass'
+                <HolographicBlackCard
+                  className={`rounded-[28px] p-5 text-center space-y-4 ${
+                    activeVipSkinTheme
+                      ? `border ${activeVipSkinTheme.cardClass}`
+                      : 'bh-black-card'
                   }`}
                 >
+                  {/* Acceso directo QR foil metálico */}
+                  <div className="relative z-10 flex items-center justify-between gap-2 pb-1">
+                    <span className="text-[10px] font-black uppercase tracking-[0.22em] text-zinc-400 truncate">
+                      {effectiveGymName || 'BLACK HORSE'} · CARD
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQrSubTab('pase');
+                        setActiveTab('qr');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-white bh-press cursor-pointer shrink-0"
+                    >
+                      <QrCode className="h-3 w-3 text-[var(--bh-accent-bright)]" />
+                      <span>Pase QR</span>
+                    </button>
+                  </div>
                   <div
                     aria-hidden="true"
                     className={`pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-44 w-60 rounded-full blur-3xl bh-pulse-glow ${
@@ -20325,32 +21070,63 @@ export default function MemberPortalPage({
                     </div>
                   </div>
 
-                  {/* Bento de 3 stats perfectamente alineado */}
-                  <div className="relative grid grid-cols-3 gap-2.5 pt-1">
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
-                      <div className="text-xl font-black text-white bh-tabular leading-none">
-                        🔥{currentStreak}d
-                      </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-                        Racha Actual
-                      </div>
-                    </div>
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
-                      <div className="text-xl font-black text-amber-300 bh-tabular leading-none">
-                        {bestPerfilStreak}d
-                      </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-                        Mejor Racha
-                      </div>
-                    </div>
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
-                      <div className="text-xl font-black text-white bh-tabular leading-none">
-                        {totalPerfilWorkouts}
-                      </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-                        Total Entrenos
-                      </div>
-                    </div>
+                  {/* Bento de stats con entrada whileInView y contadores AnimatedNumber */}
+                  <div className="relative z-10 grid grid-cols-2 gap-2.5 pt-1">
+                    {[
+                      {
+                        label: 'Racha Actual',
+                        value: currentStreak,
+                        prefix: '🔥',
+                        suffix: 'd',
+                        colorCls: 'text-white',
+                      },
+                      {
+                        label: 'Mejor Racha',
+                        value: bestPerfilStreak,
+                        prefix: '',
+                        suffix: 'd',
+                        colorCls: 'text-amber-300',
+                      },
+                      {
+                        label: 'Total Entrenos',
+                        value: totalPerfilWorkouts,
+                        prefix: '',
+                        suffix: '',
+                        colorCls: 'text-white',
+                      },
+                      {
+                        label: 'Días Activos',
+                        value: activePerfilDays,
+                        prefix: '',
+                        suffix: '',
+                        colorCls: 'text-emerald-300',
+                      },
+                    ].map((stat, sIdx) => (
+                      <motion.div
+                        key={stat.label}
+                        initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                        whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                        viewport={{ once: true, amount: 0.2 }}
+                        transition={{
+                          type: 'spring',
+                          stiffness: 320,
+                          damping: 26,
+                          delay: sIdx * 0.045,
+                        }}
+                        className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center"
+                      >
+                        <div className={`text-xl font-black bh-tabular leading-none ${stat.colorCls}`}>
+                          <AnimatedNumber
+                            value={stat.value}
+                            prefix={stat.prefix}
+                            suffix={stat.suffix}
+                          />
+                        </div>
+                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+                          {stat.label}
+                        </div>
+                      </motion.div>
+                    ))}
                   </div>
 
                   <button
@@ -20359,18 +21135,18 @@ export default function MemberPortalPage({
                       setAthleticStep(1);
                       setAthleticWizardOpen(true);
                     }}
-                    className="relative w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.11] px-5 py-2.5 text-xs font-bold text-white bh-press cursor-pointer"
+                    className="relative z-10 w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.11] px-5 py-2.5 text-xs font-bold text-white bh-press cursor-pointer"
                   >
                     Editar perfil deportivo
                   </button>
-                </section>
+                </HolographicBlackCard>
               );
             })()}
 
             {/* Barra de 4 Accesos Rápidos */}
             <section
               aria-label="Accesos rápidos de perfil"
-              className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md p-2 grid grid-cols-4 gap-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+              className="bh-glass-panel bh-specular-top rounded-3xl p-2 grid grid-cols-4 gap-1"
             >
               {[
                 {
@@ -20510,8 +21286,8 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* Sección unificada de datos y ajustes estilo iOS (.bh-glass divide-y) */}
-            <section className="bh-glass rounded-[28px] overflow-hidden divide-y divide-white/[0.06]">
+            {/* Sección unificada de datos y ajustes estilo iOS (.bh-glass-panel .bh-specular-top) */}
+            <section className="bh-glass-panel bh-specular-top rounded-[28px] overflow-hidden divide-y divide-white/[0.06]">
               {/* Bloque 1: Cuenta y Membresía */}
               <div>
                 <div className="px-5 py-3.5 flex items-center justify-between">
@@ -20800,7 +21576,7 @@ export default function MemberPortalPage({
                 setCommunityTabMode('muro');
                 loadMemberOwnPosts();
               }}
-              className="w-full bh-glass rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left bh-press cursor-pointer"
+              className="w-full bh-glass-panel bh-specular-top rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left bh-press cursor-pointer"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <MessageCircle className="h-4 w-4 text-[var(--bh-accent-bright)] shrink-0" />
@@ -21396,7 +22172,8 @@ export default function MemberPortalPage({
             )}
           </div>
         )}
-        </div>
+        </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Barra flotante compacta de entrenamiento activo encima del dock */}
@@ -21627,13 +22404,15 @@ export default function MemberPortalPage({
         );
       })()}
 
-      {/* Modal Pantalla Completa: Temporizador Pro Independiente */}
+      {/* Modal Pantalla Completa: Temporizador Pro Independiente + Pill Minimizado Spring */}
+      <AnimatePresence>
       {!proTimerOpen && (proTimerEndTs !== null || proStopwatchStartTs !== null || proTimerDoneAlert || (proTimerMode === 'timer' && proTimerPausedMs > 0 && proTimerPausedMs < proTimerTotalSecs * 1000)) && (() => {
         const isT = proTimerMode !== 'stopwatch';
         const isRun = isT ? proTimerEndTs !== null : proStopwatchStartTs !== null;
         const remMs = isT ? (proTimerEndTs !== null ? Math.max(0, proTimerEndTs - proClockNowTs) : Math.max(0, proTimerPausedMs)) : 0;
         const swMs = !isT ? proStopwatchAccumMs + (proStopwatchStartTs !== null ? Math.max(0, proClockNowTs - proStopwatchStartTs) : 0) : 0;
         const secs = isT ? Math.ceil(remMs / 1000) : Math.floor(swMs / 1000);
+        const isPillTension = Boolean(isT && isRun && !proTimerDoneAlert && secs > 0 && secs <= 10);
         const hasRestFloating = (restTimerEndTs !== null || isRestTimerPaused) && activeTimerState?.mode !== 'warmup';
         const pillBottom = isFocusWorkoutMode
           ? (hasRestFloating ? 'calc(env(safe-area-inset-bottom, 0px) + 5.75rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)')
@@ -21641,11 +22420,27 @@ export default function MemberPortalPage({
           ? (hasRestFloating ? 'calc(env(safe-area-inset-bottom, 0px) + 14.5rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 9.25rem)')
           : (hasRestFloating ? 'calc(env(safe-area-inset-bottom, 0px) + 10.75rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 5.5rem)');
         return (
-          <div style={{ bottom: pillBottom }} className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop">
-            <div className={`rounded-2xl px-3.5 py-2 shadow-2xl flex items-center justify-between gap-2 ${proTimerDoneAlert ? 'bh-glass border border-emerald-400/50 bg-emerald-950/85' : 'bh-glass border border-white/15 bg-[#0C0D12]/95'}`}>
+          <motion.div
+            key="pro-timer-mini-pill"
+            initial={{ opacity: 0, y: 18, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 14, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+            style={{ bottom: pillBottom }}
+            className="fixed left-4 right-4 max-w-md mx-auto z-40"
+          >
+            <div
+              className={`bh-glass-panel bh-specular-top rounded-2xl px-3.5 py-2 shadow-2xl flex items-center justify-between gap-2 transition-shadow duration-300 ${
+                proTimerDoneAlert
+                  ? '!border-emerald-400/50 bg-emerald-950/85'
+                  : isPillTension
+                  ? '!border-red-500/75 shadow-[0_0_24px_rgba(239,68,68,0.45)]'
+                  : '!border-white/15'
+              }`}
+            >
               <button type="button" onClick={() => openProTimerModal(false)} className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">
-                <Timer className={`h-4 w-4 shrink-0 ${proTimerDoneAlert ? 'text-emerald-300 animate-bounce' : isRun ? 'text-[var(--bh-accent-bright)] animate-pulse' : 'text-zinc-300'}`} />
-                <span className="font-mono text-base font-black text-white bh-tabular">{formatCountdownMmSs(secs)}</span>
+                <Timer className={`h-4 w-4 shrink-0 ${proTimerDoneAlert ? 'text-emerald-300 animate-bounce' : isPillTension ? 'text-red-400 animate-ping' : isRun ? 'text-[var(--bh-accent-bright)] animate-pulse' : 'text-zinc-300'}`} />
+                <span className={`font-mono text-base font-black bh-tabular ${isPillTension ? 'text-red-200' : 'text-white'}`}>{formatCountdownMmSs(secs)}</span>
                 <span className="text-xs font-bold text-zinc-300 truncate">{isT ? (proTimerActivePresetLabel || 'Temporizador') : 'Cronómetro'}</span>
               </button>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -21659,9 +22454,25 @@ export default function MemberPortalPage({
                 <button type="button" onClick={handleProTimerReset} aria-label="Cerrar temporizador" className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 cursor-pointer"><X className="h-3.5 w-3.5" /></button>
               </div>
             </div>
-          </div>
+          </motion.div>
         );
       })()}
+      </AnimatePresence>
+
+      <WorkoutVictoryCelebrationModal
+        victoryState={workoutVictoryState}
+        onClose={() => setWorkoutVictoryState(null)}
+        canShareWall={!((workoutWallSessions || []).some((s) => {
+          const viewerId = String(member?.id || sessionMemberId || '');
+          return (
+            viewerId &&
+            String(s?.member_id || '') === viewerId &&
+            getMexicoDateString(s?.completed_at) === todayISO &&
+            Boolean(String(s?.photo_url || '').trim())
+          );
+        }))}
+        onShareWall={() => openShareWorkoutComposer()}
+      />
 
       <ProGymTimerModal
         isOpen={proTimerOpen}
@@ -21711,10 +22522,10 @@ export default function MemberPortalPage({
             : []
         }
         initialIndex={0}
+        machinesList={machinesList}
         remoteExercises={remoteExercises}
         remoteExerciseByKey={remoteExerciseByKey}
         activeDayFocusLabel={readOnlyTemplatePreview?.title || ''}
-        accentColor={portalTheme?.brandPrimary || '#38BDF8'}
         resolveDisplayName={resolveExerciseDisplayName}
         resolveAnimationUrl={resolveExerciseAnimationUrl}
         normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
@@ -21740,10 +22551,14 @@ export default function MemberPortalPage({
         exercises={Array.isArray(activeExercises) ? activeExercises : []}
         initialIndex={readOnlyDayIdx}
         onIndexChange={setReadOnlyDayIdx}
+        onSwapExercise={(ex, idx) => {
+          setReadOnlyDayModalOpen(false);
+          handleSwapExercise(ex, idx);
+        }}
+        machinesList={machinesList}
         remoteExercises={remoteExercises}
         remoteExerciseByKey={remoteExerciseByKey}
         activeDayFocusLabel={activeDayPlan?.focusLabel || ''}
-        accentColor={portalTheme?.brandPrimary || '#38BDF8'}
         resolveDisplayName={resolveExerciseDisplayName}
         resolveAnimationUrl={resolveExerciseAnimationUrl}
         normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
@@ -21792,10 +22607,18 @@ export default function MemberPortalPage({
             exercises={singleExercises}
             initialIndex={singleInitialIdx}
             initialPartIndex={readOnlyPreviewPartIdx}
+            onSwapExercise={(ex) => {
+              const realIdx =
+                groupPeers.length >= 2
+                  ? previewListSource.indexOf(ex)
+                  : previewIdx;
+              setReadOnlyPreviewEx(null);
+              handleSwapExercise(ex, realIdx >= 0 ? realIdx : previewIdx);
+            }}
+            machinesList={machinesList}
             remoteExercises={remoteExercises}
             remoteExerciseByKey={remoteExerciseByKey}
             activeDayFocusLabel={activeDayPlan?.focusLabel || ''}
-            accentColor={portalTheme?.brandPrimary || '#38BDF8'}
             resolveDisplayName={resolveExerciseDisplayName}
             resolveAnimationUrl={resolveExerciseAnimationUrl}
             normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
@@ -23340,13 +24163,34 @@ export default function MemberPortalPage({
           Array.isArray(swapRpcAlternatives?.variants) &&
           swapRpcAlternatives.variants.length > 0;
         const normalizedQuery = normalizeText(swapSearchQuery);
+        const outgoingNameNorm = normalizeText(targetPartName || swapPickerState.currentName || '');
+        const outgoingIdNorm = String(
+          swapPickerState.originalExercise?.exerciseId ||
+            swapPickerState.originalExercise?.exercise_id ||
+            swapPickerState.originalExercise?.id ||
+            ''
+        )
+          .trim()
+          .toLowerCase();
         const computedVariants = (() => {
-          if (!hasLiveRpcAlternatives) return localComputedVariants;
+          const rawPool = !hasLiveRpcAlternatives
+            ? localComputedVariants
+            : [...swapRpcAlternatives.variants, ...localComputedVariants];
           const seenVariantKeys = new Set();
           const merged = [];
-          [...swapRpcAlternatives.variants, ...localComputedVariants].forEach((v) => {
-            const nmKey = normalizeText(v?.ejercicio || v?.name || '');
+          rawPool.forEach((v) => {
+            if (!v) return;
+            const rawCandName = String(v?.ejercicio || v?.name || '').trim();
+            const nmKey = normalizeText(rawCandName);
+            const candIdNorm = String(v?.exercise_id ?? v?.exerciseId ?? v?.id ?? '')
+              .trim()
+              .toLowerCase();
             if (!nmKey || seenVariantKeys.has(nmKey)) return;
+            if (outgoingNameNorm && nmKey === outgoingNameNorm) return;
+            if (outgoingIdNorm && candIdNorm && candIdNorm === outgoingIdNorm && !swapPickerState.isBiserie) {
+              return;
+            }
+            if (matchMaintenanceMachine(v, machinesList).matched) return;
             seenVariantKeys.add(nmKey);
             merged.push(v);
           });

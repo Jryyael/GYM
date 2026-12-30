@@ -18,6 +18,7 @@ export default function ExerciseMotionSVG({
   mediaUrl: mediaUrlOverride,
   paused: pausedProp,
   onTogglePause,
+  hideTopBadges = false,
   className = '',
 }) {
   const [internalPaused, setInternalPaused] = useState(false);
@@ -72,14 +73,22 @@ export default function ExerciseMotionSVG({
 
   const rawNameStr = String(exercise?.name || exercise?.ejercicio || '').toLowerCase();
   const isInclinePress = /inclinad/.test(rawNameStr);
+  const isBandMentioned = /\b(banda|bandas|elastica|ligas?)\b/i.test(rawNameStr);
+  const isBodyweightMentioned = /\b(peso corporal|sin peso|sin equipo|con salto)\b/i.test(rawNameStr);
 
   const rawEqText = String(exercise?.equipment_type || '').trim();
   const hasRealEqText =
     Boolean(rawEqText) &&
-    !/^(gimnasio|general|otro|maquina)$/i.test(rawEqText);
+    !/^(gimnasio|general|otro|maquina|maquinas guiadas)$/i.test(rawEqText);
   const eqBadgeLabel =
-    equipmentProp === 'bodyweight'
-      ? 'Peso corporal'
+    equipmentProp === 'band' && isBodyweightMentioned
+      ? 'Banda / Peso corporal'
+      : equipmentProp === 'band'
+      ? 'Banda elástica'
+      : equipmentProp === 'bodyweight'
+      ? isBandMentioned
+        ? 'Banda / Peso corporal'
+        : 'Peso corporal'
       : equipmentProp === 'barbell'
       ? 'Barra'
       : equipmentProp === 'dumbbell'
@@ -113,6 +122,7 @@ export default function ExerciseMotionSVG({
 
       <svg
         viewBox="0 0 220 170"
+        preserveAspectRatio="xMidYMid meet"
         className="relative z-10 w-full h-full"
         aria-hidden="true"
       >
@@ -268,16 +278,21 @@ export default function ExerciseMotionSVG({
             @keyframes bhLegExt { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(-84deg)} }
             @keyframes bhLegCurl { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(-100deg)} }
             @keyframes bhSeatedLegCurl { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(88deg)} }
+            @keyframes bhStandingLegCurl { 0%,100%{transform:rotate(4deg)} 50%{transform:rotate(78deg)} }
 
-            /* Abductor / Aductor sentado en perspectiva 3/4: postura inicial y almohadillas opuestas */
-            @keyframes bhAbductHipL { 0%,100%{transform:rotate(-8deg)} 50%{transform:rotate(38deg)} }
-            @keyframes bhAbductShinL { 0%,100%{transform:rotate(8deg)} 50%{transform:rotate(-32deg)} }
-            @keyframes bhAbductHipR { 0%,100%{transform:rotate(8deg)} 50%{transform:rotate(-36deg)} }
-            @keyframes bhAbductShinR { 0%,100%{transform:rotate(-8deg)} 50%{transform:rotate(30deg)} }
-            @keyframes bhAdductHipL { 0%,100%{transform:rotate(38deg)} 50%{transform:rotate(-7deg)} }
-            @keyframes bhAdductShinL { 0%,100%{transform:rotate(-32deg)} 50%{transform:rotate(7deg)} }
-            @keyframes bhAdductHipR { 0%,100%{transform:rotate(-36deg)} 50%{transform:rotate(7deg)} }
-            @keyframes bhAdductShinR { 0%,100%{transform:rotate(30deg)} 50%{transform:rotate(-7deg)} }
+            /* Abductor / Aductor sentado en vista frontal simétrica (x=110) + flechas direccionales */
+            @keyframes bhAbductHipL { 0%,100%{transform:rotate(2deg)} 50%{transform:rotate(36deg)} }
+            @keyframes bhAbductShinL { 0%,100%{transform:rotate(-2deg)} 50%{transform:rotate(-28deg)} }
+            @keyframes bhAbductHipR { 0%,100%{transform:rotate(-2deg)} 50%{transform:rotate(-36deg)} }
+            @keyframes bhAbductShinR { 0%,100%{transform:rotate(2deg)} 50%{transform:rotate(28deg)} }
+            @keyframes bhAdductHipL { 0%,100%{transform:rotate(36deg)} 50%{transform:rotate(1deg)} }
+            @keyframes bhAdductShinL { 0%,100%{transform:rotate(-28deg)} 50%{transform:rotate(-1deg)} }
+            @keyframes bhAdductHipR { 0%,100%{transform:rotate(-36deg)} 50%{transform:rotate(-1deg)} }
+            @keyframes bhAdductShinR { 0%,100%{transform:rotate(28deg)} 50%{transform:rotate(1deg)} }
+            @keyframes bhArrowOutL { 0%,100%{transform:translateX(2px);opacity:0.45} 50%{transform:translateX(-11px);opacity:1} }
+            @keyframes bhArrowOutR { 0%,100%{transform:translateX(-2px);opacity:0.45} 50%{transform:translateX(11px);opacity:1} }
+            @keyframes bhArrowInL { 0%,100%{transform:translateX(-10px);opacity:0.45} 50%{transform:translateX(2px);opacity:1} }
+            @keyframes bhArrowInR { 0%,100%{transform:translateX(10px);opacity:0.45} 50%{transform:translateX(-2px);opacity:1} }
             @keyframes bhStandingAbduct { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(32deg)} }
 
             @keyframes bhCalfRise { 0%,100%{transform:translate(0,0)} 50%{transform:translate(0,-12px)} }
@@ -294,21 +309,23 @@ export default function ExerciseMotionSVG({
         {/* Piso sutil de referencia */}
         <line x1="20" y1="150" x2="200" y2="150" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
 
-        {renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress)}
+        {renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress, rawNameStr)}
       </svg>
 
       {/* Badges discretos: Zona muscular + equipo + ritmo */}
-      <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2">
-        <span
-          className="rounded-full border bg-black/55 backdrop-blur-sm px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white"
-          style={{ borderColor: 'color-mix(in srgb, var(--bh-accent, #ef4444) 55%, transparent)' }}
-        >
-          {activeZone}
-        </span>
-        <span className="rounded-full border border-white/10 bg-black/55 backdrop-blur-sm px-2 py-0.5 text-[9px] font-semibold text-zinc-300">
-          {eqBadgeLabel}
-        </span>
-      </div>
+      {!hideTopBadges && (
+        <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2">
+          <span
+            className="rounded-full border bg-black/55 backdrop-blur-sm px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white"
+            style={{ borderColor: 'color-mix(in srgb, var(--bh-accent, #ef4444) 55%, transparent)' }}
+          >
+            {activeZone}
+          </span>
+          <span className="rounded-full border border-white/10 bg-black/55 backdrop-blur-sm px-2 py-0.5 text-[9px] font-semibold text-zinc-300">
+            {eqBadgeLabel}
+          </span>
+        </div>
+      )}
 
       <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2">
         <span className="rounded-full border border-white/10 bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300">
@@ -341,7 +358,7 @@ function JointDot({ cx, cy, r = 3.2 }) {
 }
 
 function renderPropBar(x1, y1, x2, y2, equipmentProp) {
-  if (equipmentProp === 'bodyweight') return null;
+  if (equipmentProp === 'bodyweight' || equipmentProp === 'band') return null;
   if (equipmentProp === 'dumbbell') {
     return (
       <g>
@@ -359,7 +376,7 @@ function renderPropBar(x1, y1, x2, y2, equipmentProp) {
   );
 }
 
-function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress = false) {
+function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress = false, rawNameStr = '') {
   switch (archetype) {
     case 'bench_press':
       if (equipmentProp === 'machine') {
@@ -774,7 +791,9 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
         </g>
       );
 
-    case 'squat':
+    case 'squat': {
+      const isFreeBodySquat = equipmentProp === 'bodyweight' || equipmentProp === 'band';
+      const isDumbbellSquat = equipmentProp === 'dumbbell';
       return (
         <g>
           {/* Pie fijo apoyado en suelo */}
@@ -793,9 +812,24 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
               <g className="bh-m" style={{ ...animStyle, animationName: 'bhSquatTorso', transformOrigin: '106px 78px' }}>
                 <line x1="106" y1="78" x2="112" y2="42" stroke={BONE} strokeWidth="10" strokeLinecap="round" />
                 <circle cx="114" cy="30" r="8" fill={BONE} />
-                <line x1="111" y1="47" x2="122" y2="57" stroke={BONE} strokeWidth="4.8" strokeLinecap="round" />
-                <line x1="122" y1="57" x2="118" y2="44" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
-                {renderPropBar(92, 43, 126, 43, equipmentProp === 'machine' ? 'barbell' : equipmentProp)}
+                {isFreeBodySquat ? (
+                  <>
+                    {/* Brazos libres al frente para equilibrio en sentadilla/zancada sin peso o salto */}
+                    <line x1="111" y1="47" x2="128" y2="52" stroke={BONE} strokeWidth="4.8" strokeLinecap="round" />
+                    <line x1="128" y1="52" x2="140" y2="49" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
+                  </>
+                ) : isDumbbellSquat ? (
+                  <>
+                    <line x1="111" y1="47" x2="114" y2="66" stroke={BONE} strokeWidth="4.8" strokeLinecap="round" />
+                    <rect x="109" y="64" width="10" height="10" rx="2.5" fill={PROP_FILL} stroke={JOINT} strokeWidth="0.9" />
+                  </>
+                ) : (
+                  <>
+                    <line x1="111" y1="47" x2="122" y2="57" stroke={BONE} strokeWidth="4.8" strokeLinecap="round" />
+                    <line x1="122" y1="57" x2="118" y2="44" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
+                    {renderPropBar(92, 43, 126, 43, equipmentProp === 'machine' ? 'barbell' : equipmentProp)}
+                  </>
+                )}
                 <JointDot cx={111} cy={47} r={2.8} />
               </g>
               <JointDot cx={106} cy={78} />
@@ -805,6 +839,7 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
           <JointDot cx={112} cy={148} />
         </g>
       );
+    }
 
     case 'leg_press':
       return (
@@ -910,13 +945,24 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
         </g>
       );
 
-    case 'hip_thrust':
+    case 'hip_thrust': {
+      const isMachineThrust = equipmentProp === 'machine';
+      const isNoLoadThrust = equipmentProp === 'bodyweight' || equipmentProp === 'band';
       return (
         <g>
-          {/* Banco apoyo dorsal */}
+          {/* Plataforma + estructura de máquina de glúteo/pelvis cuando aplica */}
+          {isMachineThrust && (
+            <g>
+              <line x1="28" y1="148" x2="182" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="50" y1="88" x2="50" y2="148" stroke={BENCH_STROKE} strokeWidth="4" />
+              <rect x="148" y="136" width="26" height="12" rx="2.5" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+              <line x1="138" y1="68" x2="138" y2="148" stroke={BENCH_STROKE} strokeWidth="4" />
+            </g>
+          )}
+          {/* Banco / respaldo apoyo dorsal */}
           <rect x="34" y="96" width="38" height="54" rx="5" fill={BENCH_FILL} stroke={BENCH_STROKE} />
           <rect x="34" y="92" width="40" height="7" rx="3" fill="#3f3f46" />
-          {/* Pantorrilla y pie fijos en el suelo */}
+          {/* Pantorrilla y pie fijos en el suelo/plataforma */}
           <line x1="143" y1="100" x2="152" y2="148" stroke={BONE} strokeWidth="7" strokeLinecap="round" />
           <line x1="148" y1="148" x2="168" y2="148" stroke={BONE} strokeWidth="5.5" strokeLinecap="round" />
           {/* Pivote dorsal apoyado en el borde del banco (70,94) */}
@@ -932,14 +978,25 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
             <g className="bh-m" style={{ ...animStyle, animationName: 'bhThrustThigh', transformOrigin: '108px 94px' }}>
               <line x1="108" y1="94" x2="143" y2="100" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
             </g>
-            {/* Barra con discos sobre la cadera */}
-            <circle cx="108" cy="84" r="9.5" fill="#27272a" stroke={PROP_FILL} strokeWidth="2.4" />
-            <circle cx="108" cy="84" r="3" fill="#fafafa" />
+            {/* Carga según modalidad: máquina guiada (cinturón/brazo) vs barra con discos vs libre */}
+            {isMachineThrust ? (
+              <>
+                <rect x="97" y="88" width="22" height="10" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+                <line x1="112" y1="92" x2="138" y2="74" stroke={BENCH_STROKE} strokeWidth="3.2" strokeLinecap="round" />
+                <circle cx="138" cy="74" r="7.5" fill="#27272a" stroke={PROP_FILL} strokeWidth="2.2" />
+              </>
+            ) : !isNoLoadThrust ? (
+              <>
+                <circle cx="108" cy="84" r="9.5" fill="#27272a" stroke={PROP_FILL} strokeWidth="2.4" />
+                <circle cx="108" cy="84" r="3" fill="#fafafa" />
+              </>
+            ) : null}
             <JointDot cx={108} cy={94} />
           </g>
           <JointDot cx={143} cy={100} />
         </g>
       );
+    }
 
     case 'leg_extension':
       return (
@@ -1038,6 +1095,42 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
         </g>
       );
 
+    case 'standing_leg_curl':
+      return (
+        <g>
+          {/* Estructura máquina curl femoral DE PIE: base, soporte frontal + almohadilla anterior de muslo */}
+          <line x1="56" y1="148" x2="162" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+          <rect x="142" y="34" width="16" height="114" rx="3" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          <line x1="126" y1="62" x2="142" y2="62" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="126" y1="62" x2="126" y2="148" stroke={BENCH_STROKE} strokeWidth="4" />
+          {/* Almohadilla frontal contra la que apoya el muslo */}
+          <rect x="106" y="84" width="16" height="12" rx="4" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          {/* Atleta DE PIE erguido sujetando agarres frontales */}
+          <circle cx="104" cy="34" r="8" fill={BONE} />
+          <line x1="103" y1="45" x2="103" y2="82" stroke={BONE} strokeWidth="10" strokeLinecap="round" />
+          <line x1="105" y1="52" x2="128" y2="62" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+          <JointDot cx={128} cy={62} r={2.3} />
+          {/* Pierna de apoyo firme en el suelo */}
+          <line x1="106" y1="82" x2="109" y2="148" stroke="#a1a1aa" strokeWidth="6.5" strokeLinecap="round" />
+          <line x1="107" y1="148" x2="121" y2="148" stroke="#a1a1aa" strokeWidth="4.8" strokeLinecap="round" />
+          {/* Muslo activo vertical */}
+          <line x1="99" y1="82" x2="99" y2="106" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
+          <ActiveTarget>
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
+              <ellipse cx="94" cy="94" rx="4.5" ry="11" />
+            </g>
+          </ActiveTarget>
+          {/* Pierna activa flexionando el talón hacia atrás y arriba */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhStandingLegCurl', transformOrigin: '99px 106px' }}>
+            <line x1="99" y1="106" x2="99" y2="144" stroke={BONE} strokeWidth="7" strokeLinecap="round" />
+            <line x1="99" y1="144" x2="108" y2="144" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+            <circle cx="92" cy="136" r="5" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+          </g>
+          <JointDot cx={99} cy={82} />
+          <JointDot cx={99} cy={106} />
+        </g>
+      );
+
     case 'hip_abduction':
       if (equipmentProp === 'cable') {
         return (
@@ -1061,133 +1154,164 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
           </g>
         );
       }
+      if (equipmentProp === 'bodyweight' || equipmentProp === 'band') {
+        const showElasticBand = equipmentProp === 'band' || /\b(banda|elastica|liga)\b/i.test(rawNameStr);
+        return (
+          <g>
+            {/* Abducción lateral de pie con banda elástica o peso corporal (SIN máquina guiada) */}
+            <circle cx="108" cy="34" r="8.5" fill={BONE} />
+            <rect x="98" y="46" width="20" height="46" rx="8" fill={BONE} />
+            <line x1="98" y1="54" x2="86" y2="82" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+            <line x1="118" y1="54" x2="128" y2="82" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+            {/* Pierna de apoyo firme */}
+            <line x1="103" y1="92" x2="101" y2="148" stroke={BONE} strokeWidth="7" strokeLinecap="round" />
+            <line x1="96" y1="148" x2="107" y2="148" stroke={BONE} strokeWidth="4.8" strokeLinecap="round" />
+            <ActiveTarget>
+              <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
+                <ellipse cx="119" cy="94" rx="7" ry="6" />
+              </g>
+            </ActiveTarget>
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhStandingAbduct', transformOrigin: '114px 92px' }}>
+              <line x1="114" y1="92" x2="119" y2="145" stroke={BONE} strokeWidth="7" strokeLinecap="round" />
+              {showElasticBand && (
+                <rect x="113" y="132" width="10" height="5" rx="2" fill="var(--bh-accent, #ef4444)" />
+              )}
+            </g>
+            {showElasticBand && (
+              <line x1="101" y1="135" x2="119" y2="135" stroke="var(--bh-accent, #ef4444)" strokeWidth="2.6" strokeDasharray="3 2" strokeLinecap="round" />
+            )}
+            <JointDot cx={114} cy={92} />
+          </g>
+        );
+      }
       return (
         <g>
-          {/* Máquina Abductor en perspectiva 3/4 sentado: respaldo inclinado, asiento, torre de placas frontal y apoyapiés */}
-          <line x1="46" y1="148" x2="176" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
-          {/* Torre de placas frontal */}
-          <rect x="150" y="34" width="20" height="114" rx="3" fill={BENCH_FILL} stroke={BENCH_STROKE} />
-          <line x1="154" y1="48" x2="166" y2="48" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="56" x2="166" y2="56" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="64" x2="166" y2="64" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="72" x2="166" y2="72" stroke="var(--bh-accent, #ef4444)" strokeWidth="2.4" />
-          <line x1="154" y1="80" x2="166" y2="80" stroke="#52525b" strokeWidth="2" />
-          <circle cx="156" cy="40" r="3.5" fill={PROP_FILL} stroke={JOINT} strokeWidth="0.9" />
-          {/* Cable + barra conectora al mecanismo */}
-          <line x1="112" y1="138" x2="152" y2="138" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-          {/* Pedestal y asiento 3/4 + respaldo inclinado */}
-          <line x1="88" y1="100" x2="88" y2="148" stroke={BENCH_STROKE} strokeWidth="4.5" />
-          <rect x="56" y="42" width="16" height="54" rx="5" transform="rotate(-14 64 90)" fill={BENCH_FILL} stroke={BENCH_STROKE} />
-          <path d="M 64 88 L 116 86 L 122 98 L 66 100 Z" fill={BENCH_FILL} stroke={BENCH_STROKE} strokeLinejoin="round" />
-          {/* Apoyapiés frontales en 3/4 */}
-          <line x1="78" y1="142" x2="132" y2="142" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-          <rect x="86" y="139" width="12" height="4" rx="1.5" fill={PROP_FILL} />
-          <rect x="116" y="139" width="12" height="4" rx="1.5" fill={PROP_FILL} />
-          {/* Atleta sentado en ángulo 3/4 sujetando manerales */}
-          <circle cx="67" cy="37" r="8" fill={BONE} />
-          <path d="M 64 49 L 80 91" stroke={BONE} strokeWidth="13" strokeLinecap="round" />
-          <line x1="66" y1="60" x2="68" y2="90" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
-          <line x1="75" y1="58" x2="90" y2="88" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
-          <JointDot cx={68} cy={90} r={2.3} />
-          <JointDot cx={90} cy={88} r={2.3} />
-          {/* Glúteo medio / cadera lateral iluminado al abrir */}
+          {/* Máquina ABDUCTOR vista FRONTAL simétrica: cojines EXTERNOS y apertura hacia afuera (←  →) */}
+          <line x1="56" y1="148" x2="164" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="110" y1="100" x2="110" y2="148" stroke={BENCH_STROKE} strokeWidth="4.5" />
+          {/* Respaldo detrás del atleta + asiento frontal */}
+          <rect x="89" y="34" width="42" height="54" rx="8" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          <rect x="78" y="88" width="64" height="12" rx="4" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          {/* Agarraderas laterales */}
+          <line x1="78" y1="90" x2="68" y2="82" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
+          <line x1="142" y1="90" x2="152" y2="82" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
+          {/* Atleta sentado mirando al frente */}
+          <circle cx="110" cy="24" r="8" fill={BONE} />
+          <rect x="95" y="35" width="30" height="47" rx="10" fill={BONE} />
+          <line x1="95" y1="43" x2="77" y2="66" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+          <line x1="77" y1="66" x2="70" y2="82" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          <line x1="125" y1="43" x2="143" y2="66" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+          <line x1="143" y1="66" x2="150" y2="82" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          <JointDot cx={70} cy={82} r={2.3} />
+          <JointDot cx={150} cy={82} r={2.3} />
+          {/* Glúteo medio / cara externa de cadera iluminada */}
           <ActiveTarget>
             <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
-              <ellipse cx="75" cy="89" rx="6.5" ry="7.5" transform="rotate(-12 75 89)" />
-              <ellipse cx="109" cy="91" rx="6.5" ry="7.5" transform="rotate(10 109 91)" />
+              <ellipse cx="89" cy="85" rx="6.5" ry="7.5" />
+              <ellipse cx="131" cy="85" rx="6.5" ry="7.5" />
             </g>
           </ActiveTarget>
-          {/* Pierna izquierda (trasera 3/4): arranca junta al centro y ABRE hacia afuera con cojín POR FUERA */}
-          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductHipL', transformOrigin: '84px 93px' }}>
-            <line x1="84" y1="93" x2="92" y2="117" stroke={BONE} strokeWidth="7.8" strokeLinecap="round" />
-            {/* Palanca mecánica + almohadilla exterior visible por FUERA del muslo */}
-            <line x1="82" y1="93" x2="84" y2="111" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-            <rect x="78" y="102" width="7.5" height="14" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
-            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductShinL', transformOrigin: '92px 117px' }}>
-              <line x1="92" y1="117" x2="92" y2="142" stroke={BONE} strokeWidth="6.4" strokeLinecap="round" />
-              <line x1="90" y1="142" x2="99" y2="142" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          {/* Pierna izquierda frontal: inicia junta al centro y ABRE hacia la izquierda con pad EXTERNO */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductHipL', transformOrigin: '97px 86px' }}>
+            <line x1="97" y1="86" x2="96" y2="122" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
+            {/* Pad por FUERA del muslo/rodilla izquierda */}
+            <line x1="91" y1="112" x2="86" y2="112" stroke={BENCH_STROKE} strokeWidth="2.8" />
+            <rect x="82" y="102" width="6.5" height="17" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductShinL', transformOrigin: '96px 122px' }}>
+              <line x1="96" y1="122" x2="95" y2="144" stroke={BONE} strokeWidth="6.8" strokeLinecap="round" />
+              <rect x="89" y="143" width="12" height="4.5" rx="1.8" fill={PROP_FILL} />
             </g>
-            <JointDot cx={92} cy={117} r={2.6} />
+            <JointDot cx={96} cy={122} r={2.7} />
           </g>
-          {/* Pierna derecha (frontal 3/4): arranca junta al centro y ABRE ampliamente hacia afuera con cojín POR FUERA */}
-          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductHipR', transformOrigin: '104px 95px' }}>
-            <line x1="104" y1="95" x2="114" y2="118" stroke={BONE} strokeWidth="8.2" strokeLinecap="round" />
-            {/* Palanca mecánica + almohadilla exterior visible por FUERA del muslo */}
-            <line x1="112" y1="95" x2="121" y2="112" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-            <rect x="116" y="102" width="7.5" height="14" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
-            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductShinR', transformOrigin: '114px 118px' }}>
-              <line x1="114" y1="118" x2="114" y2="143" stroke={BONE} strokeWidth="6.6" strokeLinecap="round" />
-              <line x1="112" y1="143" x2="122" y2="143" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
+          {/* Pierna derecha frontal: inicia junta al centro y ABRE hacia la derecha con pad EXTERNO */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductHipR', transformOrigin: '123px 86px' }}>
+            <line x1="123" y1="86" x2="124" y2="122" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
+            {/* Pad por FUERA del muslo/rodilla derecha */}
+            <line x1="129" y1="112" x2="134" y2="112" stroke={BENCH_STROKE} strokeWidth="2.8" />
+            <rect x="131.5" y="102" width="6.5" height="17" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAbductShinR', transformOrigin: '124px 122px' }}>
+              <line x1="124" y1="122" x2="125" y2="144" stroke={BONE} strokeWidth="6.8" strokeLinecap="round" />
+              <rect x="119" y="143" width="12" height="4.5" rx="1.8" fill={PROP_FILL} />
             </g>
-            <JointDot cx={114} cy={118} r={2.7} />
+            <JointDot cx={124} cy={122} r={2.7} />
           </g>
-          <JointDot cx={84} cy={93} />
-          <JointDot cx={104} cy={95} />
+          <JointDot cx={97} cy={86} />
+          <JointDot cx={123} cy={86} />
+          {/* 2 flechas nítidas animadas apuntando hacia AFUERA (←  →) en color de skin */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowOutL' }} filter="url(#bhMotionGlow)">
+            <line x1="74" y1="112" x2="54" y2="112" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="48,112 57,106.5 57,117.5" fill="var(--bh-accent, #ef4444)" />
+          </g>
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowOutR' }} filter="url(#bhMotionGlow)">
+            <line x1="146" y1="112" x2="166" y2="112" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="172,112 163,106.5 163,117.5" fill="var(--bh-accent, #ef4444)" />
+          </g>
         </g>
       );
 
     case 'hip_adduction':
       return (
         <g>
-          {/* Máquina Aductor en perspectiva 3/4 sentado: piernas abiertas en V -> cierran apretando al centro */}
-          <line x1="46" y1="148" x2="176" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
-          {/* Torre de placas frontal */}
-          <rect x="150" y="34" width="20" height="114" rx="3" fill={BENCH_FILL} stroke={BENCH_STROKE} />
-          <line x1="154" y1="48" x2="166" y2="48" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="56" x2="166" y2="56" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="64" x2="166" y2="64" stroke="#52525b" strokeWidth="2" />
-          <line x1="154" y1="72" x2="166" y2="72" stroke="var(--bh-accent, #ef4444)" strokeWidth="2.4" />
-          <line x1="154" y1="80" x2="166" y2="80" stroke="#52525b" strokeWidth="2" />
-          <circle cx="156" cy="40" r="3.5" fill={PROP_FILL} stroke={JOINT} strokeWidth="0.9" />
-          {/* Barra y poste del pivote central */}
-          <line x1="112" y1="138" x2="152" y2="138" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-          <line x1="88" y1="100" x2="88" y2="148" stroke={BENCH_STROKE} strokeWidth="4.5" />
-          <rect x="56" y="42" width="16" height="54" rx="5" transform="rotate(-14 64 90)" fill={BENCH_FILL} stroke={BENCH_STROKE} />
-          <path d="M 64 88 L 116 86 L 122 98 L 66 100 Z" fill={BENCH_FILL} stroke={BENCH_STROKE} strokeLinejoin="round" />
-          {/* Apoyapiés amplios en 3/4 */}
-          <line x1="72" y1="142" x2="138" y2="142" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
-          <rect x="76" y="139" width="12" height="4" rx="1.5" fill={PROP_FILL} />
-          <rect x="122" y="139" width="12" height="4" rx="1.5" fill={PROP_FILL} />
-          {/* Atleta sentado en ángulo 3/4 sujetando manerales */}
-          <circle cx="67" cy="37" r="8" fill={BONE} />
-          <path d="M 64 49 L 80 91" stroke={BONE} strokeWidth="13" strokeLinecap="round" />
-          <line x1="66" y1="60" x2="68" y2="90" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
-          <line x1="75" y1="58" x2="90" y2="88" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
-          <JointDot cx={68} cy={90} r={2.3} />
-          <JointDot cx={90} cy={88} r={2.3} />
-          {/* Aductores (cara interna entre ambos muslos) iluminados al cerrar al centro */}
+          {/* Máquina ADUCTOR vista FRONTAL simétrica: cojines INTERNOS y cierre hacia adentro (→  ←) */}
+          <line x1="56" y1="148" x2="164" y2="148" stroke={BENCH_STROKE} strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="110" y1="100" x2="110" y2="148" stroke={BENCH_STROKE} strokeWidth="4.5" />
+          {/* Respaldo detrás del atleta + asiento frontal */}
+          <rect x="89" y="34" width="42" height="54" rx="8" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          <rect x="78" y="88" width="64" height="12" rx="4" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          {/* Agarraderas laterales */}
+          <line x1="78" y1="90" x2="68" y2="82" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
+          <line x1="142" y1="90" x2="152" y2="82" stroke={BENCH_STROKE} strokeWidth="3" strokeLinecap="round" />
+          {/* Atleta sentado mirando al frente */}
+          <circle cx="110" cy="24" r="8" fill={BONE} />
+          <rect x="95" y="35" width="30" height="47" rx="10" fill={BONE} />
+          <line x1="95" y1="43" x2="77" y2="66" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+          <line x1="77" y1="66" x2="70" y2="82" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          <line x1="125" y1="43" x2="143" y2="66" stroke={BONE} strokeWidth="4.6" strokeLinecap="round" />
+          <line x1="143" y1="66" x2="150" y2="82" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          <JointDot cx={70} cy={82} r={2.3} />
+          <JointDot cx={150} cy={82} r={2.3} />
+          {/* Cara interna de ambos muslos (aductores) iluminada al cerrar apretando */}
           <ActiveTarget>
             <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
-              <ellipse cx="94" cy="104" rx="4.2" ry="9" transform="rotate(-14 94 104)" />
-              <ellipse cx="104" cy="105" rx="4.2" ry="9" transform="rotate(14 104 105)" />
+              <ellipse cx="101" cy="103" rx="4.5" ry="10.5" transform="rotate(-12 101 103)" />
+              <ellipse cx="119" cy="103" rx="4.5" ry="10.5" transform="rotate(12 119 103)" />
             </g>
           </ActiveTarget>
-          {/* Pierna izquierda (trasera 3/4): arranca ABIERTA en V y CIERRA al centro con cojín POR DENTRO */}
-          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductHipL', transformOrigin: '84px 93px' }}>
-            <line x1="84" y1="93" x2="92" y2="117" stroke={BONE} strokeWidth="7.8" strokeLinecap="round" />
-            {/* Cojín interno entre ambos muslos */}
-            <line x1="90" y1="95" x2="96" y2="110" stroke={BENCH_STROKE} strokeWidth="2.8" strokeLinecap="round" />
-            <rect x="93" y="102" width="7" height="14" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
-            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductShinL', transformOrigin: '92px 117px' }}>
-              <line x1="92" y1="117" x2="92" y2="142" stroke={BONE} strokeWidth="6.4" strokeLinecap="round" />
-              <line x1="90" y1="142" x2="99" y2="142" stroke={BONE} strokeWidth="4.4" strokeLinecap="round" />
+          {/* Pierna izquierda frontal: inicia ABIERTA y CIERRA al centro con pad INTERNO */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductHipL', transformOrigin: '97px 86px' }}>
+            <line x1="97" y1="86" x2="96" y2="122" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
+            {/* Pad por DENTRO del muslo/rodilla izquierda */}
+            <line x1="100" y1="112" x2="104" y2="112" stroke={BENCH_STROKE} strokeWidth="2.8" />
+            <rect x="102" y="102" width="6.5" height="17" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductShinL', transformOrigin: '96px 122px' }}>
+              <line x1="96" y1="122" x2="95" y2="144" stroke={BONE} strokeWidth="6.8" strokeLinecap="round" />
+              <rect x="89" y="143" width="12" height="4.5" rx="1.8" fill={PROP_FILL} />
             </g>
-            <JointDot cx={92} cy={117} r={2.6} />
+            <JointDot cx={96} cy={122} r={2.7} />
           </g>
-          {/* Pierna derecha (frontal 3/4): arranca ABIERTA en V y CIERRA al centro con cojín POR DENTRO */}
-          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductHipR', transformOrigin: '104px 95px' }}>
-            <line x1="104" y1="95" x2="114" y2="118" stroke={BONE} strokeWidth="8.2" strokeLinecap="round" />
-            {/* Cojín interno entre ambos muslos */}
-            <line x1="102" y1="96" x2="104" y2="111" stroke={BENCH_STROKE} strokeWidth="2.8" strokeLinecap="round" />
-            <rect x="100" y="102" width="7" height="14" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
-            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductShinR', transformOrigin: '114px 118px' }}>
-              <line x1="114" y1="118" x2="114" y2="143" stroke={BONE} strokeWidth="6.6" strokeLinecap="round" />
-              <line x1="112" y1="143" x2="122" y2="143" stroke={BONE} strokeWidth="4.5" strokeLinecap="round" />
+          {/* Pierna derecha frontal: inicia ABIERTA y CIERRA al centro con pad INTERNO */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductHipR', transformOrigin: '123px 86px' }}>
+            <line x1="123" y1="86" x2="124" y2="122" stroke={BONE} strokeWidth="8.5" strokeLinecap="round" />
+            {/* Pad por DENTRO del muslo/rodilla derecha */}
+            <line x1="116" y1="112" x2="120" y2="112" stroke={BENCH_STROKE} strokeWidth="2.8" />
+            <rect x="111.5" y="102" width="6.5" height="17" rx="3" fill={PROP_FILL} stroke={JOINT} strokeWidth="1" />
+            <g className="bh-m" style={{ ...animStyle, animationName: 'bhAdductShinR', transformOrigin: '124px 122px' }}>
+              <line x1="124" y1="122" x2="125" y2="144" stroke={BONE} strokeWidth="6.8" strokeLinecap="round" />
+              <rect x="119" y="143" width="12" height="4.5" rx="1.8" fill={PROP_FILL} />
             </g>
-            <JointDot cx={114} cy={118} r={2.7} />
+            <JointDot cx={124} cy={122} r={2.7} />
           </g>
-          <JointDot cx={84} cy={93} />
-          <JointDot cx={104} cy={95} />
+          <JointDot cx={97} cy={86} />
+          <JointDot cx={123} cy={86} />
+          {/* 2 flechas nítidas animadas apuntando hacia ADENTRO (→  ←) en color de skin */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowInL' }} filter="url(#bhMotionGlow)">
+            <line x1="52" y1="114" x2="72" y2="114" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="78,114 69,108.5 69,119.5" fill="var(--bh-accent, #ef4444)" />
+          </g>
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowInR' }} filter="url(#bhMotionGlow)">
+            <line x1="168" y1="114" x2="148" y2="114" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="142,114 151,108.5 151,119.5" fill="var(--bh-accent, #ef4444)" />
+          </g>
         </g>
       );
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   Check,
@@ -82,8 +83,6 @@ export default function ProGymTimerModal({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const isTimerMode = mode !== 'stopwatch';
   const isRunning = isTimerMode ? endTs !== null : stopwatchStartTs !== null;
   const remainingMs = isTimerMode
@@ -119,12 +118,20 @@ export default function ProGymTimerModal({
       : Math.max(0, Math.min(1, remainingMs / totalTargetMs))
     : (stopwatchMs % 60000) / 60000;
 
+  const isTensionZone = Boolean(
+    isTimerMode && isRunning && !doneAlert && runningSeconds > 0 && runningSeconds <= 10
+  );
+
   const svgSize = 236;
   const strokeWidth = 10;
   const radius = (svgSize - strokeWidth * 2) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progressRatio);
-  const ringStroke = doneAlert ? '#10B981' : 'var(--bh-accent, #DC2626)';
+  const ringStroke = doneAlert
+    ? '#10B981'
+    : isTensionZone
+    ? '#EF4444'
+    : 'var(--bh-accent, #DC2626)';
 
   const iosDevice = isLikelyIosDevice();
   const vibSupported = supportsVibration();
@@ -146,16 +153,22 @@ export default function ProGymTimerModal({
   };
 
   const modalContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Temporizador"
-      className="fixed inset-0 z-[120] bg-[#060609]/98 backdrop-blur-2xl flex flex-col text-white animate-[bhSlideInRightFar_140ms_cubic-bezier(0.22,1,0.3,1)_both]"
-      style={{
-        paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
-        paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-      }}
-    >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Temporizador"
+          initial={{ opacity: 0, y: 36, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 32, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+          className="fixed inset-0 z-[120] bg-[#060609]/98 backdrop-blur-2xl flex flex-col text-white"
+          style={{
+            paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+          }}
+        >
       <div className="max-w-md w-full mx-auto flex-1 flex flex-col overflow-y-auto px-5 py-2 space-y-5">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 shrink-0">
@@ -240,11 +253,37 @@ export default function ProGymTimerModal({
               )}
 
               <div className="relative flex items-center justify-center">
+                {/* Halo pulsante de tensión cuando <= 10s o pulso calmado mientras corre */}
+                <motion.div
+                  aria-hidden="true"
+                  animate={
+                    doneAlert
+                      ? { scale: [0.96, 1.05, 0.96], opacity: [0.3, 0.6, 0.3] }
+                      : isTensionZone
+                      ? { scale: [0.95, 1.09, 0.95], opacity: [0.38, 0.9, 0.38] }
+                      : isRunning
+                      ? { scale: [0.98, 1.03, 0.98], opacity: [0.18, 0.36, 0.18] }
+                      : { scale: 1, opacity: 0.12 }
+                  }
+                  transition={{
+                    duration: isTensionZone ? 0.72 : 2.5,
+                    repeat: isRunning || doneAlert ? Infinity : 0,
+                    ease: 'easeInOut',
+                  }}
+                  className="pointer-events-none absolute -inset-4 rounded-full"
+                  style={{
+                    background: doneAlert
+                      ? 'radial-gradient(circle, rgba(16, 185, 129, 0.32) 0%, transparent 70%)'
+                      : isTensionZone
+                      ? 'radial-gradient(circle, rgba(239, 68, 68, 0.45) 0%, rgba(220, 38, 38, 0.15) 45%, transparent 72%)'
+                      : 'radial-gradient(circle, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.28) 0%, transparent 70%)',
+                  }}
+                />
                 <svg
                   width={svgSize}
                   height={svgSize}
                   viewBox={`0 0 ${svgSize} ${svgSize}`}
-                  className="-rotate-90 drop-shadow-[0_0_24px_rgba(0,0,0,0.65)]"
+                  className="relative -rotate-90 drop-shadow-[0_0_24px_rgba(0,0,0,0.65)]"
                 >
                   <circle
                     cx={svgSize / 2}
@@ -254,7 +293,7 @@ export default function ProGymTimerModal({
                     stroke="rgba(255,255,255,0.08)"
                     strokeWidth={strokeWidth}
                   />
-                  <circle
+                  <motion.circle
                     cx={svgSize / 2}
                     cy={svgSize / 2}
                     r={radius}
@@ -263,19 +302,30 @@ export default function ProGymTimerModal({
                     strokeWidth={strokeWidth}
                     strokeLinecap="round"
                     strokeDasharray={circumference}
-                    strokeDashoffset={dashOffset}
-                    style={{ transition: 'stroke-dashoffset 0.2s linear, stroke 0.25s ease' }}
+                    animate={{ strokeDashoffset: dashOffset }}
+                    transition={{ duration: 0.22, ease: 'linear' }}
+                    style={{
+                      filter: isTensionZone
+                        ? 'drop-shadow(0 0 12px rgba(239, 68, 68, 0.85))'
+                        : doneAlert
+                        ? 'drop-shadow(0 0 10px rgba(16, 185, 129, 0.7))'
+                        : undefined,
+                    }}
                   />
                 </svg>
 
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span
+                  <motion.span
+                    animate={isTensionZone ? { scale: [1, 1.05, 1] } : { scale: 1 }}
+                    transition={
+                      isTensionZone ? { duration: 0.72, repeat: Infinity, ease: 'easeInOut' } : undefined
+                    }
                     className={`font-mono text-5xl sm:text-6xl font-black tracking-tight bh-tabular ${
-                      doneAlert ? 'text-emerald-300' : 'text-white'
+                      doneAlert ? 'text-emerald-300' : isTensionZone ? 'text-red-200' : 'text-white'
                     }`}
                   >
                     {formatMmSs(runningSeconds)}
-                  </span>
+                  </motion.span>
                   <span
                     className={`mt-1.5 text-xs font-bold uppercase tracking-wider ${
                       doneAlert
@@ -420,7 +470,7 @@ export default function ProGymTimerModal({
             </div>
 
             {/* Display gigante editable + ajuste fino (-15s / +15s) */}
-            <div className="bh-glass rounded-[28px] p-5 text-center space-y-4">
+            <div className="bh-glass-panel bh-specular-top rounded-[28px] p-5 text-center space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -492,7 +542,7 @@ export default function ProGymTimerModal({
             </div>
 
             {/* Barra compacta de Etiqueta + Sonido */}
-            <div className="bh-glass rounded-2xl px-3.5 py-2.5 space-y-2.5">
+            <div className="bh-glass-panel bh-specular-top rounded-2xl px-3.5 py-2.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -684,7 +734,9 @@ export default function ProGymTimerModal({
           </div>
         )}
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
