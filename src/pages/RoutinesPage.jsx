@@ -54,7 +54,10 @@ import {
 import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
 import { deleteMemberRoutineInCloud } from '../services/syncEngine';
-import { parseRoutineText } from '../utils/routineTextParser';
+import {
+  buildRoutineDaysFromParsedText,
+  parseRoutineText,
+} from '../utils/routineTextParser';
 import { resolveMemberFallbackRoutine } from '../utils/workoutEngine';
 
 const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Resistencia', 'Acondicionamiento'];
@@ -1106,51 +1109,7 @@ export default function RoutinesPage({
       setWaImportError('No se detectaron ejercicios válidos para cargar.');
       return;
     }
-    const globalNotes = Array.isArray(parsed?.notes) ? parsed.notes.filter(Boolean).join(' · ') : '';
-    const nextDays = blocks.slice(0, 7).map((blk, dIdx) => ({
-      dayIndex: dIdx + 1,
-      label: `Día ${dIdx + 1}`,
-      focus: String(blk.title || '').trim() || `Día ${dIdx + 1}`,
-      exercises: (blk.items || []).map((item, eIdx) => {
-        const matchedEx = item?.matchedExercise || null;
-        const resolvedName = String(
-          matchedEx?.name || item?.matchedName || item?.rawName || 'Ejercicio'
-        ).trim();
-        const resolvedMuscle = String(
-          matchedEx?.muscle_group || matchedEx?.category || 'General'
-        ).trim();
-        const resolvedEquip = String(
-          matchedEx?.equipment_type || matchedEx?.machine_name || 'Libre'
-        ).trim();
-        const restSecs = Math.max(15, Math.min(300, Number(item?.restSeconds) || 75));
-        const cleanSeries = Math.max(1, Math.min(12, Number(item?.series) || 4));
-        const noteText = String(item?.techNote || globalNotes || '').trim();
-        return {
-          uid: `EX-WA-${Date.now().toString(36)}-${dIdx + 1}-${eIdx + 1}`,
-          id: String(matchedEx?.id || item?.matchedId || `CUSTOM-WA-${dIdx + 1}-${eIdx + 1}`),
-          sourceType: matchedEx ? matchedEx.sourceType || 'machine' : 'custom',
-          machineId: matchedEx?.machineId || null,
-          category: resolvedMuscle,
-          muscle_group: resolvedMuscle,
-          grupoMuscular: resolvedMuscle,
-          equipment_type: resolvedEquip,
-          machine_name: String(matchedEx?.machine_name || '').trim(),
-          name: resolvedName,
-          ejercicio: resolvedName,
-          series: cleanSeries,
-          sets: String(cleanSeries),
-          reps: String(item?.reps || '10-12'),
-          rest_seconds: restSecs,
-          descansoSeg: restSecs,
-          rest: `${restSecs}s`,
-          notes: noteText,
-          notas: noteText,
-          supersetGroup: item?.supersetGroup || null,
-          supersetId: item?.supersetId || null,
-          methodBadge: item?.supersetGroup ? `Biserie ${item.supersetGroup}` : '',
-        };
-      }),
-    }));
+    const nextDays = buildRoutineDaysFromParsedText(parsed);
     setCustomMethodologyName('Rutina WhatsApp');
     setSelectedGeneralTemplateId('');
     setOverrideDays(nextDays);

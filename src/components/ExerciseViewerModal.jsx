@@ -614,15 +614,20 @@ export default function ExerciseViewerModal({
           targetExerciseObj?.videoUrl ||
           matchedRemote?.video_url ||
           matchedRemote?.videoUrl ||
-          ((!hasParts || groupInfo.isSupersetList) && targetExerciseObj?.animation_url) ||
+          ((!hasParts || groupInfo.isSupersetList) &&
+            (targetExerciseObj?.animation_url || matchedRemote?.animation_url)) ||
           (resolveAnimationUrl
             ? resolveAnimationUrl(targetExerciseObj, remoteExercises, cleanTargetName)
             : '') ||
           ''
       ).trim()
     : '';
-  const hasRealVideoUrl = Boolean(
+  const isGifOrWebpUrl = Boolean(
+    rawAnimOrVideo && /\.(gif|webp)(\?|#|$)/i.test(rawAnimOrVideo)
+  );
+  const isVideoStreamUrl = Boolean(
     rawAnimOrVideo &&
+      !isGifOrWebpUrl &&
       (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(rawAnimOrVideo) ||
         Boolean(
           targetExerciseObj?.video_url ||
@@ -631,6 +636,7 @@ export default function ExerciseViewerModal({
             matchedRemote?.videoUrl
         ))
   );
+  const hasCustomStageMedia = isVideoStreamUrl || isGifOrWebpUrl;
 
   const stageExerciseProp = targetExerciseObj
     ? {
@@ -638,7 +644,7 @@ export default function ExerciseViewerModal({
         name: cleanTargetName,
         ejercicio: cleanTargetName,
         muscle_group: canonicalMuscle,
-        animation_url: hasRealVideoUrl ? '' : rawAnimOrVideo,
+        animation_url: hasCustomStageMedia ? '' : rawAnimOrVideo,
         equipment_type: displayEquipment,
       }
     : null;
@@ -882,7 +888,7 @@ export default function ExerciseViewerModal({
                 </div>
 
                 {/* Botón Pausa/Reanudar arriba derecha en Animación SVG */}
-                {stageMode === 'motion' && !hasRealVideoUrl && (
+                {stageMode === 'motion' && !hasCustomStageMedia && (
                   <button
                     type="button"
                     onClick={() => setMotionPaused((p) => !p)}
@@ -907,7 +913,7 @@ export default function ExerciseViewerModal({
                     }
                     primaryMuscleLabel={canonicalMuscle}
                   />
-                ) : hasRealVideoUrl ? (
+                ) : isVideoStreamUrl ? (
                   <video
                     key={`viewer-video-${clampedIdx}-${activePartIdx}-${rawAnimOrVideo}`}
                     src={rawAnimOrVideo}
@@ -915,7 +921,14 @@ export default function ExerciseViewerModal({
                     loop
                     muted
                     playsInline
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-contain bg-black"
+                  />
+                ) : isGifOrWebpUrl ? (
+                  <img
+                    key={`viewer-gif-${clampedIdx}-${activePartIdx}-${rawAnimOrVideo}`}
+                    src={rawAnimOrVideo}
+                    alt={cleanTargetName}
+                    className="h-full w-full object-contain mx-auto"
                   />
                 ) : (
                   <ExerciseMotionSVG

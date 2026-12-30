@@ -12308,6 +12308,25 @@ export async function upsertSeasonRouletteSuperAdminInCloud(
   }
 }
 
+export async function deleteSeasonRouletteSuperAdminInCloud(
+  rouletteId: string
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, message: 'Supabase no configurado.' };
+  const cleanId = String(rouletteId || '').trim();
+  if (!cleanId) return { ok: false, message: 'ID de temporada inválido.' };
+  try {
+    const { error } = await client
+      .from('streak_roulettes')
+      .delete()
+      .eq('id', cleanId);
+    if (error) return { ok: false, message: error.message };
+    return { ok: true, message: 'Temporada eliminada de Supabase ✓' };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error eliminando temporada.' };
+  }
+}
+
 // ============================================================================
 // ARQUITECTURA DE 3 CAPAS + RADAR EN VIVO (active_workout_slots RPCs)
 // ============================================================================
