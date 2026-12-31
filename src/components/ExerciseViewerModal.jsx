@@ -7,15 +7,39 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Focus,
+  Maximize2,
   Pause,
   Play,
   RotateCw,
   X,
 } from 'lucide-react';
-import bodyFrontWebp from '../assets/portal/body-front.webp';
-import bodyBackWebp from '../assets/portal/body-back.webp';
 import ExerciseMotionSVG from './ExerciseMotionSVG';
 import { isMachineRowInMaintenance, matchMaintenanceMachine } from '../utils/exerciseCatalog';
+
+const OBSIDIAN_ANATOMY_FRONT_SRC = '/assets/anatomy/body-obsidian-front.png';
+const OBSIDIAN_ANATOMY_BACK_SRC = '/assets/anatomy/body-obsidian-back.png';
+
+const FRONTAL_MUSCLE_KEYS = new Set([
+  'hombro_ant',
+  'pecho',
+  'biceps',
+  'antebrazo',
+  'abdomen',
+  'cuadriceps',
+  'aductores',
+]);
+
+const POSTERIOR_MUSCLE_KEYS = new Set([
+  'hombro_post',
+  'trapecio',
+  'espalda',
+  'lumbar',
+  'triceps',
+  'gluteos',
+  'femoral',
+  'pantorrilla',
+]);
 
 const PART_LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -102,7 +126,7 @@ function buildGroupEntries(exercises = [], activeIdx = 0, splitComboFn) {
  * Determina automáticamente la vista (`frontal` | `posterior`), los músculos primarios
  * y secundarios a iluminar sobre el modelo anatómico 3D.
  */
-function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
+export function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
   const hay = defaultNormalizeText(`${canonicalMuscle} ${exerciseName}`);
   const primary = new Set();
   const secondary = new Set();
@@ -115,7 +139,14 @@ function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
     hay
   );
 
-  if (/(pecho|pector|press plano|press banca|press inclinado|press declinado|aperturas|cruces|peck deck|pec fly)/.test(hay) && !isRearDelt) {
+  if (/(cardio|acondicionamiento|caminadora|bicicleta|bici\s*estatica|eliptica|escaladora|trote|remo\s*cardio|burpee|jumping)/.test(hay)) {
+    primary.add('cuadriceps');
+    primary.add('femoral');
+    primary.add('pantorrilla');
+    secondary.add('gluteos');
+    secondary.add('abdomen');
+    autoView = 'frontal';
+  } else if (/(pecho|pector|press plano|press banca|press inclinado|press declinado|aperturas|cruces|peck deck|pec fly)/.test(hay) && !isRearDelt) {
     primary.add('pecho');
     secondary.add('hombro_ant');
     secondary.add('triceps');
@@ -153,6 +184,10 @@ function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
     primary.add('antebrazo');
     secondary.add('biceps');
     autoView = 'frontal';
+  } else if (/(aduct|aduccion)/.test(hay) && !/(abduct|abduccion)/.test(hay)) {
+    primary.add('aductores');
+    secondary.add('cuadriceps');
+    autoView = 'frontal';
   } else if (/(gluteo|hip thrust|elevacion de pelvis|puente de gluteo|patada|abduct|abduccion)/.test(hay)) {
     primary.add('gluteos');
     secondary.add('femoral');
@@ -167,10 +202,6 @@ function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
     primary.add('pantorrilla');
     secondary.add('femoral');
     autoView = 'posterior';
-  } else if (/(aduct|aduccion)/.test(hay)) {
-    primary.add('aductores');
-    secondary.add('cuadriceps');
-    autoView = 'frontal';
   } else if (/(cuadricep|sentadilla|prensa|hack|extension de pierna|extension de cuadricep|zancada|bulgara|desplante|sissy)/.test(hay)) {
     primary.add('cuadriceps');
     secondary.add('gluteos');
@@ -197,273 +228,506 @@ function resolveAnatomicalActivation(exerciseName = '', canonicalMuscle = '') {
   return { autoView, primary, secondary };
 }
 
-function buildTempoSpec(rawTempo = '', exerciseName = '') {
-  const hay = defaultNormalizeText(exerciseName);
-  const customTempo = String(rawTempo || '').trim();
-  if (/plancha|plank|isometr|wall\s*sit|dead\s*hang|aguante/.test(hay)) {
+function resolveTempoCues(exercise, rawTempo = '') {
+  const safeEx = exercise && typeof exercise === 'object' ? exercise : {};
+  const pattern = defaultNormalizeText(
+    safeEx.movement_pattern || safeEx.movementPattern || ''
+  );
+  const name = defaultNormalizeText(
+    safeEx.name || safeEx.ejercicio || safeEx.exercise_name || ''
+  );
+  const customTempo = String(rawTempo || safeEx.tempo || '').trim();
+
+  if (
+    pattern === 'anti_extension' ||
+    /\b(plancha|plank|hipopresiv|isometr|wall\s*sit|dead\s*hang|aguante)\b/.test(name)
+  ) {
     return {
+      hideTempoBar: true,
       isIsometric: true,
-      badge: 'Isométrico',
-      text: 'Mantén firme · Respira continuo · Sin arquear lumbar',
+      badge: 'Isometría',
+      text: 'Isometría · Mantén el abdomen firme y respira controlado',
     };
   }
-  if (/cardio|caminadora|bici|eliptica|escaladora|trote/.test(hay)) {
+
+  if (
+    pattern === 'cardio' ||
+    /\b(cardio|caminadora|bicicleta|bici\s*estatica|eliptica|escaladora|trote|remo\s*cardio|burpee)\b/.test(
+      name
+    )
+  ) {
     return {
+      hideTempoBar: true,
       isIsometric: true,
       badge: 'Ritmo continuo',
-      text: 'Paso constante · Respiración nasal rítmica',
+      text: 'Ritmo continuo · Mantén respiración constante',
     };
   }
-  if (customTempo) {
-    return {
-      isIsometric: false,
-      badge: `Tempo ${customTempo}`,
-      text: 'Baja controlado 3s · Pausa 1s · Sube 1s',
-    };
+
+  let cueText = 'Baja controlado 3s · Pausa 1s · Empuja 1s';
+  let phases = ['Baja 3s', 'Pausa 1s', 'Empuja 1s'];
+  if (
+    pattern === 'abduccion' ||
+    (/\b(abductor(?:es)?|abduccion)\b/.test(name) && !/\b(aductor|aduccion)\b/.test(name))
+  ) {
+    cueText = 'Cierra controlado 3s · Pausa 1s · Abre 1s';
+    phases = ['Cierra 3s', 'Pausa 1s', 'Abre 1s'];
+  } else if (
+    pattern === 'aduccion_cadera' ||
+    pattern === 'aduccion_pecho' ||
+    /\b(aductor(?:es)?|aduccion|peck\s*deck|pec\s*deck|pec\s*fly|cristos|aperturas?|crossover|cruces?|mariposa)\b/.test(
+      name
+    )
+  ) {
+    cueText = 'Abre controlado 3s · Pausa 1s · Cierra 1s';
+    phases = ['Abre 3s', 'Pausa 1s', 'Cierra 1s'];
+  } else if (
+    pattern === 'jale_vertical' ||
+    pattern === 'jale_horizontal' ||
+    pattern === 'deltoide_posterior' ||
+    (/\b(jalon|pulldown|remo|face\s*pull|pajaro|dominada|pull\s*up|chin\s*up)\b/.test(name) &&
+      !/tricep/.test(name))
+  ) {
+    cueText = 'Estira controlado 3s · Pausa 1s · Jala 1s';
+    phases = ['Estira 3s', 'Pausa 1s', 'Jala 1s'];
+  } else if (
+    pattern === 'extension_rodilla' ||
+    pattern === 'extension_codo' ||
+    pattern === 'extension_codo_overhead' ||
+    /\b(extension|pushdown|copa|frances|rompecraneos)\b/.test(name)
+  ) {
+    cueText = 'Regresa controlado 3s · Pausa 1s · Extiende 1s';
+    phases = ['Regresa 3s', 'Pausa 1s', 'Extiende 1s'];
+  } else if (
+    pattern === 'flexion_codo' ||
+    pattern === 'flexion_braquial' ||
+    pattern === 'flexion_rodilla' ||
+    /\b(curl|bicep|martillo|predicador|concentrado)\b/.test(name)
+  ) {
+    cueText = 'Baja controlado 3s · Pausa 1s · Contrae 1s';
+    phases = ['Baja 3s', 'Pausa 1s', 'Contrae 1s'];
+  } else if (
+    [
+      'empuje_horizontal',
+      'empuje_inclinado',
+      'empuje_vertical',
+      'empuje_triceps',
+      'patron_sentadilla',
+      'unilateral_pierna',
+      'empuje_cadera',
+      'bisagra_cadera',
+    ].includes(pattern)
+  ) {
+    cueText = 'Baja controlado 3s · Pausa 1s · Empuja 1s';
+    phases = ['Baja 3s', 'Pausa 1s', 'Empuja 1s'];
   }
+
   return {
+    hideTempoBar: false,
     isIsometric: false,
-    badge: 'Tempo 3-1-1',
-    text: 'Baja controlado 3s · Pausa 1s · Sube 1s',
+    badge: customTempo ? `Tempo ${customTempo}` : 'Tempo 3-1-1',
+    text: cueText,
+    phases,
   };
 }
 
+const REGION_DISPLAY_NAMES = {
+  pecho: 'Pecho',
+  hombro_ant: 'Hombro',
+  hombro_post: 'Deltoide post.',
+  trapecio: 'Trapecio',
+  espalda: 'Espalda',
+  biceps: 'Bíceps',
+  triceps: 'Tríceps',
+  antebrazo: 'Antebrazo',
+  abdomen: 'Core',
+  lumbar: 'Lumbar',
+  gluteos: 'Glúteos',
+  cuadriceps: 'Cuádriceps',
+  femoral: 'Femoral',
+  aductores: 'Aductores',
+  pantorrilla: 'Pantorrilla',
+};
+
+function resolveCameraFocusTransform(primarySet, primaryMuscleLabel = '') {
+  const keys = Array.from(primarySet || []);
+  const normLbl = defaultNormalizeText(primaryMuscleLabel);
+  if (keys.includes('pantorrilla') || /pantorrilla|gemelo|soleo/.test(normLbl)) {
+    return 'scale(1.52) translate3d(0, -25%, 0)';
+  }
+  if (
+    keys.some((k) => ['gluteos', 'femoral', 'cuadriceps', 'aductores'].includes(k)) ||
+    /gluteo|femoral|cuadricep|aductor|pierna/.test(normLbl)
+  ) {
+    return 'scale(1.36) translate3d(0, -14%, 0)';
+  }
+  if (keys.some((k) => ['abdomen', 'lumbar'].includes(k)) || /abdom|core|lumbar/.test(normLbl)) {
+    return 'scale(1.38) translate3d(0, 2%, 0)';
+  }
+  return 'scale(1.34) translate3d(0, 10%, 0)';
+}
+
 /**
- * Escenario anatómico 3D opcional con auto-orientación Frontal/Posterior y botón manual de giro.
+ * Escenario anatómico 3D sobre renders obsidiana transparentes, auto-zoom inteligente, giro orbital y aviso de cara opuesta.
  */
-function AnatomicalStage3D({
+export function AnatomicalStage3D({
   primarySet,
   secondarySet,
   view,
   onToggleView,
   primaryMuscleLabel,
+  compact = false,
+  onStageClick,
+  concentricSync = true,
 }) {
   const uid = useId().replace(/:/g, '');
   const isFrontal = view !== 'posterior';
+  const [cameraZoomed, setCameraZoomed] = useState(true);
+
+  const secondaryLabels = useMemo(() => {
+    const out = [];
+    (secondarySet || []).forEach((k) => {
+      const lbl = REGION_DISPLAY_NAMES[k] || k;
+      if (lbl && !out.includes(lbl)) out.push(lbl);
+    });
+    return out;
+  }, [secondarySet]);
+
+  const { hasOppositeOnlyActivation, oppositeViewLabel } = useMemo(() => {
+    const primList = Array.from(primarySet || []);
+    if (primList.length === 0) {
+      return { hasOppositeOnlyActivation: false, oppositeViewLabel: '' };
+    }
+    const curSet = isFrontal ? FRONTAL_MUSCLE_KEYS : POSTERIOR_MUSCLE_KEYS;
+    const oppSet = isFrontal ? POSTERIOR_MUSCLE_KEYS : FRONTAL_MUSCLE_KEYS;
+    const anyOnCurrent = primList.some((k) => curSet.has(k));
+    const anyOnOpposite = primList.some((k) => oppSet.has(k));
+    return {
+      hasOppositeOnlyActivation: !anyOnCurrent && anyOnOpposite,
+      oppositeViewLabel: isFrontal ? 'Posterior' : 'Frontal',
+    };
+  }, [primarySet, isFrontal]);
+
+  const cameraTransform = cameraZoomed
+    ? resolveCameraFocusTransform(primarySet, primaryMuscleLabel)
+    : 'scale(1) translate3d(0, 0, 0)';
 
   const getRegionProps = (regionKey) => {
-    const isPrimary = primarySet.has(regionKey);
-    const isSecondary = !isPrimary && secondarySet.has(regionKey);
+    const isPrimary = primarySet?.has?.(regionKey);
+    const isSecondary = !isPrimary && secondarySet?.has?.(regionKey);
     if (!isPrimary && !isSecondary) return null;
 
     return {
       fill: isPrimary ? 'var(--bh-accent-bright, #EF4444)' : '#F59E0B',
       fillOpacity: isPrimary ? 0.78 : 0.3,
       stroke: isPrimary ? 'var(--bh-accent-bright, #EF4444)' : '#FBBF24',
-      strokeOpacity: isPrimary ? 0.88 : 0.36,
-      strokeWidth: isPrimary ? 1.2 : 0.65,
+      strokeOpacity: isPrimary ? 0.85 : 0.36,
+      strokeWidth: isPrimary ? 0.85 : 0.5,
       strokeLinejoin: 'round',
       style: {
         filter: isPrimary
-          ? 'drop-shadow(0 0 10px rgba(var(--bh-accent-rgb, 239, 68, 68), 0.88))'
-          : 'drop-shadow(0 0 5px rgba(245, 158, 11, 0.38))',
+          ? `url(#bh-muscle-bloom-${uid}) drop-shadow(0 0 8px rgba(var(--bh-accent-rgb, 239, 68, 68), 0.82))`
+          : `url(#bh-muscle-bloom-${uid}) drop-shadow(0 0 4px rgba(245, 158, 11, 0.32))`,
       },
-      className: `pointer-events-none ${isPrimary ? 'bh-muscle-active' : ''}`,
+      className: `pointer-events-none ${isPrimary && concentricSync ? 'bh-muscle-active' : ''}`,
     };
   };
 
   return (
-    <div className="relative h-full w-full flex items-center justify-center overflow-hidden bg-[#060609]">
+    <div
+      onClick={onStageClick}
+      role={onStageClick ? 'button' : undefined}
+      tabIndex={onStageClick ? 0 : undefined}
+      className={`relative h-full w-full flex items-center justify-center overflow-hidden bg-transparent ${
+        onStageClick ? 'cursor-pointer' : ''
+      }`}
+    >
+      {/* Reflector cenital + atmósfera sin caja rectangular */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-12 top-8 bottom-8 rounded-full blur-3xl opacity-25 bh-pulse-glow"
+        className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 h-40 w-48"
+        style={{
+          clipPath: 'polygon(30% 0%, 70% 0%, 100% 100%, 0% 100%)',
+          background:
+            'linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.14) 48%, transparent 100%)',
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-10 top-6 bottom-6 rounded-full blur-3xl opacity-25 bh-pulse-glow"
         style={{ backgroundColor: 'var(--bh-accent, #DC2626)' }}
       />
 
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={`viewer-3d-${view}`}
-          initial={{ opacity: 0, scale: 0.96, rotateY: isFrontal ? -10 : 10 }}
-          animate={{ opacity: 1, scale: 1, rotateY: 0 }}
-          exit={{ opacity: 0, scale: 0.96, rotateY: isFrontal ? 10 : -10 }}
-          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className="relative h-full aspect-[3/4] max-h-full mx-auto select-none"
-          style={{
-            WebkitMaskImage:
-              'radial-gradient(ellipse 70% 86% at 50% 48%, #000 54%, transparent 98%)',
-            maskImage:
-              'radial-gradient(ellipse 70% 86% at 50% 48%, #000 54%, transparent 98%)',
-          }}
-        >
-          <img
-            src={isFrontal ? bodyFrontWebp : bodyBackWebp}
-            alt={`Anatomía ${isFrontal ? 'frontal' : 'posterior'}`}
-            decoding="async"
-            className="h-full w-full object-contain pointer-events-none select-none"
-          />
+      {/* Aro holográfico sutil en el suelo (sin bordes rectangulares) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 h-7 w-40 rounded-[100%] border opacity-45"
+        style={{
+          borderColor: 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.5)',
+          boxShadow: '0 0 18px rgba(var(--bh-accent-rgb, 220, 38, 38), 0.25)',
+          transform: 'translateX(-50%) rotateX(68deg)',
+        }}
+      />
 
-          <svg
-            viewBox="0 0 300 400"
-            preserveAspectRatio="xMidYMid meet"
-            className="absolute inset-0 z-10 h-full w-full pointer-events-none"
-            style={{ mixBlendMode: 'color-dodge' }}
+      <div style={{ perspective: '900px' }} className="relative h-full w-full flex items-center justify-center pt-3">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`viewer-3d-${view}`}
+            initial={{ opacity: 0, rotateY: isFrontal ? -38 : 38, scale: 0.96 }}
+            animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+            exit={{ opacity: 0, rotateY: isFrontal ? 38 : -38, scale: 0.96 }}
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="relative h-full aspect-[3/4] max-h-full mx-auto select-none overflow-hidden"
+            style={{
+              WebkitMaskImage:
+                'radial-gradient(ellipse 74% 88% at 50% 49%, #000 60%, rgba(0,0,0,0.45) 84%, transparent 100%)',
+              maskImage:
+                'radial-gradient(ellipse 74% 88% at 50% 49%, #000 60%, rgba(0,0,0,0.45) 84%, transparent 100%)',
+            }}
           >
-            {isFrontal ? (
-              <g key={`v-front-${uid}`}>
-                {(() => {
-                  const s = getRegionProps('hombro_ant');
-                  return s ? (
-                    <>
-                      <path d="M115 83 C101 83 90 91 89 107 C97 112 108 109 114 98 Z" {...s} />
-                      <path d="M185 83 C199 83 210 91 211 107 C203 112 192 109 186 98 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('pecho');
-                  return s ? (
-                    <>
-                      <path d="M116 88 C126 86 142 88 148 94 L148 117 C132 121 117 117 113 107 C112 100 113 92 116 88 Z" {...s} />
-                      <path d="M184 88 C174 86 158 88 152 94 L152 117 C168 121 183 117 187 107 C188 100 187 92 184 88 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('biceps');
-                  return s ? (
-                    <>
-                      <path d="M91 114 C85 123 82 135 84 147 C90 149 98 142 101 129 C102 121 97 116 91 114 Z" {...s} />
-                      <path d="M209 114 C215 123 218 135 216 147 C210 149 202 142 199 129 C198 121 203 116 209 114 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('antebrazo');
-                  return s ? (
-                    <>
-                      <path d="M83 151 C77 163 72 178 70 190 C75 192 81 183 87 169 C90 160 88 154 83 151 Z" {...s} />
-                      <path d="M217 151 C223 163 228 178 230 190 C225 192 219 183 213 169 C210 160 212 154 217 151 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('abdomen');
-                  return s ? (
-                    <>
-                      <path d="M133 122 L148 122 L148 137 L133 137 Z M152 122 L167 122 L167 137 L152 137 Z M133 140 L148 140 L148 156 L134 156 Z M152 140 L167 140 L166 156 L152 156 Z M135 159 L148 159 L148 177 L138 177 Z M152 159 L165 159 L162 177 L152 177 Z" {...s} />
-                      <path d="M121 127 C126 130 130 137 131 151 L132 174 C126 170 121 162 119 149 C118 140 119 132 121 127 Z" {...s} />
-                      <path d="M179 127 C174 130 170 137 169 151 L168 174 C174 170 179 162 181 149 C182 140 181 132 179 127 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('cuadriceps');
-                  return s ? (
-                    <>
-                      <path d="M112 191 C124 189 140 195 147 210 L140 264 C128 267 116 261 111 247 C108 228 108 208 112 191 Z" {...s} />
-                      <path d="M188 191 C176 189 160 195 153 210 L160 264 C172 267 184 261 189 247 C192 228 192 208 188 191 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('aductores');
-                  return s ? (
-                    <>
-                      <path d="M136 196 C142 204 146 220 143 245 C135 244 131 227 130 205 Z" {...s} />
-                      <path d="M164 196 C158 204 154 220 157 245 C165 244 169 227 170 205 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-              </g>
-            ) : (
-              <g key={`v-back-${uid}`}>
-                {(() => {
-                  const s = getRegionProps('hombro_post');
-                  return s ? (
-                    <>
-                      <path d="M113 84 C100 86 90 94 88 109 C96 113 107 109 113 99 Z" {...s} />
-                      <path d="M187 84 C200 86 210 94 212 109 C204 113 193 109 187 99 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('trapecio');
-                  return s ? (
-                    <path d="M134 70 C143 66 157 66 166 70 L180 88 C164 96 136 96 120 88 Z" {...s} />
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('espalda');
-                  return s ? (
-                    <>
-                      <path d="M113 94 C126 92 142 96 148 104 L148 156 C133 151 120 140 113 122 C109 110 110 100 113 94 Z" {...s} />
-                      <path d="M187 94 C174 92 158 96 152 104 L152 156 C167 151 180 140 187 122 C191 110 190 100 187 94 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('lumbar');
-                  return s ? <path d="M142 144 L158 144 L156 172 L144 172 Z" {...s} /> : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('triceps');
-                  return s ? (
-                    <>
-                      <path d="M90 114 C84 124 81 136 84 148 C91 149 98 141 101 129 C102 121 97 116 90 114 Z" {...s} />
-                      <path d="M210 114 C216 124 219 136 216 148 C209 149 202 141 199 129 C198 121 203 116 210 114 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('gluteos');
-                  return s ? (
-                    <>
-                      <path d="M114 178 C126 172 141 175 148 188 C145 207 131 216 116 210 C110 202 110 188 114 178 Z" {...s} />
-                      <path d="M186 178 C174 172 159 175 152 188 C155 207 169 216 184 210 C190 202 190 188 186 178 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('femoral');
-                  return s ? (
-                    <>
-                      <path d="M115 216 C125 218 139 218 144 224 L137 266 C127 268 116 264 112 252 Z" {...s} />
-                      <path d="M185 216 C175 218 161 218 156 224 L163 266 C173 268 184 264 188 252 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-                {(() => {
-                  const s = getRegionProps('pantorrilla');
-                  return s ? (
-                    <>
-                      <path d="M113 280 C121 278 131 282 132 294 C131 310 126 326 117 326 C112 313 111 295 113 280 Z" {...s} />
-                      <path d="M187 280 C179 278 169 282 168 294 C169 310 174 326 183 326 C188 313 189 295 187 280 Z" {...s} />
-                    </>
-                  ) : null;
-                })()}
-              </g>
-            )}
-          </svg>
-        </motion.div>
-      </AnimatePresence>
+            {/* Cámara 3D Dolly-Zoom enfocado al músculo */}
+            <div
+              className="relative h-full w-full will-change-transform"
+              style={{
+                transform: cameraTransform,
+                transformOrigin: '50% 44%',
+                transition: 'transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+            >
+              <img
+                src={isFrontal ? OBSIDIAN_ANATOMY_FRONT_SRC : OBSIDIAN_ANATOMY_BACK_SRC}
+                alt={`Anatomía ${isFrontal ? 'frontal' : 'posterior'}`}
+                decoding="async"
+                className="h-full w-full object-contain pointer-events-none select-none"
+              />
 
-      {/* Botón manual Frontal / Posterior arriba derecha */}
-      <button
-        type="button"
-        onClick={onToggleView}
-        aria-label={`Girar vista a ${isFrontal ? 'Posterior' : 'Frontal'}`}
-        className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/80 hover:bg-white/15 backdrop-blur-md px-2.5 py-1 text-[10px] font-extrabold text-white bh-press cursor-pointer transition"
-      >
-        <RotateCw className="h-3 w-3 text-[var(--bh-accent-bright,#EF4444)]" />
-        <span>{isFrontal ? 'Frontal' : 'Posterior'}</span>
-      </button>
-
-      {/* Leyenda sutil abajo */}
-      <div className="pointer-events-none absolute bottom-2 inset-x-3 z-20 flex items-center justify-between gap-2 text-[10px] font-semibold text-zinc-300">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-0.5 backdrop-blur-sm border border-white/10">
-          <span
-            className="h-1.5 w-1.5 rounded-full animate-pulse"
-            style={{ backgroundColor: 'var(--bh-accent-bright, #EF4444)' }}
-          />
-          <span>{primaryMuscleLabel || 'Enfoque muscular'}</span>
-        </span>
-        {secondarySet.size > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 backdrop-blur-sm border border-white/10">
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-            <span>Secundario</span>
-          </span>
-        )}
+              <svg
+                viewBox="0 0 300 400"
+                preserveAspectRatio="xMidYMid meet"
+                className="absolute inset-0 z-10 h-full w-full pointer-events-none"
+                style={{ mixBlendMode: 'screen' }}
+              >
+                <defs>
+                  <filter id={`bh-muscle-bloom-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
+                    <feGaussianBlur stdDeviation="2.4" result="soft" />
+                    <feMerge>
+                      <feMergeNode in="soft" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                {isFrontal ? (
+                  <g key={`v-front-${uid}`}>
+                    {(() => {
+                      const s = getRegionProps('hombro_ant');
+                      return s ? (
+                        <>
+                          <path d="M118 82 C105 82 97 90 96 107 C103 111 112 105 118 96 Z" {...s} />
+                          <path d="M182 82 C195 82 203 90 204 107 C197 111 188 105 182 96 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('pecho');
+                      return s ? (
+                        <>
+                          <path d="M119 85 C129 83 142 86 148 93 L148 117 C134 120 120 116 116 106 C115 99 116 90 119 85 Z" {...s} />
+                          <path d="M181 85 C171 83 158 86 152 93 L152 117 C166 120 180 116 184 106 C185 99 184 90 181 85 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('biceps');
+                      return s ? (
+                        <>
+                          <path d="M95 110 C90 120 88 133 90 146 C96 147 103 139 105 126 C106 118 101 112 95 110 Z" {...s} />
+                          <path d="M205 110 C210 120 212 133 210 146 C204 147 197 139 195 126 C194 118 199 112 205 110 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('antebrazo');
+                      return s ? (
+                        <>
+                          <path d="M87 148 C81 161 77 175 76 189 C81 190 86 180 91 166 C93 158 92 151 87 148 Z" {...s} />
+                          <path d="M213 148 C219 161 223 175 224 189 C219 190 214 180 209 166 C207 158 208 151 213 148 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('abdomen');
+                      return s ? (
+                        <>
+                          <path d="M135 121 L148 121 L148 136 L135 136 Z M152 121 L165 121 L165 136 L152 136 Z M135 138 L148 138 L148 154 L136 154 Z M152 138 L165 138 L164 154 L152 154 Z M137 156 L148 156 L148 178 L140 178 Z M152 156 L163 156 L160 178 L152 178 Z" {...s} />
+                          <path d="M122 127 C126 130 130 138 131 151 L132 174 C126 170 122 161 120 149 C119 140 120 132 122 127 Z" {...s} />
+                          <path d="M178 127 C174 130 170 138 169 151 L168 174 C174 170 178 161 180 149 C181 140 180 132 178 127 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('cuadriceps');
+                      return s ? (
+                        <>
+                          <path d="M115 201 C126 198 139 203 145 217 L139 266 C128 268 118 262 114 248 C111 232 112 215 115 201 Z" {...s} />
+                          <path d="M185 201 C174 198 161 203 155 217 L161 266 C172 268 182 262 186 248 C189 232 188 215 185 201 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('aductores');
+                      return s ? (
+                        <>
+                          <path d="M138 206 C143 215 146 229 143 252 C136 250 132 234 132 214 Z" {...s} />
+                          <path d="M162 206 C157 215 154 229 157 252 C164 250 168 234 168 214 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                  </g>
+                ) : (
+                  <g key={`v-back-${uid}`}>
+                    {(() => {
+                      const s = getRegionProps('hombro_post');
+                      return s ? (
+                        <>
+                          <path d="M116 83 C103 84 96 92 95 107 C102 111 112 106 117 97 Z" {...s} />
+                          <path d="M184 83 C197 84 204 92 205 107 C198 111 188 106 183 97 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('trapecio');
+                      return s ? (
+                        <path d="M139 69 C145 66 155 66 161 69 L179 86 L150 129 L121 86 Z" {...s} />
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('espalda');
+                      return s ? (
+                        <>
+                          <path d="M115 96 C126 93 139 99 146 110 L147 156 C134 150 122 138 115 121 C112 110 112 102 115 96 Z" {...s} />
+                          <path d="M185 96 C174 93 161 99 154 110 L153 156 C166 150 178 138 185 121 C188 110 188 102 185 96 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('lumbar');
+                      return s ? <path d="M142 146 L158 146 L156 174 L144 174 Z" {...s} /> : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('triceps');
+                      return s ? (
+                        <>
+                          <path d="M93 112 C88 122 86 134 89 145 C95 146 101 138 104 127 C105 119 100 114 93 112 Z" {...s} />
+                          <path d="M207 112 C212 122 214 134 211 145 C205 146 199 138 196 127 C195 119 200 114 207 112 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('gluteos');
+                      return s ? (
+                        <>
+                          <path d="M118 180 C128 175 142 178 147 190 C145 208 133 216 120 211 C114 203 115 190 118 180 Z" {...s} />
+                          <path d="M182 180 C172 175 158 178 153 190 C155 208 167 216 180 211 C186 203 185 190 182 180 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('femoral');
+                      return s ? (
+                        <>
+                          <path d="M117 219 C126 221 138 221 143 226 L137 265 C128 267 119 262 115 251 Z" {...s} />
+                          <path d="M183 219 C174 221 162 221 157 226 L163 265 C172 267 181 262 185 251 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                    {(() => {
+                      const s = getRegionProps('pantorrilla');
+                      return s ? (
+                        <>
+                          <path d="M113 279 C121 277 130 281 131 293 C130 310 125 327 117 327 C112 314 111 295 113 279 Z" {...s} />
+                          <path d="M187 279 C179 277 170 281 169 293 C170 310 175 327 183 327 C188 314 189 295 187 279 Z" {...s} />
+                        </>
+                      ) : null;
+                    })()}
+                  </g>
+                )}
+              </svg>
+            </div>
+          </motion.div>
+        </AnimatePresence>
       </div>
+
+      {/* Micro-botones de iconos limpios arriba derecha (cero texto invadiendo la cabeza) */}
+      {!compact && (
+        <div className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCameraZoomed((prev) => !prev);
+            }}
+            title={cameraZoomed ? 'Cuerpo completo' : 'Enfoque muscular'}
+            aria-label={cameraZoomed ? 'Ver cuerpo completo' : 'Enfocar músculo'}
+            className={`h-8 w-8 rounded-full border backdrop-blur-md flex items-center justify-center bh-press cursor-pointer transition ${
+              cameraZoomed
+                ? 'border-[rgba(var(--bh-accent-rgb,220,38,38),0.5)] bg-black/80 text-[var(--bh-accent-bright,#EF4444)]'
+                : 'border-white/15 bg-black/75 hover:bg-white/15 text-zinc-200'
+            }`}
+          >
+            {cameraZoomed ? (
+              <Maximize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Focus className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleView?.();
+            }}
+            title={`Girar 180° (Vista ${isFrontal ? 'Frontal' : 'Posterior'})`}
+            aria-label={`Girar 180° a vista ${isFrontal ? 'Posterior' : 'Frontal'}`}
+            className="h-8 w-8 rounded-full border border-white/15 bg-black/80 hover:bg-white/15 backdrop-blur-md text-white flex items-center justify-center bh-press cursor-pointer transition"
+          >
+            <RotateCw className="h-3.5 w-3.5 text-[var(--bh-accent-bright,#EF4444)]" />
+          </button>
+        </div>
+      )}
+
+      {/* Aviso interactivo cuando la activación principal está en la cara opuesta */}
+      {!compact && hasOppositeOnlyActivation && typeof onToggleView === 'function' && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleView();
+          }}
+          className="absolute bottom-10 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/85 hover:bg-black px-3 py-1 text-[10px] font-bold text-zinc-100 backdrop-blur-md shadow-xl cursor-pointer transition whitespace-nowrap"
+        >
+          <span>Activación principal en vista {oppositeViewLabel} · Girar ↻</span>
+        </button>
+      )}
+
+      {/* Leyenda con nombres reales de músculos secundarios */}
+      {!compact && (
+        <div className="pointer-events-none absolute bottom-2 inset-x-3 z-20 flex items-center justify-between gap-2 text-[10px] font-semibold text-zinc-300">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-0.5 backdrop-blur-sm border border-white/10">
+            <span
+              className="h-1.5 w-1.5 rounded-full animate-pulse"
+              style={{ backgroundColor: 'var(--bh-accent-bright, #EF4444)' }}
+            />
+            <span>{primaryMuscleLabel || 'Enfoque muscular'}</span>
+          </span>
+          {secondaryLabels.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-0.5 backdrop-blur-sm border border-white/10 truncate max-w-[56%]">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
+              <span className="truncate">{secondaryLabels.slice(0, 2).join(' · ')}</span>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -476,6 +740,7 @@ export default function ExerciseViewerModal({
   isOpen = false,
   onClose,
   mode = 'day', // 'day' | 'single'
+  readOnly = false,
   headerEyebrow = 'Modo Vista · Solo Lectura',
   headerTitle = 'Rutina del día',
   exercises = [],
@@ -499,7 +764,7 @@ export default function ExerciseViewerModal({
   const safeExercises = Array.isArray(exercises) ? exercises : [];
   const [activeIdx, setActiveIdx] = useState(initialIndex);
   const [activePartIdx, setActivePartIdx] = useState(initialPartIndex);
-  const [stageMode, setStageMode] = useState('motion'); // 'motion' (default) | 'muscles'
+  const [stageMode, setStageMode] = useState('muscles'); // 'muscles' (default sin media custom) | 'motion'
   const [motionPaused, setMotionPaused] = useState(false);
   const [anatomyView, setAnatomyView] = useState('frontal');
   const [techniqueOpen, setTechniqueOpen] = useState(false);
@@ -512,7 +777,6 @@ export default function ExerciseViewerModal({
     );
     setActiveIdx(clamped);
     setActivePartIdx(Math.max(0, Number(initialPartIndex) || 0));
-    setStageMode('motion');
     setMotionPaused(false);
     setTechniqueOpen(false);
   }, [isOpen, initialIndex, initialPartIndex, safeExercises.length]);
@@ -570,12 +834,53 @@ export default function ExerciseViewerModal({
     [cleanTargetName, canonicalMuscle]
   );
 
+  const rawAnimOrVideo = targetExerciseObj
+    ? String(
+        targetExerciseObj?.video_url ||
+          targetExerciseObj?.videoUrl ||
+          matchedRemote?.video_url ||
+          matchedRemote?.videoUrl ||
+          ((!hasParts || groupInfo.isSupersetList) &&
+            (targetExerciseObj?.animation_url || matchedRemote?.animation_url)) ||
+          (resolveAnimationUrl
+            ? resolveAnimationUrl(targetExerciseObj, remoteExercises, cleanTargetName)
+            : '') ||
+          ''
+      ).trim()
+    : '';
+  const isGifOrWebpUrl = Boolean(
+    rawAnimOrVideo && /\.(gif|webp)(\?|#|$)/i.test(rawAnimOrVideo)
+  );
+  const isVideoStreamUrl = Boolean(
+    rawAnimOrVideo &&
+      !isGifOrWebpUrl &&
+      (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(rawAnimOrVideo) ||
+        Boolean(
+          targetExerciseObj?.video_url ||
+            targetExerciseObj?.videoUrl ||
+            matchedRemote?.video_url ||
+            matchedRemote?.videoUrl
+        ))
+  );
+  const hasCustomStageMedia = Boolean(
+    isVideoStreamUrl ||
+      isGifOrWebpUrl ||
+      (rawAnimOrVideo && /^(https?:\/\/|\/|data:(?:image|video))/i.test(rawAnimOrVideo))
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     setAnatomyView(anatomySpec.autoView || 'frontal');
-  }, [isOpen, clampedIdx, activePartIdx, cleanTargetName, anatomySpec.autoView]);
+    setStageMode(hasCustomStageMedia ? 'motion' : 'muscles');
+  }, [isOpen, clampedIdx, activePartIdx, cleanTargetName, anatomySpec.autoView, hasCustomStageMedia]);
 
   if (!isOpen) return null;
+
+  const isReadOnlyMode = Boolean(
+    readOnly ||
+      /solo\s*lectura/i.test(String(headerEyebrow || '')) ||
+      typeof onSwapExercise !== 'function'
+  );
 
   const rawEquipCandidate =
     selectedEntry?.partData?.equipment ||
@@ -608,42 +913,17 @@ export default function ExerciseViewerModal({
     ? rawMachineLabel
     : 'Máquina';
 
-  const rawAnimOrVideo = targetExerciseObj
-    ? String(
-        targetExerciseObj?.video_url ||
-          targetExerciseObj?.videoUrl ||
-          matchedRemote?.video_url ||
-          matchedRemote?.videoUrl ||
-          ((!hasParts || groupInfo.isSupersetList) &&
-            (targetExerciseObj?.animation_url || matchedRemote?.animation_url)) ||
-          (resolveAnimationUrl
-            ? resolveAnimationUrl(targetExerciseObj, remoteExercises, cleanTargetName)
-            : '') ||
-          ''
-      ).trim()
-    : '';
-  const isGifOrWebpUrl = Boolean(
-    rawAnimOrVideo && /\.(gif|webp)(\?|#|$)/i.test(rawAnimOrVideo)
-  );
-  const isVideoStreamUrl = Boolean(
-    rawAnimOrVideo &&
-      !isGifOrWebpUrl &&
-      (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(rawAnimOrVideo) ||
-        Boolean(
-          targetExerciseObj?.video_url ||
-            targetExerciseObj?.videoUrl ||
-            matchedRemote?.video_url ||
-            matchedRemote?.videoUrl
-        ))
-  );
-  const hasCustomStageMedia = isVideoStreamUrl || isGifOrWebpUrl;
-
   const stageExerciseProp = targetExerciseObj
     ? {
         ...targetExerciseObj,
         name: cleanTargetName,
         ejercicio: cleanTargetName,
         muscle_group: canonicalMuscle,
+        movement_pattern:
+          targetExerciseObj?.movement_pattern ||
+          targetExerciseObj?.movementPattern ||
+          matchedRemote?.movement_pattern ||
+          '',
         animation_url: hasCustomStageMedia ? '' : rawAnimOrVideo,
         equipment_type: displayEquipment,
       }
@@ -687,7 +967,18 @@ export default function ExerciseViewerModal({
     ).trim()
   );
 
-  const tempoSpec = buildTempoSpec(targetExerciseObj?.tempo, cleanTargetName);
+  const tempoSpec = resolveTempoCues(
+    {
+      ...targetExerciseObj,
+      name: cleanTargetName,
+      movement_pattern:
+        targetExerciseObj?.movement_pattern ||
+        targetExerciseObj?.movementPattern ||
+        matchedRemote?.movement_pattern ||
+        '',
+    },
+    targetExerciseObj?.tempo
+  );
   const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     `como hacer ${cleanTargetName} ejercicio gym`
   )}`;
@@ -832,7 +1123,11 @@ export default function ExerciseViewerModal({
                       {maintenanceMachineTitle ? ` (${maintenanceMachineTitle})` : ''}
                     </span>
                   </div>
-                  {typeof onSwapExercise === 'function' && (
+                  {isReadOnlyMode ? (
+                    <span className="text-[11px] font-semibold text-red-200/90 leading-snug">
+                      Podrás cambiar este ejercicio en 1 toque al iniciar tu sesión
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => {
@@ -851,27 +1146,14 @@ export default function ExerciseViewerModal({
                 </div>
               )}
 
-              {/* Escenario de altura estrictamente fija con switch Animación (default) | Músculos 3D */}
-              <div className="relative h-[220px] sm:h-[245px] w-full rounded-2xl border border-white/10 bg-[#0b0b0e] overflow-hidden shrink-0">
+              {/* Escenario limpio sin caja rectangular con switch [Músculos 3D] (izq) | [Animación] (der) */}
+              <div className="relative h-[228px] sm:h-[252px] w-full rounded-2xl overflow-hidden shrink-0">
                 {/* Switch compacto esquina superior izquierda */}
                 <div
                   role="tablist"
                   aria-label="Modo de visualización del ejercicio"
                   className="absolute top-2.5 left-2.5 z-30 inline-flex items-center rounded-full border border-white/15 bg-black/80 backdrop-blur-md p-0.5 text-[10px] font-extrabold shadow-lg"
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={stageMode === 'motion'}
-                    onClick={() => setStageMode('motion')}
-                    className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
-                      stageMode === 'motion'
-                        ? 'bg-[var(--bh-accent,#DC2626)] text-white shadow-sm'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    Animación
-                  </button>
                   <button
                     type="button"
                     role="tab"
@@ -884,6 +1166,19 @@ export default function ExerciseViewerModal({
                     }`}
                   >
                     Músculos 3D
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={stageMode === 'motion'}
+                    onClick={() => setStageMode('motion')}
+                    className={`rounded-full px-2.5 py-1 transition cursor-pointer ${
+                      stageMode === 'motion'
+                        ? 'bg-[var(--bh-accent,#DC2626)] text-white shadow-sm'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    Animación
                   </button>
                 </div>
 
@@ -923,7 +1218,7 @@ export default function ExerciseViewerModal({
                     playsInline
                     className="h-full w-full object-contain bg-black"
                   />
-                ) : isGifOrWebpUrl ? (
+                ) : isGifOrWebpUrl || hasCustomStageMedia ? (
                   <img
                     key={`viewer-gif-${clampedIdx}-${activePartIdx}-${rawAnimOrVideo}`}
                     src={rawAnimOrVideo}
@@ -970,40 +1265,50 @@ export default function ExerciseViewerModal({
                 </div>
               </div>
 
-              {/* Guía de Tempo animada compacta (GPU transform) */}
-              <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+              {/* Guía de Tempo continua de 3 fases (sin saltos al borde) */}
+              {tempoSpec.hideTempoBar ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                   <span className="font-black uppercase tracking-wider text-zinc-300 shrink-0">
                     {tempoSpec.badge}
                   </span>
-                  <span className="font-semibold text-zinc-200 truncate">
+                  <span className="font-semibold text-zinc-200 text-right leading-snug">
                     {tempoSpec.text}
                   </span>
                 </div>
-                <div className="relative h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                  <motion.div
-                    aria-hidden="true"
-                    animate={
-                      tempoSpec.isIsometric
-                        ? { opacity: [0.45, 0.95, 0.45] }
-                        : { x: ['-10%', '220%'] }
-                    }
-                    transition={
-                      tempoSpec.isIsometric
-                        ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
-                        : { duration: 3.2, repeat: Infinity, ease: 'easeInOut' }
-                    }
-                    style={{
-                      width: tempoSpec.isIsometric ? '100%' : '32%',
-                      background:
-                        'linear-gradient(90deg, transparent, var(--bh-accent-bright, #EF4444), transparent)',
-                    }}
-                    className="h-full rounded-full will-change-transform"
-                  />
+              ) : (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-black uppercase tracking-wider text-zinc-300 shrink-0">
+                      {tempoSpec.badge}
+                    </span>
+                    <span className="font-semibold text-zinc-200 text-right leading-snug">
+                      {tempoSpec.text}
+                    </span>
+                  </div>
+                  <div className="relative h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                    <span
+                      aria-hidden="true"
+                      className="bh-tempo-cycle absolute inset-y-0 w-10 rounded-full"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, rgba(var(--bh-accent-rgb,220,38,38),0.25), var(--bh-accent-bright, #EF4444), rgba(var(--bh-accent-rgb,220,38,38),0.25))',
+                        boxShadow: '0 0 12px rgba(var(--bh-accent-rgb,220,38,38),0.75)',
+                      }}
+                    />
+                  </div>
+                  {Array.isArray(tempoSpec.phases) && (
+                    <div className="grid grid-cols-3 gap-1 text-[10px] font-bold text-zinc-400 text-center">
+                      <span>1. {tempoSpec.phases[0]}</span>
+                      <span className="text-amber-300/90">2. {tempoSpec.phases[1]}</span>
+                      <span style={{ color: 'var(--bh-accent-bright, #EF4444)' }}>
+                        3. {tempoSpec.phases[2]}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
 
-              {/* Técnica colapsable + Nota + Link discreto a video */}
+              {/* Técnica colapsable + Nota + Botón con contraste claro Ver técnica en video */}
               <div className="space-y-2">
                 {(guide || noteText) && (
                   <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
@@ -1042,9 +1347,9 @@ export default function ExerciseViewerModal({
                   href={youtubeSearchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-4 py-2.5 text-xs font-bold text-zinc-300 hover:text-white inline-flex items-center justify-center gap-1.5 transition"
+                  className="w-full rounded-2xl border border-white/25 bg-white/[0.09] hover:bg-white/[0.16] px-4 py-3 text-xs font-black text-white shadow-md inline-flex items-center justify-center gap-2 transition"
                 >
-                  <ExternalLink className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                  <ExternalLink className="h-3.5 w-3.5 text-[var(--bh-accent-bright,#EF4444)] shrink-0" />
                   <span>Ver técnica en video</span>
                 </a>
               </div>

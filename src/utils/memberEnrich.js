@@ -131,12 +131,79 @@ export function addMonthsAndDaysISO(baseDateStr, monthsToAdd = 1, extraDays = 1)
   return toISODate(withExtra);
 }
 
+export const PLAN_DISCIPLINE_OPTIONS = [
+  { value: 'pesas', label: 'Pesas' },
+  { value: 'zumba', label: 'Zumba' },
+  { value: 'box', label: 'Box' },
+  { value: 'mixto', label: 'Mixto' },
+];
+
+export function normalizePlanDiscipline(rawDiscipline = '', planNameOrId = '') {
+  const cleanRaw = normalizeText(rawDiscipline);
+  if (cleanRaw === 'pesas' || cleanRaw === 'fitness' || cleanRaw === 'gimnasio' || cleanRaw === 'gym') {
+    return 'pesas';
+  }
+  if (cleanRaw === 'zumba' || cleanRaw === 'baile') {
+    return 'zumba';
+  }
+  if (cleanRaw === 'box' || cleanRaw === 'boxeo' || cleanRaw === 'boxing') {
+    return 'box';
+  }
+  if (cleanRaw === 'mixto' || cleanRaw === 'combo' || cleanRaw === 'full' || cleanRaw === 'all') {
+    return 'mixto';
+  }
+  const hint = normalizeText(planNameOrId);
+  if (/\bzumba\b|\bbaile\b/.test(hint)) return 'zumba';
+  if (/\bbox\b|\bboxeo\b|\bboxing\b/.test(hint)) return 'box';
+  if (/\bmixto\b|\bcombo\b|\bfull\s*pass\b|\btodas?\b/.test(hint)) return 'mixto';
+  return 'pesas';
+}
+
+export function getPlanDisciplineLabel(rawDiscipline = '', planNameOrId = '') {
+  const key = normalizePlanDiscipline(rawDiscipline, planNameOrId);
+  return PLAN_DISCIPLINE_OPTIONS.find((opt) => opt.value === key)?.label || 'Pesas';
+}
+
+export function getPlanDisciplineBadgeMeta(rawDiscipline = '', planNameOrId = '') {
+  const key = normalizePlanDiscipline(rawDiscipline, planNameOrId);
+  if (key === 'zumba') {
+    return {
+      key,
+      label: 'Zumba',
+      darkBadgeCls: 'border-fuchsia-400/35 bg-fuchsia-500/12 text-fuchsia-200',
+      lightBadgeCls: 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-700',
+    };
+  }
+  if (key === 'box') {
+    return {
+      key,
+      label: 'Box',
+      darkBadgeCls: 'border-amber-400/35 bg-amber-500/12 text-amber-200',
+      lightBadgeCls: 'border-amber-200 bg-amber-50 text-amber-800',
+    };
+  }
+  if (key === 'mixto') {
+    return {
+      key,
+      label: 'Mixto',
+      darkBadgeCls: 'border-sky-400/35 bg-sky-500/12 text-sky-200',
+      lightBadgeCls: 'border-sky-200 bg-sky-50 text-sky-700',
+    };
+  }
+  return {
+    key: 'pesas',
+    label: 'Pesas',
+    darkBadgeCls: 'border-white/15 bg-white/[0.06] text-zinc-200',
+    lightBadgeCls: 'border-zinc-200 bg-zinc-100 text-zinc-700',
+  };
+}
+
 export const CANONICAL_PLANS_FALLBACK = [
-  { id: 'mensual', name: 'Mensualidad', duration_days: 30, price: 750, sort_order: 1, is_active: true, active: true },
-  { id: 'estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, sort_order: 2, is_active: true, active: true },
-  { id: 'quincena', name: 'Quincena', duration_days: 15, price: 420, sort_order: 3, is_active: true, active: true },
-  { id: 'semana', name: 'Semana', duration_days: 7, price: 260, sort_order: 4, is_active: true, active: true },
-  { id: 'visita', name: 'Visita', duration_days: 1, price: 90, sort_order: 5, is_active: true, active: true },
+  { id: 'mensual', name: 'Mensualidad', duration_days: 30, price: 750, discipline: 'pesas', sort_order: 1, is_active: true, active: true },
+  { id: 'estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, discipline: 'pesas', sort_order: 2, is_active: true, active: true },
+  { id: 'quincena', name: 'Quincena', duration_days: 15, price: 420, discipline: 'pesas', sort_order: 3, is_active: true, active: true },
+  { id: 'semana', name: 'Semana', duration_days: 7, price: 260, discipline: 'pesas', sort_order: 4, is_active: true, active: true },
+  { id: 'visita', name: 'Visita', duration_days: 1, price: 90, discipline: 'pesas', sort_order: 5, is_active: true, active: true },
 ];
 
 export const CANONICAL_SCHEDULES_FALLBACK = [
@@ -259,6 +326,7 @@ export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) 
           Number.isFinite(resolvedPrice) && resolvedPrice > 0
             ? resolvedPrice
             : fallbackDef?.price || 100,
+        discipline: normalizePlanDiscipline(p.discipline, `${resolvedId} ${resolvedName}`),
         sort_order: resolvedSort,
         is_active: true,
         active: true,
@@ -275,6 +343,7 @@ export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) 
       name: def.name,
       duration_days: def.duration_days,
       price: Number.isFinite(resolvedPrice) && resolvedPrice > 0 ? resolvedPrice : def.price,
+      discipline: normalizePlanDiscipline(def.discipline, `${def.id} ${def.name}`),
       sort_order: def.sort_order,
       is_active: true,
       active: true,

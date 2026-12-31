@@ -27,6 +27,7 @@ import {
   resolveScheduledTemplateEntry,
   splitCustomTemplatesAndPrograms,
 } from '../data/weeklyPlansCatalog';
+import { hydrateExerciseFromCatalog } from '../utils/exerciseCatalog';
 
 function cleanCloudRoutineTitle(rawTitle = '') {
   return String(rawTitle || '')
@@ -386,8 +387,9 @@ export default function MemberTemplatesHub({
       daysArr.forEach((d, idx) => {
         const wKey = normalizeWeekKeySafe(d?.key || `dia-${idx + 1}`, d?.label || '');
         const meta = customWeekDays[idx] || customWeekDays.find((w) => w.key === wKey) || customWeekDays[idx % 7];
-        const exList = Array.isArray(d?.exercises) ? d.exercises : [];
-        if (exList.length === 0) return;
+        const rawList = Array.isArray(d?.exercises) ? d.exercises : [];
+        if (rawList.length === 0) return;
+        const exList = rawList.map((ex) => hydrateExerciseFromCatalog(ex, remoteExercises));
         const totalSets = exList.reduce((sum, ex) => sum + Math.max(1, Number(ex?.series) || 4), 0);
         resolvedDays.push({
           key: d.key || wKey,
@@ -407,8 +409,9 @@ export default function MemberTemplatesHub({
       daysArr.forEach((d, idx) => {
         const wKey = normalizeWeekKeySafe(d?.dayKey || `dia-${idx + 1}`, d?.label || d?.day || '');
         const meta = customWeekDays.find((w) => w.key === wKey) || customWeekDays[idx % 7];
-        const exList = Array.isArray(d?.exercises) ? d.exercises : [];
-        if (exList.length === 0) return;
+        const rawList = Array.isArray(d?.exercises) ? d.exercises : [];
+        if (rawList.length === 0) return;
+        const exList = rawList.map((ex) => hydrateExerciseFromCatalog(ex, remoteExercises));
         const totalSets = exList.reduce((sum, ex) => sum + Math.max(1, Number(ex?.series) || 4), 0);
         resolvedDays.push({
           key: wKey,
@@ -420,18 +423,26 @@ export default function MemberTemplatesHub({
         });
       });
     } else if (sourceKind === 'shared_weekly') {
-      customWeekDays.forEach((wd) => {
-        const dayObj = sourcePlan.payload?.schedule?.[wd.key];
+      const fallbackDays = Array.isArray(sourcePlan.payload?.days) ? sourcePlan.payload.days : [];
+      customWeekDays.forEach((wd, idx) => {
+        const dayObj =
+          sourcePlan.payload?.schedule?.[wd.key] ||
+          fallbackDays.find((d) => normalizeWeekKeySafe(d?.key || '', d?.label || '') === wd.key) ||
+          fallbackDays[idx] ||
+          null;
         const exRaw = Array.isArray(dayObj?.exercises) ? dayObj.exercises : [];
         if (!dayObj || exRaw.length === 0) return;
-        const exResolved = exRaw.map((sp, idx) => ({
-          ...sp,
-          uid: sp?.uid || `PRV-${sourcePlan.id}-${wd.key}-${idx}`,
-          name: sp?.name || sp?.ejercicio || 'Ejercicio',
-          ejercicio: sp?.ejercicio || sp?.name || 'Ejercicio',
-          series: Math.max(1, Number(sp?.series) || 4),
-          reps: String(sp?.reps || '10–12'),
-        }));
+        const exResolved = exRaw.map((sp, exIdx) => {
+          const hydrated = hydrateExerciseFromCatalog(sp, remoteExercises);
+          return {
+            ...hydrated,
+            uid: hydrated?.uid || `PRV-${sourcePlan.id}-${wd.key}-${exIdx}`,
+            name: hydrated?.name || hydrated?.ejercicio || 'Ejercicio',
+            ejercicio: hydrated?.ejercicio || hydrated?.name || 'Ejercicio',
+            series: Math.max(1, Number(hydrated?.series) || 4),
+            reps: String(hydrated?.reps || '10–12'),
+          };
+        });
         const totalSets = exResolved.reduce(
           (sum, ex) => sum + Math.max(1, Number(ex?.series) || 4),
           0
@@ -445,6 +456,36 @@ export default function MemberTemplatesHub({
           estMins: Math.max(20, Math.round(totalSets * 2.4)),
         });
       });
+      if (resolvedDays.length === 0 && fallbackDays.length > 0) {
+        fallbackDays.forEach((dayObj, idx) => {
+          const exRaw = Array.isArray(dayObj?.exercises) ? dayObj.exercises : [];
+          if (exRaw.length === 0) return;
+          const wd = customWeekDays[idx % 7];
+          const exResolved = exRaw.map((sp, exIdx) => {
+            const hydrated = hydrateExerciseFromCatalog(sp, remoteExercises);
+            return {
+              ...hydrated,
+              uid: hydrated?.uid || `PRV-${sourcePlan.id}-fb-${idx}-${exIdx}`,
+              name: hydrated?.name || hydrated?.ejercicio || 'Ejercicio',
+              ejercicio: hydrated?.ejercicio || hydrated?.name || 'Ejercicio',
+              series: Math.max(1, Number(hydrated?.series) || 4),
+              reps: String(hydrated?.reps || '10–12'),
+            };
+          });
+          const totalSets = exResolved.reduce(
+            (sum, ex) => sum + Math.max(1, Number(ex?.series) || 4),
+            0
+          );
+          resolvedDays.push({
+            key: dayObj.key || wd.key,
+            label: dayObj.label || wd.label,
+            shortPill: wd.pill,
+            name: dayObj.name || wd.label,
+            exercises: exResolved,
+            estMins: Math.max(20, Math.round(totalSets * 2.4)),
+          });
+        });
+      }
     } else {
       customWeekDays.forEach((wd) => {
         const dayObj = sourcePlan.schedule?.[wd.key];
@@ -454,12 +495,13 @@ export default function MemberTemplatesHub({
           const r = resolveExerciseWithAliases
             ? resolveExerciseWithAliases(sp, catalogForPlans, null, `${sourcePlan.id}-${wd.key}`, idx)
             : { ...sp, name: sp?.name || 'Ejercicio' };
+          const hydrated = hydrateExerciseFromCatalog(r, remoteExercises);
           return {
-            ...r,
-            name: r.name || sp?.name || 'Ejercicio',
-            ejercicio: r.name || sp?.name || 'Ejercicio',
-            series: Math.max(1, Number(r.series ?? sp?.series) || 4),
-            reps: String(r.reps || sp?.reps || '10–12'),
+            ...hydrated,
+            name: hydrated.name || sp?.name || 'Ejercicio',
+            ejercicio: hydrated.name || sp?.name || 'Ejercicio',
+            series: Math.max(1, Number(hydrated.series ?? sp?.series) || 4),
+            reps: String(hydrated.reps || sp?.reps || '10–12'),
           };
         });
         const totalSets = exResolved.reduce(
@@ -918,12 +960,14 @@ export default function MemberTemplatesHub({
   return (
     <div
       key="plantillas"
-      className={`space-y-4 ${
-        isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-36'
-      } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
+      className={`w-full max-w-full min-w-0 overflow-x-hidden space-y-4 ${
+        isFloatingWorkoutBarVisible
+          ? 'pb-[calc(14rem+env(safe-area-inset-bottom,0px))]'
+          : 'pb-[calc(8.5rem+env(safe-area-inset-bottom,0px))]'
+      }`}
     >
-      {/* Barra superior del Hub: Mi Semana | Explorar | Mis Rutinas */}
-      <div className="bh-glass-panel bh-specular-top rounded-2xl p-1.5 grid grid-cols-3 gap-1">
+      {/* Nivel 2 minimalista sin caja pesada: Mi Semana | Explorar | Mis Rutinas con línea láser roja 2px */}
+      <div className="w-full min-w-0 border-b border-white/[0.08] grid grid-cols-3 gap-1 px-0.5">
         {[
           { id: 'semana', label: 'Mi Semana' },
           {
@@ -947,26 +991,30 @@ export default function MemberTemplatesHub({
                 setOpenMenuTplId(null);
                 onChangePlantillasTab?.(tabItem.id);
               }}
-              className={`relative rounded-xl py-2.5 px-2 text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                isTabActive ? 'text-white font-black' : 'text-zinc-400 hover:text-white font-semibold'
+              className={`relative min-w-0 pt-1.5 pb-2.5 px-1.5 text-xs transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                isTabActive
+                  ? 'text-white font-black'
+                  : 'text-zinc-500 hover:text-zinc-200 font-semibold'
               }`}
             >
-              {isTabActive && (
-                <motion.span
-                  layoutId="bh-templates-subtab-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 rounded-xl bh-cta-skin shadow-sm"
-                />
-              )}
               <span className="relative z-10 truncate">{tabItem.label}</span>
               {typeof tabItem.count === 'number' && (
                 <span
-                  className={`relative z-10 rounded-full px-1.5 py-0.2 text-[10px] font-bold bh-tabular ${
-                    isTabActive ? 'bg-white/20 text-white' : 'bg-white/[0.07] text-zinc-300'
+                  className={`relative z-10 shrink-0 rounded-full px-1.5 py-0.2 text-[10px] font-bold bh-tabular ${
+                    isTabActive
+                      ? 'bg-white/[0.14] text-white'
+                      : 'bg-white/[0.05] text-zinc-400'
                   }`}
                 >
                   {tabItem.count}
                 </span>
+              )}
+              {isTabActive && (
+                <motion.span
+                  layoutId="bh-templates-laser-line"
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  className="absolute bottom-0 left-2.5 right-2.5 h-[2px] rounded-full bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#DC2626] shadow-[0_0_12px_rgba(239,68,68,0.88)]"
+                />
               )}
             </motion.button>
           );
@@ -1014,11 +1062,11 @@ export default function MemberTemplatesHub({
       {activeTab === 'semana' && (
         <motion.div
           key="hub-tab-semana"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="space-y-4"
+          initial={{ opacity: 0, x: 12, y: 4 }}
+          animate={{ opacity: 1, x: 0, y: 0 }}
+          exit={{ opacity: 0, x: -10, y: -2 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
+          className="w-full max-w-full min-w-0 overflow-x-hidden space-y-4 pb-2"
         >
           <section className="bh-glass-panel bh-specular-top rounded-[26px] p-4 sm:p-5 space-y-4">
             {/* Header compacto */}
@@ -1075,7 +1123,7 @@ export default function MemberTemplatesHub({
 
             {/* Tira superior interactiva de 7 días (L M M J V S D) */}
             <div className="grid grid-cols-7 gap-1.5">
-              {customWeekDays.map((wd) => {
+              {customWeekDays.map((wd, wdIdx) => {
                 const dayTpl = resolveDayAssignedTemplate(wd.key);
                 const isSelected = summaryDayMeta.key === wd.key;
                 const isToday = wd.key === realTodayKey;
@@ -1090,29 +1138,44 @@ export default function MemberTemplatesHub({
                 );
 
                 return (
-                  <button
+                  <motion.button
                     key={`strip-${wd.key}`}
                     type="button"
+                    whileTap={{ scale: 0.92 }}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 26, delay: wdIdx * 0.03 }}
                     onClick={() => onSelectWeekDay?.(wd.key)}
-                    className={`rounded-2xl border py-2 px-1 flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                    className={`relative rounded-2xl border py-2 px-1 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                       isSelected
                         ? isToday
-                          ? 'border-[#EF4444] bg-[#DC2626] text-white shadow-[0_6px_16px_rgba(220,38,38,0.32)]'
-                          : 'border-white bg-white text-zinc-950 font-black'
+                          ? 'border-[#EF4444]/80 text-white'
+                          : 'border-white/80 text-zinc-950 font-black'
                         : isToday
-                        ? 'border-[#EF4444]/60 bg-[#DC2626]/15 text-white'
+                        ? 'border-[#EF4444]/55 bg-[#DC2626]/14 text-white shadow-[0_0_16px_rgba(239,68,68,0.22)]'
                         : dayTpl
                         ? 'border-white/[0.08] bg-[#18181D] text-zinc-200 hover:border-white/25'
                         : 'border-white/[0.05] bg-[#0E0E12] text-zinc-500 hover:border-white/15'
                     }`}
                   >
-                    <span className="text-[9px] font-black uppercase leading-none h-2.5">
+                    {isSelected && (
+                      <motion.span
+                        layoutId="bh-myweek-day-pill"
+                        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
+                        className={`absolute inset-0 rounded-2xl ${
+                          isToday
+                            ? 'bg-gradient-to-b from-[#EF4444] to-[#B91C1C] shadow-[0_6px_18px_rgba(220,38,38,0.38)]'
+                            : 'bg-white shadow-[0_4px_14px_rgba(255,255,255,0.2)]'
+                        }`}
+                      />
+                    )}
+                    <span className="relative z-10 text-[9px] font-black uppercase leading-none h-2.5">
                       {isToday ? 'HOY' : ''}
                     </span>
-                    <span className="text-xs font-black leading-none">
+                    <span className="relative z-10 text-xs font-black leading-none">
                       {DAY_SHORT_CODE[wd.key] || wd.pill?.[0]}
                     </span>
-                    <div className="h-3.5 flex items-center justify-center">
+                    <div className="relative z-10 h-3.5 flex items-center justify-center">
                       {isCompletedDay ? (
                         <Check
                           className={`h-3 w-3 stroke-[3] ${
@@ -1136,7 +1199,7 @@ export default function MemberTemplatesHub({
                         />
                       )}
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1300,19 +1363,29 @@ export default function MemberTemplatesHub({
             <div className="px-1 text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
               Panorama semanal
             </div>
-            <div className="divide-y divide-white/[0.06]">
-              {customWeekDays.map((wd) => {
+            <div className="space-y-1">
+              {customWeekDays.map((wd, wdIdx) => {
                 const dayTpl = resolveDayAssignedTemplate(wd.key);
                 const isSelected = summaryDayMeta.key === wd.key;
                 const isToday = wd.key === realTodayKey;
                 const dayCount = Array.isArray(dayTpl?.exercises) ? dayTpl.exercises.length : 0;
                 return (
-                  <button
+                  <motion.button
                     key={`overview-${wd.key}`}
                     type="button"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 28, delay: wdIdx * 0.04 }}
+                    whileTap={{ scale: 0.985 }}
                     onClick={() => onSelectWeekDay?.(wd.key)}
-                    className={`w-full px-2.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer rounded-xl ${
-                      isSelected ? 'bg-[#18181D]' : 'hover:bg-white/[0.03]'
+                    className={`w-full px-2.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer rounded-xl border ${
+                      isToday
+                        ? 'bg-red-500/[0.08] border-red-500/30 shadow-[0_0_18px_-6px_rgba(239,68,68,0.45)]'
+                        : isSelected
+                        ? 'bg-[#18181D] border-white/[0.12]'
+                        : dayTpl
+                        ? 'bg-white/[0.02] border-white/[0.04] hover:bg-white/[0.04]'
+                        : 'border-transparent hover:bg-white/[0.03]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1336,14 +1409,18 @@ export default function MemberTemplatesHub({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {dayCount > 0 && (
-                        <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
+                      {dayCount > 0 ? (
+                        <span className="text-[10px] font-semibold text-zinc-300 bh-tabular">
                           {dayCount} ej.
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-medium text-zinc-500">
+                          Libre
                         </span>
                       )}
                       <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1355,47 +1432,81 @@ export default function MemberTemplatesHub({
       {activeTab === 'mis' && (
         <motion.div
           key="hub-tab-mis"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="space-y-4"
+          initial={{ opacity: 0, x: 12 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -10 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+          className="w-full max-w-full min-w-0 overflow-x-hidden space-y-4 pb-8"
         >
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <div>
+          <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-base font-black text-white tracking-tight">Mis Rutinas</h2>
               <p className="text-[11px] text-zinc-400">
                 Programas semanales guardados listos para aplicar o entrenar.
               </p>
             </div>
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 450, damping: 24 }}
               onClick={onOpenCreateTemplate}
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 px-3.5 py-2 text-xs font-black cursor-pointer shadow-sm transition"
+              className="bh-cta-skin bh-cta-sheen shrink-0 inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-black text-white cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-              <span>Nueva</span>
-            </button>
+              <span>+ Crear rutina</span>
+            </motion.button>
           </div>
 
           {savedWeeklyPrograms.length === 0 ? (
-            <div className="bh-glass-panel bh-specular-top rounded-[24px] p-6 text-center space-y-3">
-              <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
-                <Layers className="h-4 w-4" />
-              </div>
-              <div className="text-sm font-black text-white">Aún no tienes rutinas propias</div>
-              <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
-                Crea una con <strong className="text-white">+ Nueva</strong> o guarda programas completos desde{' '}
-                <strong className="text-white">Explorar</strong>.
-              </p>
-              <button
-                type="button"
-                onClick={() => onChangePlantillasTab?.('explorar')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#DC2626] hover:bg-[#EF4444] px-4 py-2 text-xs font-black text-white cursor-pointer transition"
+            <motion.div
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+              className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[26px] p-7 text-center space-y-3.5"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bh-radial-aurora"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 75% 60% at 50% 0%, rgba(var(--bh-accent-rgb,220,38,38),0.20), transparent 72%)',
+                }}
+              />
+              <motion.div
+                animate={{ y: [0, -4, 0] }}
+                transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+                className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
               >
-                <span>Explorar programas →</span>
-              </button>
-            </div>
+                <Layers className="h-5 w-5" style={{ color: 'var(--bh-accent-bright, #ef4444)' }} />
+              </motion.div>
+              <div className="relative space-y-1">
+                <div className="text-sm font-black text-white">Aún no tienes rutinas propias</div>
+                <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
+                  Crea tu programa semanal con <strong className="text-white">+ Crear rutina</strong> o guarda planes completos desde{' '}
+                  <strong className="text-white">Explorar</strong>.
+                </p>
+              </div>
+              <div className="relative flex flex-wrap items-center justify-center gap-2 pt-1">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  onClick={onOpenCreateTemplate}
+                  className="bh-cta-skin bh-cta-sheen inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black text-white cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+                  <span>Crear rutina</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => onChangePlantillasTab?.('explorar')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.08] px-4 py-2 text-xs font-bold text-zinc-100 cursor-pointer transition"
+                >
+                  <span>Explorar programas →</span>
+                </motion.button>
+              </div>
+            </motion.div>
           ) : (
             <div className="space-y-5">
               {savedWeeklyPrograms.length > 0 && (
@@ -1428,16 +1539,16 @@ export default function MemberTemplatesHub({
                     return (
                       <motion.div
                         key={prog.id}
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 0.15 }}
+                        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
                         transition={{
-                          duration: 0.26,
-                          delay: Math.min(progIdx, 5) * 0.045,
-                          ease: [0.16, 1, 0.3, 1],
+                          type: 'spring',
+                          stiffness: 340,
+                          damping: 28,
+                          delay: Math.min(progIdx, 6) * 0.05,
                         }}
-                        className={`bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3 transition ${
-                          isProgActive ? '!border-emerald-500/45' : ''
+                        className={`bh-glass-panel bh-specular-top relative overflow-hidden rounded-[24px] p-4 space-y-3 transition ${
+                          isProgActive ? '!border-emerald-500/45 shadow-[0_12px_32px_-12px_rgba(16,185,129,0.28)]' : ''
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2.5">
@@ -1547,8 +1658,9 @@ export default function MemberTemplatesHub({
 
                         <div className="space-y-2 pt-0.5">
                           <div className="grid grid-cols-2 gap-2">
-                            <button
+                            <motion.button
                               type="button"
+                              whileTap={{ scale: 0.96 }}
                               disabled={isSavingTemplate}
                               onClick={async () => {
                                 const res = await onApplySavedWeeklyProgram?.(prog);
@@ -1562,28 +1674,30 @@ export default function MemberTemplatesHub({
                                   });
                                 }
                               }}
-                              className="rounded-xl bg-[#DC2626] hover:bg-[#EF4444] py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 shadow-[0_6px_16px_rgba(220,38,38,0.25)] transition cursor-pointer disabled:opacity-50"
+                              className="bh-cta-skin bh-cta-sheen rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                             >
                               <Check className="h-3.5 w-3.5 stroke-[2.75] shrink-0" />
                               <span>Aplicar toda la semana</span>
-                            </button>
-                            <button
+                            </motion.button>
+                            <motion.button
                               type="button"
+                              whileTap={{ scale: 0.96 }}
                               onClick={() => openProgramViewer(prog, 'saved_program')}
                               className="rounded-xl border border-white/[0.12] bg-[#18181D] hover:bg-white/[0.1] py-2.5 px-3 text-xs font-bold text-zinc-100 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                             >
                               <Eye className="h-3.5 w-3.5 shrink-0" />
                               <span>Ver días</span>
-                            </button>
+                            </motion.button>
                           </div>
-                          <button
+                          <motion.button
                             type="button"
+                            whileTap={{ scale: 0.975 }}
                             onClick={() => onShareSavedProgram?.(prog)}
                             className="w-full rounded-xl border border-white/[0.09] bg-[#18181D] hover:bg-white/[0.09] py-2 px-3 text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
                           >
                             <Share2 className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
                             <span>Publicar en Comunidad</span>
-                          </button>
+                          </motion.button>
                         </div>
                       </motion.div>
                     );
@@ -1599,50 +1713,59 @@ export default function MemberTemplatesHub({
       {activeTab === 'explorar' && (
         <motion.div
           key="hub-tab-explorar"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="space-y-3.5"
+          initial={{ opacity: 0, x: 12, y: 4 }}
+          animate={{ opacity: 1, x: 0, y: 0 }}
+          exit={{ opacity: 0, x: -10, y: -2 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
+          className="w-full max-w-full min-w-0 overflow-x-hidden space-y-3 pb-2"
         >
-          <div className="bh-glass-panel bh-specular-top rounded-2xl p-1 grid grid-cols-2 gap-1">
+          {/* Nivel 3: Switch compacto cristal oscuro con activo blanco/plateado (sin tercer bloque rojo) */}
+          <div className="w-full min-w-0 rounded-2xl border border-white/[0.08] bg-[#0B0C10]/90 p-1 grid grid-cols-2 gap-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             {[
               { id: 'planes', label: 'Programas' },
               { id: 'comunidad', label: 'Comunidad' },
             ].map((sub) => {
               const activeSub = explorarCatalogMode === sub.id;
               return (
-                <button
+                <motion.button
                   key={`exp-${sub.id}`}
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   onClick={() => {
                     onChangeExplorarMode?.(sub.id);
                     if (sub.id === 'comunidad') {
                       onLoadSharedRoutines?.();
                     }
                   }}
-                  className={`rounded-xl py-2 px-3 text-xs transition cursor-pointer ${
+                  className={`relative min-w-0 rounded-xl py-2 px-3 text-xs transition-colors cursor-pointer flex items-center justify-center ${
                     activeSub
-                      ? 'bg-[#DC2626] text-white font-black shadow-sm'
-                      : 'text-zinc-400 hover:text-white font-semibold'
+                      ? 'text-zinc-950 font-black'
+                      : 'text-zinc-400 hover:text-zinc-100 font-semibold'
                   }`}
                 >
-                  {sub.label}
-                </button>
+                  {activeSub && (
+                    <motion.span
+                      layoutId="bh-explorar-mode-pill"
+                      transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-gradient-to-b from-white to-zinc-200 shadow-[0_4px_14px_rgba(255,255,255,0.16)]"
+                    />
+                  )}
+                  <span className="relative z-10 truncate">{sub.label}</span>
+                </motion.button>
               );
             })}
           </div>
 
-          {/* Buscador + Filtros */}
-          <div className="space-y-2">
-            <div className="relative">
+          {/* Buscador + Tira única de filtros con scroll horizontal limpio */}
+          <div className="w-full min-w-0 space-y-2">
+            <div className="relative w-full min-w-0 rounded-2xl border border-white/[0.08] bg-[#121216] transition duration-200 focus-within:border-[rgba(var(--bh-accent-rgb),0.65)] focus-within:bg-[#15161C] focus-within:shadow-[0_0_22px_rgba(var(--bh-accent-rgb),0.22)]">
               <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={plantillasSearchQuery}
                 onChange={(e) => onChangeSearchQuery?.(e.target.value)}
                 placeholder="Buscar programa, músculo o ejercicio..."
-                className="w-full rounded-2xl border border-white/[0.08] bg-[#121216] pl-10 pr-8 py-2.5 text-xs font-medium text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                className="w-full min-w-0 rounded-2xl bg-transparent pl-10 pr-8 py-2.5 text-xs font-medium text-white placeholder:text-zinc-500 focus:outline-none"
               />
               {plantillasSearchQuery && (
                 <button
@@ -1656,79 +1779,103 @@ export default function MemberTemplatesHub({
               )}
             </div>
 
-            {explorarCatalogMode === 'planes' && (() => {
+            {(() => {
               const dayCountMap = new Map();
-              focusMatchedCloudTemplates.forEach((tpl) => {
-                const count = extractCloudNonEmptyDays(tpl).length;
-                const k = String(count);
-                dayCountMap.set(k, (dayCountMap.get(k) || 0) + 1);
-              });
+              if (explorarCatalogMode === 'planes') {
+                focusMatchedCloudTemplates.forEach((tpl) => {
+                  const count = extractCloudNonEmptyDays(tpl).length;
+                  const k = String(count);
+                  dayCountMap.set(k, (dayCountMap.get(k) || 0) + 1);
+                });
+              }
               return (
-                <div
-                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-                >
-                  {[
-                    { id: 'todos', label: 'Todos', count: focusMatchedCloudTemplates.length },
-                    { id: '3', label: '3 días', count: dayCountMap.get('3') || 0 },
-                    { id: '4', label: '4 días', count: dayCountMap.get('4') || 0 },
-                    { id: '5', label: '5 días', count: dayCountMap.get('5') || 0 },
-                    { id: '6', label: '6 días', count: dayCountMap.get('6') || 0 },
-                  ].map((chip) => {
-                    const activeChip = plantillasDaysFilter === chip.id;
-                    return (
-                      <button
-                        key={`df-${chip.id}`}
-                        type="button"
-                        onClick={() => onChangeDaysFilter?.(chip.id)}
-                        className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer bh-tabular ${
-                          activeChip
-                            ? 'border-white bg-white text-zinc-950 font-black'
-                            : chip.count === 0
-                            ? 'border-white/[0.06] bg-[#121216] text-zinc-500 hover:text-zinc-300'
-                            : 'border-white/[0.08] bg-[#121216] text-zinc-300 hover:bg-[#18181D]'
-                        }`}
-                      >
-                        {chip.label} ({chip.count})
-                      </button>
-                    );
-                  })}
+                <div className="w-full min-w-0 overflow-hidden">
+                  <div
+                    style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                    className="no-scrollbar flex w-full min-w-0 items-center gap-1.5 overflow-x-auto px-0.5 pb-0.5 scroll-px-1"
+                  >
+                    {explorarCatalogMode === 'planes' && (
+                      <>
+                        {[
+                          { id: 'todos', label: 'Todos', count: focusMatchedCloudTemplates.length },
+                          { id: '3', label: '3d', count: dayCountMap.get('3') || 0 },
+                          { id: '4', label: '4d', count: dayCountMap.get('4') || 0 },
+                          { id: '5', label: '5d', count: dayCountMap.get('5') || 0 },
+                          { id: '6', label: '6d', count: dayCountMap.get('6') || 0 },
+                        ].map((chip) => {
+                          const activeChip = plantillasDaysFilter === chip.id;
+                          return (
+                            <motion.button
+                              key={`df-${chip.id}`}
+                              type="button"
+                              whileTap={{ scale: 0.92 }}
+                              animate={{ scale: activeChip ? 1.03 : 1 }}
+                              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                              onClick={() => onChangeDaysFilter?.(chip.id)}
+                              className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer bh-tabular whitespace-nowrap ${
+                                activeChip
+                                  ? 'border-white bg-white text-zinc-950 font-black shadow-[0_2px_10px_rgba(255,255,255,0.18)]'
+                                  : chip.count === 0
+                                  ? 'border-white/[0.06] bg-[#121216] text-zinc-500 hover:text-zinc-300'
+                                  : 'border-white/[0.08] bg-[#121216] text-zinc-300 hover:bg-[#18181D]'
+                              }`}
+                            >
+                              {chip.label}
+                              {chip.count > 0 || chip.id === 'todos' ? ` (${chip.count})` : ''}
+                            </motion.button>
+                          );
+                        })}
+                        <span
+                          aria-hidden="true"
+                          className="mx-0.5 h-4 w-px shrink-0 bg-white/12"
+                        />
+                      </>
+                    )}
+
+                    {[
+                      ...(explorarCatalogMode === 'comunidad'
+                        ? [{ id: 'todos', label: 'Todos' }]
+                        : []),
+                      { id: 'gluteo_pierna', label: 'Mujer / Glúteo' },
+                      { id: 'tren_superior', label: 'Tren Superior' },
+                      { id: 'full_body', label: 'Full Body' },
+                      { id: 'hipertrofia', label: 'Hipertrofia' },
+                    ].map((chip) => {
+                      const activeChip = plantillasFocusFilter === chip.id;
+                      return (
+                        <motion.button
+                          key={`ff-${chip.id}`}
+                          type="button"
+                          whileTap={{ scale: 0.92 }}
+                          animate={{ scale: activeChip ? 1.03 : 1 }}
+                          transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                          onClick={() => onChangeFocusFilter?.(chip.id)}
+                          className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            activeChip
+                              ? 'border-[#EF4444] bg-[#DC2626] text-white shadow-[0_2px_12px_rgba(239,68,68,0.35)]'
+                              : 'border-white/[0.08] bg-[#121216] text-zinc-300 hover:bg-[#18181D]'
+                          }`}
+                        >
+                          {chip.label}
+                        </motion.button>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })()}
-
-            <div
-              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-            >
-              {[
-                { id: 'todos', label: 'Todos' },
-                { id: 'gluteo_pierna', label: 'Mujer / Glúteo' },
-                { id: 'tren_superior', label: 'Tren Superior' },
-                { id: 'full_body', label: 'Full Body' },
-                { id: 'hipertrofia', label: 'Hipertrofia' },
-              ].map((chip) => {
-                const activeChip = plantillasFocusFilter === chip.id;
-                return (
-                  <button
-                    key={`ff-${chip.id}`}
-                    type="button"
-                    onClick={() => onChangeFocusFilter?.(chip.id)}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                      activeChip
-                        ? 'border-[#EF4444] bg-[#DC2626] text-white'
-                        : 'border-white/[0.08] bg-[#121216] text-zinc-300 hover:bg-[#18181D]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
+          <AnimatePresence mode="wait">
           {explorarCatalogMode === 'planes' ? (
-            <div className="space-y-4">
+            <motion.div
+              key="explorar-sub-planes"
+              initial={{ opacity: 0, x: 10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -10 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+              className="w-full min-w-0 space-y-4"
+            >
               {(() => {
                 const buildApplyDaysForCloud = (tpl) => {
                   const nonEmptyDays = extractCloudNonEmptyDays(tpl);
@@ -1781,17 +1928,18 @@ export default function MemberTemplatesHub({
                   return (
                     <motion.div
                       key={tpl.id}
-                      initial={{ opacity: 0, y: 16 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.15 }}
+                      initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      whileTap={{ scale: 0.985 }}
                       transition={{
-                        duration: 0.26,
-                        delay: Math.min(planIdx, 5) * 0.045,
-                        ease: [0.16, 1, 0.3, 1],
+                        type: 'spring',
+                        stiffness: 350,
+                        damping: 28,
+                        delay: Math.min(planIdx, 6) * 0.045,
                       }}
                       className={`bh-glass-panel bh-specular-top w-full rounded-[24px] p-4 space-y-3 transition ${
                         isCurrentlyApplied
-                          ? '!border-emerald-500/45'
+                          ? '!border-emerald-500/45 shadow-[0_0_24px_rgba(16,185,129,0.12)]'
                           : 'hover:!border-white/20'
                       }`}
                     >
@@ -1922,17 +2070,63 @@ export default function MemberTemplatesHub({
 
                 if (cloudGeneralTemplates.length === 0) {
                   return (
-                    <div className="bh-glass-panel bh-specular-top rounded-[24px] p-6 text-center space-y-2.5">
-                      <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
-                        <Dumbbell className="h-4 w-4" />
+                    <div className="bh-specular-top w-full min-w-0 relative overflow-hidden rounded-[26px] border border-white/[0.09] bg-[#09090B] px-5 py-7 text-center space-y-4 shadow-[0_20px_48px_rgba(0,0,0,0.72)]">
+                      <div
+                        aria-hidden="true"
+                        className="bh-hud-grid pointer-events-none absolute inset-0 opacity-[0.05]"
+                      />
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.14, 0.32, 0.14], scale: [0.95, 1.08, 0.95] }}
+                        transition={{ duration: 4.8, repeat: Infinity, ease: 'easeInOut' }}
+                        className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full bg-[rgba(var(--bh-accent-rgb),0.28)] blur-3xl"
+                      />
+                      <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
+                        <motion.span
+                          aria-hidden="true"
+                          animate={{ scale: [0.95, 1.15, 0.95], opacity: [0.4, 0.85, 0.4] }}
+                          transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
+                          className="absolute inset-0 rounded-full border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.12)] blur-[1px]"
+                        />
+                        <motion.div
+                          animate={{ y: [0, -5, 0] }}
+                          transition={{ duration: 3.1, repeat: Infinity, ease: 'easeInOut' }}
+                          className="relative h-12 w-12 rounded-2xl border border-white/15 bg-gradient-to-b from-[#1A1B22] to-[#0D0E12] flex items-center justify-center text-white shadow-[0_10px_28px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.2)]"
+                        >
+                          <Dumbbell className="h-5 w-5 text-[var(--bh-accent-bright)]" />
+                        </motion.div>
                       </div>
-                      <div className="text-sm font-black text-white">
-                        Aún no hay programas oficiales publicados
+                      <div className="relative space-y-1.5">
+                        <div className="text-sm font-black tracking-tight text-white">
+                          Aún no hay programas oficiales publicados
+                        </div>
+                        <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
+                          Cuando tu gimnasio publique programas semanales o plantillas en la nube,
+                          aparecerán aquí automáticamente.
+                        </p>
                       </div>
-                      <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
-                        Cuando tu gimnasio publique programas semanales o plantillas en la nube,
-                        aparecerán aquí automáticamente.
-                      </p>
+                      <div className="relative flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => onChangePlantillasTab?.('mis')}
+                          className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] backdrop-blur-md px-4 py-2 text-xs font-bold text-zinc-100 transition cursor-pointer"
+                        >
+                          Ir a Mis Rutinas
+                        </motion.button>
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => onOpenCreateTemplate?.()}
+                          className="bh-cta-skin relative overflow-hidden rounded-xl border border-white/20 px-4 py-2 text-xs font-black text-white shadow-[0_8px_22px_rgba(var(--bh-accent-rgb),0.4)] cursor-pointer"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-transparent via-white/30 to-transparent bh-cta-sheen"
+                          />
+                          <span className="relative">+ Crear rutina</span>
+                        </motion.button>
+                      </div>
                     </div>
                   );
                 }
@@ -1967,9 +2161,16 @@ export default function MemberTemplatesHub({
                   </div>
                 );
               })()}
-            </div>
+            </motion.div>
           ) : (
-            <div className="space-y-3">
+            <motion.div
+              key="explorar-sub-comunidad"
+              initial={{ opacity: 0, x: 10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -10 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+              className="w-full min-w-0 space-y-3"
+            >
               <div className="flex items-center justify-between gap-2 px-1">
                 <span className="text-[11px] font-semibold text-zinc-400">
                   Rutinas compartidas en {effectiveGymName || 'tu gimnasio'}
@@ -2003,20 +2204,47 @@ export default function MemberTemplatesHub({
                   Cargando rutinas de la comunidad...
                 </div>
               ) : filteredSharedRoutines.length === 0 ? (
-                <div className="rounded-[24px] border border-white/[0.08] bg-[#121216] p-6 text-center space-y-2.5">
-                  <div className="h-10 w-10 rounded-2xl border border-white/[0.08] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-300">
-                    <Users className="h-4 w-4" />
-                  </div>
-                  <div className="text-sm font-black text-white">
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+                  className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[26px] p-7 text-center space-y-3"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bh-radial-aurora"
+                    style={{
+                      background:
+                        'radial-gradient(ellipse 75% 60% at 50% 0%, rgba(var(--bh-accent-rgb,220,38,38),0.18), transparent 72%)',
+                    }}
+                  />
+                  <motion.div
+                    animate={{ y: [0, -4, 0] }}
+                    transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+                    className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+                  >
+                    <Users className="h-5 w-5" style={{ color: 'var(--bh-accent-bright, #ef4444)' }} />
+                  </motion.div>
+                  <div className="relative text-sm font-black text-white">
                     {sharedRoutines.length === 0
                       ? 'Aún no hay rutinas compartidas'
                       : 'Sin rutinas compartidas con ese filtro'}
                   </div>
-                  <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                  <p className="relative text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
                     Sé el primero en compartir desde <strong className="text-white">Mis Rutinas</strong>{' '}
                     o <strong className="text-white">Mi Semana</strong>.
                   </p>
-                </div>
+                  <div className="relative pt-1">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => onChangePlantillasTab?.('mis')}
+                      className="bh-cta-skin bh-cta-sheen inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black text-white cursor-pointer"
+                    >
+                      <span>Ir a Mis Rutinas</span>
+                    </motion.button>
+                  </div>
+                </motion.div>
               ) : (
                 <div className="space-y-3">
                   {filteredSharedRoutines.map((sr, srIdx) => {
@@ -2062,16 +2290,17 @@ export default function MemberTemplatesHub({
                     return (
                       <motion.div
                         key={sr.id}
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 0.15 }}
+                        initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        whileTap={{ scale: 0.985 }}
                         transition={{
-                          duration: 0.26,
-                          delay: Math.min(srIdx, 5) * 0.045,
-                          ease: [0.16, 1, 0.3, 1],
+                          type: 'spring',
+                          stiffness: 350,
+                          damping: 28,
+                          delay: Math.min(srIdx, 6) * 0.045,
                         }}
                         className={`bh-glass-panel bh-specular-top rounded-[24px] p-4 space-y-3 ${
-                          isCoach ? '!border-amber-400/30' : ''
+                          isCoach ? '!border-amber-400/35 shadow-[0_0_24px_rgba(245,158,11,0.12)]' : ''
                         }`}
                       >
                         <div className="space-y-2">
@@ -2227,8 +2456,9 @@ export default function MemberTemplatesHub({
                   })}
                 </div>
               )}
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </motion.div>
       )}
       </AnimatePresence>

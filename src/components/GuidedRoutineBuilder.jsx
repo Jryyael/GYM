@@ -29,6 +29,7 @@ import {
   ROUTINE_METHODOLOGIES,
   buildGroupedExerciseCatalog,
   buildMethodologyRoutineDays,
+  hydrateRoutineDaysWithCatalog,
   parseVoiceRoutineTranscript,
 } from '../utils/exerciseCatalog';
 import { parseRoutineText } from '../utils/routineTextParser';
@@ -354,7 +355,7 @@ export default function GuidedRoutineBuilder({
           (targetType === 'general' ? 'Rutina General del Gimnasio' : 'Rutina Personalizada')
       );
       setRoutineNotes(String(currentLoadedRoutine.notes || '').trim());
-      const cloned = cloneDays(currentLoadedRoutine.days);
+      const cloned = hydrateRoutineDaysWithCatalog(cloneDays(currentLoadedRoutine.days), gymExercises);
       setDays(cloned);
       const loadedLen = Number(currentLoadedRoutine.days_per_week || cloned.length) || 4;
       setAiDaysPerWeek([3, 4, 5, 6].includes(loadedLen) ? loadedLen : 4);

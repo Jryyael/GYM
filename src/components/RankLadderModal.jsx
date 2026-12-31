@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import { Check, Lock, X } from 'lucide-react';
 import RankEmblemSVG from './RankEmblemSVG';
 import { EXERCISE_RANK_TIERS } from '../utils/exerciseRanks';
@@ -94,7 +95,18 @@ export default function RankLadderModal({
               const tierAccentHex = resolveTierAccentHex(tier.id);
 
               return (
-                <div key={tier.id} className="relative">
+                <motion.div
+                  key={tier.id}
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 340,
+                    damping: 26,
+                    delay: idx * 0.045,
+                  }}
+                  className="relative"
+                >
                   {/* Nodo indicador sobre la línea vertical */}
                   <span
                     aria-hidden="true"
@@ -124,23 +136,32 @@ export default function RankLadderModal({
                     style={
                       isCurrent
                         ? {
-                            borderColor: `${tierAccentHex}88`,
-                            boxShadow: `0 10px 28px -8px ${tierAccentHex}55`,
+                            borderColor: `${tierAccentHex}99`,
+                            boxShadow: `0 12px 32px -6px ${tierAccentHex}66`,
                           }
                         : undefined
                     }
                     className={`relative overflow-hidden rounded-2xl border p-3.5 transition ${
                       isCurrent
-                        ? 'bg-gradient-to-br from-white/[0.09] via-[#12131A] to-[#0B0C10]'
+                        ? 'bg-gradient-to-br from-white/[0.11] via-[#14151E] to-[#0B0C10]'
                         : isUnlocked
                         ? 'border-emerald-500/20 bg-emerald-500/[0.04]'
                         : 'border-white/[0.07] bg-white/[0.02] opacity-75'
                     }`}
                   >
                     {isCurrent && (
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.18, 0.42, 0.18] }}
+                        transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+                        style={{ backgroundColor: tierAccentHex }}
+                        className="pointer-events-none absolute -top-10 -right-8 h-28 w-28 rounded-full blur-2xl"
+                      />
+                    )}
+                    {isCurrent && (
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/15 to-transparent bh-shimmer-sweep"
+                        className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/18 to-transparent bh-shimmer-sweep"
                       />
                     )}
 
@@ -199,15 +220,17 @@ export default function RankLadderModal({
                           </span>
                         </div>
                         <div className="h-2 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${tier.colorClasses.bar}`}
-                            style={{ width: `${progressPct}%` }}
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${progressPct}%` }}
+                            transition={{ type: 'spring', stiffness: 220, damping: 24, delay: idx * 0.045 }}
+                            className={`h-full rounded-full ${tier.colorClasses.bar}`}
                           />
                         </div>
                       </div>
                     )}
                   </div>
-                </div>
+                </motion.div>
               );
             })}
           </div>

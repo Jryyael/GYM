@@ -35,404 +35,177 @@ const LOOSE_FREE_WEIGHT_OR_BENCH_RE =
 const FREE_WEIGHT_KEYWORDS_RE =
   /\b(mancuerna|mancuernas|barra|barras|barra\s*z|kettlebell|pesa\s*rusa|disco|discos|peso\s*libre|banco\s*plano|banco\s*inclinado|banco\s*declinado|curl\s*con\s*mancuernas|press\s*inclinado\s*con\s*mancuernas|press\s*con\s*barra)\b/i;
 
-export const PRELOADED_FREE_WEIGHT_EXERCISES = [
-  {
-    key: 'fw-press-inclinado-mancuernas',
-    name: 'Press inclinado con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Pecho',
-    notes: 'Rango controlado · Escápulas retraídas',
-    defaultSeries: '4',
-    defaultReps: '10',
-    defaultRest: '75s',
-  },
-  {
-    key: 'fw-press-plano-barra',
-    name: 'Press plano con barra',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Pecho',
-    notes: 'Agarre firme al ancho de hombros',
-    defaultSeries: '4',
-    defaultReps: '8-10',
-    defaultRest: '90s',
-  },
-  {
-    key: 'fw-sentadilla-barra',
-    name: 'Sentadilla con barra',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Pierna',
-    notes: 'Profundidad controlada y core activo',
-    defaultSeries: '4',
-    defaultReps: '8-10',
-    defaultRest: '90s',
-  },
-  {
-    key: 'fw-peso-muerto-barra',
-    name: 'Peso muerto rumano con barra',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Pierna / Femoral',
-    notes: 'Bisagra de cadera, espalda neutra',
-    defaultSeries: '4',
-    defaultReps: '8-10',
-    defaultRest: '90s',
-  },
-  {
-    key: 'fw-remo-barra',
-    name: 'Remo con barra',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Espalda',
-    notes: 'Tracción hacia el abdomen bajo',
-    defaultSeries: '4',
-    defaultReps: '10-12',
-    defaultRest: '75s',
-  },
-  {
-    key: 'fw-remo-mancuerna',
-    name: 'Remo unilateral con mancuerna',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Espalda',
-    notes: 'Codo pegado al torso',
-    defaultSeries: '3',
-    defaultReps: '12 c/brazo',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-press-militar-mancuernas',
-    name: 'Press militar con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Hombro',
-    notes: 'Empuje vertical sin arquear lumbar',
-    defaultSeries: '4',
-    defaultReps: '10',
-    defaultRest: '75s',
-  },
-  {
-    key: 'fw-elevaciones-laterales',
-    name: 'Elevaciones laterales con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Hombro',
-    notes: 'Subida controlada hasta paralelo',
-    defaultSeries: '4',
-    defaultReps: '12-15',
-    defaultRest: '45s',
-  },
-  {
-    key: 'fw-curl-mancuernas',
-    name: 'Curl de bíceps con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Brazos',
-    notes: 'Sin balanceo de torso',
-    defaultSeries: '3',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-curl-barra-z',
-    name: 'Curl de bíceps con barra Z',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Brazos',
-    notes: 'Contracción 1s arriba',
-    defaultSeries: '3',
-    defaultReps: '10-12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-hip-thrust-barra',
-    name: 'Hip Thrust con barra',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Glúteo',
-    notes: 'Pausa arriba contrayendo glúteo',
-    defaultSeries: '4',
-    defaultReps: '10-12',
-    defaultRest: '90s',
-  },
-  {
-    key: 'fw-copa-triceps',
-    name: 'Extensión de tríceps con mancuerna (Copa)',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Brazos',
-    notes: 'Codos cerrados',
-    defaultSeries: '3',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-aperturas-mancuernas',
-    name: 'Aperturas inclinadas con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Pecho',
-    notes: 'Estiramiento profundo sin golpear abajo',
-    defaultSeries: '3',
-    defaultReps: '12-15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-curl-martillo',
-    name: 'Curl martillo con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Brazos',
-    notes: 'Agarre neutro · Antebrazo y braquial',
-    defaultSeries: '3',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'fw-encogimientos',
-    name: 'Encogimientos de trapecio con mancuernas',
-    category: EXERCISE_GROUP_FREE_WEIGHTS,
-    muscle: 'Hombro / Espalda',
-    notes: 'Sostén 1s arriba',
-    defaultSeries: '4',
-    defaultReps: '12-15',
-    defaultRest: '45s',
-  },
-];
+export function normalizeExerciseAliases(rawAliases) {
+  if (Array.isArray(rawAliases)) {
+    return Array.from(
+      new Set(
+        rawAliases
+          .map((item) => String(item || '').trim())
+          .filter(Boolean)
+      )
+    );
+  }
+  if (typeof rawAliases === 'string') {
+    const cleaned = rawAliases.trim();
+    if (!cleaned) return [];
+    if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(cleaned);
+        if (Array.isArray(parsed)) return normalizeExerciseAliases(parsed);
+      } catch {
+        // fallback to comma/pipe split
+      }
+    }
+    return Array.from(
+      new Set(
+        cleaned
+          .split(/[,|;\n]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    );
+  }
+  return [];
+}
 
-export const PRELOADED_CALISTHENICS_EXERCISES = [
-  {
-    key: 'cal-lagartijas',
-    name: 'Lagartijas / Flexiones',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Pecho',
-    notes: 'Peso corporal · Core firme',
-    defaultSeries: '3',
-    defaultReps: '15',
-    defaultRest: '45s',
-  },
-  {
-    key: 'cal-abdominales',
-    name: 'Abdominales / Crunch',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Abdomen',
-    notes: 'Controlado sin jalar el cuello',
-    defaultSeries: '4',
-    defaultReps: '20',
-    defaultRest: '45s',
-  },
-  {
-    key: 'cal-plancha',
-    name: 'Plancha (Plank)',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Abdomen',
-    notes: 'Isométrico · Core apretado',
-    defaultSeries: '3',
-    defaultReps: '45 seg',
-    defaultRest: '45s',
-  },
-  {
-    key: 'cal-dominadas',
-    name: 'Dominadas',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Espalda',
-    notes: 'Barra fija · Rango completo',
-    defaultSeries: '4',
-    defaultReps: '8-10',
-    defaultRest: '75s',
-  },
-  {
-    key: 'cal-fondos',
-    name: 'Fondos en paralelas',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Pecho / Tríceps',
-    notes: 'Controlado hasta 90° de codo',
-    defaultSeries: '4',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'cal-sentadilla-libre',
-    name: 'Sentadilla libre',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Pierna',
-    notes: 'Peso corporal · Rodillas alineadas',
-    defaultSeries: '4',
-    defaultReps: '15',
-    defaultRest: '45s',
-  },
-  {
-    key: 'cal-desplantes',
-    name: 'Desplantes / Zancadas',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Pierna / Glúteo',
-    notes: 'Alternando piernas con control',
-    defaultSeries: '3',
-    defaultReps: '12 c/pierna',
-    defaultRest: '60s',
-  },
-  {
-    key: 'cal-burpees',
-    name: 'Burpees',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Metabólico / Cardio',
-    notes: 'Ritmo continuo',
-    defaultSeries: '4',
-    defaultReps: '12',
-    defaultRest: '45s',
-  },
-  {
-    key: 'cal-escaladores',
-    name: 'Escaladores (Mountain Climbers)',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Abdomen / Cardio',
-    notes: 'Cadera estable',
-    defaultSeries: '3',
-    defaultReps: '30 seg',
-    defaultRest: '30s',
-  },
-  {
-    key: 'cal-elevacion-piernas',
-    name: 'Elevación de piernas colgado',
-    category: EXERCISE_GROUP_CALISTHENICS,
-    muscle: 'Abdomen',
-    notes: 'Sin balanceo lumbar',
-    defaultSeries: '3',
-    defaultReps: '12-15',
-    defaultRest: '45s',
-  },
-];
+function buildCatalogLookupIndex(catalog = []) {
+  const byId = new Map();
+  const byNameOrAlias = new Map();
+  (Array.isArray(catalog) ? catalog : []).forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const rawId = String(item.id || item.exerciseId || '').trim();
+    if (rawId && !/^(?:CUSTOM-WA-|MC-|CAT-|LOCAL-)/i.test(rawId)) {
+      byId.set(rawId, item);
+    }
+    const primaryNorm = normalizeText(item.name || item.nombre || item.ejercicio || '');
+    if (primaryNorm && !byNameOrAlias.has(primaryNorm)) {
+      byNameOrAlias.set(primaryNorm, item);
+    }
+    normalizeExerciseAliases(item.aliases).forEach((alias) => {
+      const aliasNorm = normalizeText(alias);
+      if (aliasNorm && !byNameOrAlias.has(aliasNorm)) {
+        byNameOrAlias.set(aliasNorm, item);
+      }
+    });
+  });
+  return { byId, byNameOrAlias };
+}
 
-export const PRELOADED_FALLBACK_MACHINES = [
-  {
-    key: 'mac-prensa-45',
-    name: 'Prensa de pierna 45°',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pierna',
-    notes: 'Empuje uniforme con pies completos',
-    defaultSeries: '4',
-    defaultReps: '12',
-    defaultRest: '75s',
-  },
-  {
-    key: 'mac-jalon-pecho',
-    name: 'Jalón al pecho en polea',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Espalda',
-    notes: 'Retracción escapular antes de jalar',
-    defaultSeries: '4',
-    defaultReps: '10-12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-remo-polea',
-    name: 'Remo sentado en polea baja',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Espalda',
-    notes: 'Pecho erguido, aprieta espalda 1s',
-    defaultSeries: '4',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-chest-press',
-    name: 'Press de pecho en máquina',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pecho',
-    notes: 'Control excéntrico',
-    defaultSeries: '4',
-    defaultReps: '10-12',
-    defaultRest: '75s',
-  },
-  {
-    key: 'mac-extension-cuadriceps',
-    name: 'Extensión de cuádriceps',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pierna',
-    notes: 'Extensión completa controlada',
-    defaultSeries: '4',
-    defaultReps: '12-15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-curl-femoral',
-    name: 'Curl femoral en máquina',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pierna / Femoral',
-    notes: 'Sin despegar cadera del banco',
-    defaultSeries: '4',
-    defaultReps: '12',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-pectoral-fly',
-    name: 'Aperturas en máquina (Peck Deck)',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pecho',
-    notes: 'Codos semiflexionados',
-    defaultSeries: '3',
-    defaultReps: '12-15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-abductor-sentado',
-    name: 'Abductor en máquina',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Glúteos',
-    notes: 'Abre hacia afuera · Controla el regreso',
-    defaultSeries: '4',
-    defaultReps: '15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-aductor-sentado',
-    name: 'Aductor en máquina',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Aductores',
-    notes: 'Cierra hacia adentro · Aprieta al juntar',
-    defaultSeries: '4',
-    defaultReps: '15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-caminadora-cardio',
-    name: 'Caminadora / Remo Cardio',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Cardio',
-    notes: 'Ritmo moderado o intervalos',
-    defaultSeries: '1',
-    defaultReps: '15 min',
-    defaultRest: '0s',
-  },
-  {
-    key: 'mac-polea-triceps',
-    name: 'Extensión de tríceps en polea con cuerda',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Brazos',
-    notes: 'Abre la cuerda abajo manteniendo codos fijos',
-    defaultSeries: '4',
-    defaultReps: '12-15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-face-pull',
-    name: 'Face Pull en polea alta',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Hombro / Espalda',
-    notes: 'Hacia la frente con rotación externa',
-    defaultSeries: '4',
-    defaultReps: '12-15',
-    defaultRest: '60s',
-  },
-  {
-    key: 'mac-gemelos',
-    name: 'Elevación de talones para pantorrilla',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pierna',
-    notes: 'Pausa de 1s arriba y abajo',
-    defaultSeries: '4',
-    defaultReps: '15-20',
-    defaultRest: '45s',
-  },
-  {
-    key: 'mac-sentadilla-hack',
-    name: 'Sentadilla Hack en máquina',
-    category: EXERCISE_GROUP_MACHINES,
-    muscle: 'Pierna',
-    notes: 'Espalda pegada al respaldo',
-    defaultSeries: '4',
-    defaultReps: '10-12',
-    defaultRest: '90s',
-  },
-];
+export function hydrateExerciseFromCatalog(ex, catalog = [], lookupIndex = null) {
+  if (!ex || typeof ex !== 'object') return ex;
+  const list = Array.isArray(catalog) ? catalog : [];
+  if (list.length === 0 && !lookupIndex) return ex;
+  const idx = lookupIndex || buildCatalogLookupIndex(list);
+
+  const idCandidates = [ex.exerciseId, ex.exercise_id, ex.id]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !/^(?:CUSTOM-WA-|MC-|CAT-|LOCAL-|SH-|PRV-|TPL-)/i.test(v));
+
+  let matched = null;
+  for (const candId of idCandidates) {
+    if (idx.byId.has(candId)) {
+      matched = idx.byId.get(candId);
+      break;
+    }
+  }
+
+  if (!matched) {
+    const nameCandidates = [ex.name, ex.ejercicio, ex.exercise_name, ex.nombre]
+      .map((v) => normalizeText(v || ''))
+      .filter(Boolean);
+    for (const candName of nameCandidates) {
+      if (idx.byNameOrAlias.has(candName)) {
+        matched = idx.byNameOrAlias.get(candName);
+        break;
+      }
+    }
+  }
+
+  // Si una rutina vieja trae el nombre de máquina dual ("Abductor dual") sin especificar,
+  // resolver al ejercicio canónico correspondiente preservando machine_name para mantener alertas de mantenimiento.
+  const rawOriginName = String(ex.name || ex.ejercicio || ex.exercise_name || ex.nombre || '').trim();
+  const normOriginName = normalizeText(rawOriginName);
+  const isAmbiguousDualName =
+    /^(?:maquina\s+(?:de\s+)?)?(?:abductor\s+dual|aductor\s+dual|abductor\s*[/y-]\s*aductor|aductor\s*[/y-]\s*abductor)$/i.test(
+      normOriginName
+    );
+  const prefersAdductorCanonical =
+    ex.movement_pattern === 'aduccion_cadera' ||
+    /\b(aductor|aduccion)\b/i.test(`${ex.muscle_group || ''} ${ex.grupoMuscular || ''} ${rawOriginName}`);
+
+  if (!matched && isAmbiguousDualName) {
+    matched =
+      idx.byNameOrAlias.get(prefersAdductorCanonical ? 'aductor en maquina' : 'abductor en maquina') ||
+      idx.byNameOrAlias.get('abductor en maquina') ||
+      null;
+  }
+
+  if (!matched) {
+    if (isAmbiguousDualName) {
+      const canonicalDualTitle = prefersAdductorCanonical
+        ? 'Aductor en máquina'
+        : 'Abductor en máquina';
+      return {
+        ...ex,
+        name: canonicalDualTitle,
+        ejercicio: canonicalDualTitle,
+        machine_name: String(ex.machine_name || rawOriginName || 'Abductor dual').trim(),
+      };
+    }
+    return ex;
+  }
+
+  const resolvedMatchedName = String(matched.name || matched.nombre || ex.name || ex.ejercicio || '').trim();
+  const matchedName = isAmbiguousDualName && /abductor\s+dual/i.test(resolvedMatchedName)
+    ? prefersAdductorCanonical
+      ? 'Aductor en máquina'
+      : 'Abductor en máquina'
+    : resolvedMatchedName;
+  const matchedMuscle = String(
+    matched.muscle_group || matched.grupoMuscular || ex.muscle_group || ex.category || 'General'
+  ).trim();
+  const matchedEquip = String(
+    matched.equipment_type || ex.equipment_type || 'Máquina'
+  ).trim();
+  const matchedMachineName = String(
+    matched.machine_name || ex.machine_name || (isAmbiguousDualName ? rawOriginName : '')
+  ).trim();
+  const matchedEquipKey = String(matched.equipment_key ?? ex.equipment_key ?? '').trim();
+  const matchedPattern = String(matched.movement_pattern ?? ex.movement_pattern ?? '').trim();
+  const matchedAnim = String(matched.animation_url || ex.animation_url || '').trim();
+  const matchedAliases = normalizeExerciseAliases(matched.aliases ?? ex.aliases);
+
+  return {
+    ...ex,
+    id: matched.id || ex.id,
+    exerciseId: matched.id || ex.exerciseId,
+    name: matchedName,
+    ejercicio: matchedName,
+    muscle_group: matchedMuscle,
+    category: matchedMuscle,
+    grupoMuscular: matchedMuscle,
+    equipment_type: matchedEquip,
+    machine_name: matchedMachineName,
+    ...(matchedEquipKey ? { equipment_key: matchedEquipKey } : {}),
+    ...(matchedPattern ? { movement_pattern: matchedPattern } : {}),
+    ...(matchedAnim ? { animation_url: matchedAnim } : {}),
+    ...(matchedAliases.length > 0 ? { aliases: matchedAliases } : {}),
+    ...(matched.machineId ? { machineId: matched.machineId } : {}),
+  };
+}
+
+export function hydrateRoutineDaysWithCatalog(days = [], catalog = []) {
+  const safeDays = Array.isArray(days) ? days : [];
+  if (safeDays.length === 0 || !Array.isArray(catalog) || catalog.length === 0) return safeDays;
+  const idx = buildCatalogLookupIndex(catalog);
+  return safeDays.map((day) => {
+    if (!day || !Array.isArray(day.exercises)) return day;
+    return {
+      ...day,
+      exercises: day.exercises.map((ex) => hydrateExerciseFromCatalog(ex, catalog, idx)),
+    };
+  });
+}
 
 /**
  * Filtra mobiliario y accesorios que no son ejercicios (`is_exercise === false`,
@@ -514,6 +287,23 @@ function resolveMuscleGroupForItem(rawMuscle = '', name = '') {
   }
   if (hay.includes('pantorrilla') || hay.includes('gemelo') || hay.includes('talones') || hay.includes('soleo')) {
     return 'Pantorrilla';
+  }
+  if (
+    hay.includes('trapecio') ||
+    (hay.includes('encogimiento') && !hay.includes('abdom') && !hay.includes('cuerda') && !hay.includes('polea'))
+  ) {
+    return 'Trapecio';
+  }
+  if (
+    hay.includes('cardio') ||
+    hay.includes('acondicionamiento') ||
+    hay.includes('caminadora') ||
+    hay.includes('bicicleta') ||
+    hay.includes('eliptica') ||
+    hay.includes('escaladora') ||
+    hay.includes('burpee')
+  ) {
+    return 'Cardio';
   }
   if (hay.includes('pecho') || hay.includes('pectoral') || hay.includes('peck deck') || hay.includes('lagartija')) {
     return 'Pecho';
@@ -652,11 +442,36 @@ export function matchMaintenanceMachine(exercise, gymMachines = []) {
       .filter((val) => val && !/^(?:CAL|SEED|SWAP|OSV|ENG|EX|MAN|TPL|W)-/i.test(val))
   );
 
-  // Nivel 1: match directo por machineId / machine_id
+  // Nivel 1: match directo por machineId / machine_id explícito y válido
   if (exIds.size > 0) {
     const byId = brokenList.find((mc) => mc?.id && exIds.has(String(mc.id).trim()));
     if (byId) {
       return { matched: true, machine: byId, reason: 'id' };
+    }
+  }
+
+  // Escudo temprano: ejercicios de Peso Corporal, Mancuernas o Barra (sin máquina/Smith/Polea)
+  // nunca deben activar falsos positivos en Nivel 2 o Nivel 3 por nombres genéricos en gym_machines.
+  const exModalitySource = normalizeText(
+    `${exObj.equipment_type || ''} ${exObj.machine?.zona || ''} ${exObj.name || exObj.ejercicio || ''}`
+  );
+  const isShieldedFreeOrBodyweight =
+    /\b(peso\s*corporal|calistenia|mancuerna|mancuernas|barra|kettlebell|pesa\s*rusa)\b/i.test(
+      exModalitySource
+    ) &&
+    !/\b(maquina|smith|hack|peck\s*deck|pec\s*fly|dual|polea|cable)\b/i.test(exModalitySource);
+  if (isShieldedFreeOrBodyweight) {
+    return { matched: false, machine: null, reason: '' };
+  }
+
+  const exEquipKey = normalizeText(exObj.equipment_key || exObj.machine?.equipment_key || '').replace(/\s+/g, '_');
+  if (exEquipKey && exEquipKey !== 'maquina_general') {
+    const byEquipKey = brokenList.find((mc) => {
+      const mcKey = normalizeText(mc?.equipment_key || '').replace(/\s+/g, '_');
+      return mcKey && mcKey !== 'maquina_general' && mcKey === exEquipKey;
+    });
+    if (byEquipKey) {
+      return { matched: true, machine: byEquipKey, reason: 'equipment_key' };
     }
   }
 
@@ -696,12 +511,9 @@ export function matchMaintenanceMachine(exercise, gymMachines = []) {
     return { matched: false, machine: null, reason: '' };
   }
 
-  const exEquipNorm = normalizeText(
-    `${exObj.equipment_type || ''} ${exObj.machine?.zona || ''} ${exObj.name || exObj.ejercicio || ''}`
-  );
   const exUsesNonMachineModality =
-    NON_MACHINE_MODALITY_RE.test(exEquipNorm) &&
-    !/\b(maquina|smith|hack|peck\s*deck|pec\s*fly|dual)\b/i.test(exEquipNorm);
+    NON_MACHINE_MODALITY_RE.test(exModalitySource) &&
+    !/\b(maquina|smith|hack|peck\s*deck|pec\s*fly|dual)\b/i.test(exModalitySource);
 
   // Nivel 2: match por nombre normalizado exacto o contención segura
   for (const mc of brokenList) {
@@ -768,15 +580,12 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       : PRELOADED_102_EXERCISES;
 
   sourceExercises.forEach((ex, idx) => {
-    const rawName = String(ex.name || ex.nombre || 'Ejercicio').trim();
-    const isLegacyDualAbductor = /\babductor\s+dual\b/i.test(rawName);
-    const name = isLegacyDualAbductor ? 'Abductor en máquina' : rawName;
+    const name = String(ex.name || ex.nombre || 'Ejercicio').trim();
     const eqType = resolveEquipmentTypeForItem(ex.equipment_type, name);
-    const muscleGroup = isLegacyDualAbductor
-      ? 'Glúteos'
-      : resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
+    const muscleGroup = resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
     const group = mapEquipmentTypeToCatalogGroup(eqType);
-    const machineName = String(isLegacyDualAbductor ? 'Abductor de Cadera Sentado' : ex.machine_name || eqType).trim();
+    const machineName = String(ex.machine_name || '').trim();
+    const equipmentKey = String(ex.equipment_key || '').trim();
     if (
       matchMaintenanceMachine(
         {
@@ -784,14 +593,18 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
           name,
           machine_name: machineName,
           equipment_type: eqType,
+          equipment_key: equipmentKey,
         },
         machines
       ).matched
     ) {
       return;
     }
+    const aliases = normalizeExerciseAliases(ex.aliases);
     const entry = {
       key: `ex102-${ex.id || idx + 1}`,
+      id: ex.id || `EX-${idx + 1}`,
+      gym_id: ex.gym_id || 'global',
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
       machineId: null,
       exerciseId: ex.id || `EX-${idx + 1}`,
@@ -799,15 +612,26 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       muscle: muscleGroup,
       muscle_group: muscleGroup,
       equipment_type: eqType,
-      machine_name: machineName,
+      machine_name: machineName || eqType,
+      equipment_key: equipmentKey,
+      movement_pattern: String(ex.movement_pattern || '').trim(),
+      stations_required: ex.stations_required ?? null,
+      is_compound: Boolean(ex.is_compound),
+      min_level: String(ex.min_level || '').trim(),
+      avoid_injuries: Array.isArray(ex.avoid_injuries) ? ex.avoid_injuries : [],
+      high_lumbar_load: Boolean(ex.high_lumbar_load),
+      animation_url: String(ex.animation_url || '').trim(),
+      aliases,
       name,
-      notes: isLegacyDualAbductor
-        ? 'Abre hacia afuera · Controla el regreso'
-        : String(ex.notes || '').trim(),
+      notes: String(ex.notes || '').trim(),
       quantity: null,
       defaultSeries: '4',
-      defaultReps: /plancha|seg|min/i.test(`${name} ${ex.notes || ''}`) ? '45 seg' : '10-12',
-      defaultRest: '60s',
+      defaultReps: /cardio|caminadora|bici|eliptica|escaladora/i.test(`${name} ${muscleGroup}`)
+        ? '20 min'
+        : /plancha|seg|min/i.test(`${name} ${ex.notes || ''}`)
+        ? '45 seg'
+        : '10-12',
+      defaultRest: /cardio|caminadora|bici|eliptica|escaladora/i.test(`${name} ${muscleGroup}`) ? '0s' : '60s',
       fromCloud: Boolean(Array.isArray(gymExercises) && gymExercises.length > 0),
     };
     if (group === EXERCISE_GROUP_FREE_WEIGHTS) registerItem(entry, freeWeightItems);
@@ -827,14 +651,18 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
     .sort((a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999));
 
   activeRealMachines.forEach((m) => {
+    const name = String(m.name || m.nombre || 'Equipo').trim();
+    // Evitar que nombres de máquinas duales (ej. "Abductor dual") aparezcan duplicados o reemplacen ejercicios canónicos del catálogo
+    if (
+      /\b(?:abductor|aductor)\b.*\bdual\b|\b(?:abductor|aductor)\s*[/y-]\s*(?:aductor|abductor)\b/i.test(
+        normalizeText(name)
+      )
+    ) {
+      return;
+    }
     const group = resolveCatalogGroupForMachine(m);
-    const rawName = String(m.name || m.nombre || 'Equipo').trim();
-    const isLegacyDualAbductor = /\babductor\s+dual\b/i.test(rawName);
-    const name = isLegacyDualAbductor ? 'Abductor en máquina' : rawName;
     const eqType = resolveEquipmentTypeForItem(m.equipment_type || m.category, name);
-    const muscleGroup = isLegacyDualAbductor
-      ? 'Glúteos'
-      : resolveMuscleGroupForItem(m.grupoMuscular || m.category, name);
+    const muscleGroup = resolveMuscleGroupForItem(m.grupoMuscular || m.category, name);
     const entry = {
       key: `db-${m.id || name}`,
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
@@ -844,11 +672,10 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
       muscle: muscleGroup,
       muscle_group: muscleGroup,
       equipment_type: eqType,
+      equipment_key: String(m.equipment_key || '').trim(),
       machine_name: name,
       name,
-      notes: isLegacyDualAbductor
-        ? 'Abre hacia afuera · Controla el regreso'
-        : String(m.notes || m.notas || '').trim(),
+      notes: String(m.notes || m.notas || '').trim(),
       quantity: Number(m.quantity ?? m.unidadesTotales ?? 1) || 1,
       defaultSeries: '4',
       defaultReps: /cardio|caminadora|bici|eliptica|escaladora/i.test(name) ? '15 min' : '12',

@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveExerciseMotion } from '../utils/exerciseMotionCatalog';
 
-const BONE = '#d4d4d8';
-const JOINT = '#fafafa';
+const BONE = '#e4e4e7';
+const JOINT = '#f4f4f5';
 const PROP_FILL = '#71717a';
-const BENCH_FILL = '#27272a';
+const BENCH_FILL = '#242429';
 const BENCH_STROKE = '#3f3f46';
 
 /**
@@ -29,6 +29,7 @@ export default function ExerciseMotionSVG({
   const equipmentProp = equipmentOverride || resolved.equipmentProp || 'machine';
   const activeZone = resolved.activeZone || 'Músculo';
   const tempoLabel = resolved.tempoLabel || 'Movimiento controlado';
+  const executionCue = resolved.executionCue || tempoLabel;
   const rawMediaUrl = mediaUrlOverride !== undefined ? mediaUrlOverride : resolved.mediaUrl;
   const showMedia = Boolean(rawMediaUrl && rawMediaUrl !== failedMediaUrl);
   const isPaused = typeof pausedProp === 'boolean' ? pausedProp : internalPaused;
@@ -127,12 +128,15 @@ export default function ExerciseMotionSVG({
         aria-hidden="true"
       >
         <defs>
-          <filter id="bhMotionGlow" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="2.6" result="blur" />
+          <filter id="bhMotionGlow" x="-35%" y="-35%" width="170%" height="170%">
+            <feGaussianBlur stdDeviation="2.8" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
+          </filter>
+          <filter id="bhFigureShadow" x="-15%" y="-15%" width="130%" height="130%">
+            <feDropShadow dx="0" dy="2" stdDeviation="2.2" floodColor="#000000" floodOpacity="0.55" />
           </filter>
           <style>{`
             /* Press de banca / inclinado: muñeca fija en x=84, baja recto y=(56 -> 70 -> 84) con L1=20, L2=20 */
@@ -275,41 +279,48 @@ export default function ExerciseMotionSVG({
             @keyframes bhThrustTorso { 0%,100%{transform:rotate(22deg)} 50%{transform:rotate(0deg)} }
             @keyframes bhThrustThigh { 0%,100%{transform:rotate(-31deg)} 50%{transform:rotate(0deg)} }
 
-            @keyframes bhLegExt { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(-84deg)} }
-            @keyframes bhLegCurl { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(-100deg)} }
-            @keyframes bhSeatedLegCurl { 0%,100%{transform:rotate(6deg)} 50%{transform:rotate(88deg)} }
-            @keyframes bhStandingLegCurl { 0%,100%{transform:rotate(4deg)} 50%{transform:rotate(78deg)} }
+            @keyframes bhLegExt { 0%,100%{transform:rotate(6deg)} 42%,58%{transform:rotate(-84deg)} }
+            @keyframes bhLegCurl { 0%,100%{transform:rotate(6deg)} 42%,58%{transform:rotate(-100deg)} }
+            @keyframes bhSeatedLegCurl { 0%,100%{transform:rotate(6deg)} 42%,58%{transform:rotate(88deg)} }
+            @keyframes bhStandingLegCurl { 0%,100%{transform:rotate(4deg)} 42%,58%{transform:rotate(78deg)} }
 
-            /* Abductor / Aductor sentado en vista frontal simétrica (x=110) + flechas direccionales */
-            @keyframes bhAbductHipL { 0%,100%{transform:rotate(2deg)} 50%{transform:rotate(36deg)} }
-            @keyframes bhAbductShinL { 0%,100%{transform:rotate(-2deg)} 50%{transform:rotate(-28deg)} }
-            @keyframes bhAbductHipR { 0%,100%{transform:rotate(-2deg)} 50%{transform:rotate(-36deg)} }
-            @keyframes bhAbductShinR { 0%,100%{transform:rotate(2deg)} 50%{transform:rotate(28deg)} }
-            @keyframes bhAdductHipL { 0%,100%{transform:rotate(36deg)} 50%{transform:rotate(1deg)} }
-            @keyframes bhAdductShinL { 0%,100%{transform:rotate(-28deg)} 50%{transform:rotate(-1deg)} }
-            @keyframes bhAdductHipR { 0%,100%{transform:rotate(-36deg)} 50%{transform:rotate(-1deg)} }
-            @keyframes bhAdductShinR { 0%,100%{transform:rotate(28deg)} 50%{transform:rotate(1deg)} }
-            @keyframes bhArrowOutL { 0%,100%{transform:translateX(2px);opacity:0.45} 50%{transform:translateX(-11px);opacity:1} }
-            @keyframes bhArrowOutR { 0%,100%{transform:translateX(-2px);opacity:0.45} 50%{transform:translateX(11px);opacity:1} }
-            @keyframes bhArrowInL { 0%,100%{transform:translateX(-10px);opacity:0.45} 50%{transform:translateX(2px);opacity:1} }
-            @keyframes bhArrowInR { 0%,100%{transform:translateX(10px);opacity:0.45} 50%{transform:translateX(-2px);opacity:1} }
-            @keyframes bhStandingAbduct { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(32deg)} }
+            /* Abductor / Aductor sentado en vista frontal simétrica (x=110) con pausa en contracción máxima */
+            @keyframes bhAbductHipL { 0%,100%{transform:rotate(1.5deg)} 42%,58%{transform:rotate(36deg)} }
+            @keyframes bhAbductShinL { 0%,100%{transform:rotate(-1.5deg)} 42%,58%{transform:rotate(-28deg)} }
+            @keyframes bhAbductHipR { 0%,100%{transform:rotate(-1.5deg)} 42%,58%{transform:rotate(-36deg)} }
+            @keyframes bhAbductShinR { 0%,100%{transform:rotate(1.5deg)} 42%,58%{transform:rotate(28deg)} }
+            @keyframes bhAdductHipL { 0%,100%{transform:rotate(36deg)} 42%,58%{transform:rotate(1deg)} }
+            @keyframes bhAdductShinL { 0%,100%{transform:rotate(-28deg)} 42%,58%{transform:rotate(-1deg)} }
+            @keyframes bhAdductHipR { 0%,100%{transform:rotate(-36deg)} 42%,58%{transform:rotate(-1deg)} }
+            @keyframes bhAdductShinR { 0%,100%{transform:rotate(28deg)} 42%,58%{transform:rotate(1deg)} }
+            @keyframes bhArrowOutL { 0%,100%{transform:translateX(2px);opacity:0.35} 42%,58%{transform:translateX(-12px);opacity:1} }
+            @keyframes bhArrowOutR { 0%,100%{transform:translateX(-2px);opacity:0.35} 42%,58%{transform:translateX(12px);opacity:1} }
+            @keyframes bhArrowInL { 0%,100%{transform:translateX(-12px);opacity:0.35} 42%,58%{transform:translateX(2px);opacity:1} }
+            @keyframes bhArrowInR { 0%,100%{transform:translateX(12px);opacity:0.35} 42%,58%{transform:translateX(-2px);opacity:1} }
+            @keyframes bhStandingAbduct { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(32deg)} }
 
-            @keyframes bhCalfRise { 0%,100%{transform:translate(0,0)} 50%{transform:translate(0,-12px)} }
-            @keyframes bhSeatedCalfThigh { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(-11deg)} }
-            @keyframes bhSeatedCalfShin { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(11deg)} }
-            @keyframes bhSeatedCalfFoot { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(38deg)} }
-            @keyframes bhSeatedCalfLever { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(-8.5deg)} }
-            @keyframes bhCrunch { 0%,100%{transform:rotate(0deg)} 50%{transform:rotate(-34deg)} }
-            @keyframes bhContractGlow { 0%,100%{opacity:0.45} 50%{opacity:1} }
-            .bh-m { animation-duration: 2.8s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+            @keyframes bhCalfRise { 0%,100%{transform:translate(0,0)} 42%,58%{transform:translate(0,-12px)} }
+            @keyframes bhSeatedCalfThigh { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(-11deg)} }
+            @keyframes bhSeatedCalfShin { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(11deg)} }
+            @keyframes bhSeatedCalfFoot { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(38deg)} }
+            @keyframes bhSeatedCalfLever { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(-8.5deg)} }
+            @keyframes bhShrug { 0%,100%{transform:translateY(0px)} 42%,58%{transform:translateY(-9.5px)} }
+            @keyframes bhCardioLegL { 0%,100%{transform:rotate(-24deg)} 50%{transform:rotate(24deg)} }
+            @keyframes bhCardioLegR { 0%,100%{transform:rotate(24deg)} 50%{transform:rotate(-24deg)} }
+            @keyframes bhCardioArmL { 0%,100%{transform:rotate(20deg)} 50%{transform:rotate(-22deg)} }
+            @keyframes bhCardioArmR { 0%,100%{transform:rotate(-22deg)} 50%{transform:rotate(20deg)} }
+            @keyframes bhCrunch { 0%,100%{transform:rotate(0deg)} 42%,58%{transform:rotate(-34deg)} }
+            @keyframes bhContractGlow { 0%,14%,86%,100%{opacity:0.24} 42%,58%{opacity:1} }
+            .bh-m { animation-duration: 3.1s; animation-timing-function: cubic-bezier(0.37, 0, 0.2, 1); animation-iteration-count: infinite; }
           `}</style>
         </defs>
 
         {/* Piso sutil de referencia */}
         <line x1="20" y1="150" x2="200" y2="150" stroke="#27272a" strokeWidth="2" strokeLinecap="round" />
 
-        {renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress, rawNameStr)}
+        <g filter="url(#bhFigureShadow)">
+          {renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress, rawNameStr)}
+        </g>
       </svg>
 
       {/* Badges discretos: Zona muscular + equipo + ritmo */}
@@ -328,8 +339,8 @@ export default function ExerciseMotionSVG({
       )}
 
       <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2">
-        <span className="rounded-full border border-white/10 bg-black/60 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300">
-          {tempoLabel}
+        <span className="rounded-full border border-white/10 bg-black/65 backdrop-blur-sm px-2.5 py-0.5 text-[10px] font-semibold text-zinc-200">
+          {executionCue}
         </span>
         {isPaused && (
           <span className="rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200">
@@ -344,8 +355,9 @@ export default function ExerciseMotionSVG({
 function ActiveTarget({ children }) {
   return (
     <g
-      fill="var(--bh-accent, #ef4444)"
-      stroke="var(--bh-accent, #ef4444)"
+      fill="#EF4444"
+      stroke="#FCA5A5"
+      strokeWidth="0.6"
       filter="url(#bhMotionGlow)"
     >
       {children}
@@ -353,8 +365,8 @@ function ActiveTarget({ children }) {
   );
 }
 
-function JointDot({ cx, cy, r = 3.2 }) {
-  return <circle cx={cx} cy={cy} r={r} fill={JOINT} stroke="#18181b" strokeWidth="1.2" />;
+function JointDot({ cx, cy, r = 2.4 }) {
+  return <circle cx={cx} cy={cy} r={r} fill={JOINT} fillOpacity="0.88" stroke="#18181b" strokeWidth="1" />;
 }
 
 function renderPropBar(x1, y1, x2, y2, equipmentProp) {
@@ -1237,14 +1249,14 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
           </g>
           <JointDot cx={97} cy={86} />
           <JointDot cx={123} cy={86} />
-          {/* 2 flechas nítidas animadas apuntando hacia AFUERA (←  →) en color de skin */}
+          {/* 2 flechas nítidas rojas animadas apuntando hacia AFUERA (←  →) */}
           <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowOutL' }} filter="url(#bhMotionGlow)">
-            <line x1="74" y1="112" x2="54" y2="112" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="48,112 57,106.5 57,117.5" fill="var(--bh-accent, #ef4444)" />
+            <line x1="74" y1="112" x2="54" y2="112" stroke="#EF4444" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="48,112 57,106.5 57,117.5" fill="#EF4444" />
           </g>
           <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowOutR' }} filter="url(#bhMotionGlow)">
-            <line x1="146" y1="112" x2="166" y2="112" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="172,112 163,106.5 163,117.5" fill="var(--bh-accent, #ef4444)" />
+            <line x1="146" y1="112" x2="166" y2="112" stroke="#EF4444" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="172,112 163,106.5 163,117.5" fill="#EF4444" />
           </g>
         </g>
       );
@@ -1303,14 +1315,14 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
           </g>
           <JointDot cx={97} cy={86} />
           <JointDot cx={123} cy={86} />
-          {/* 2 flechas nítidas animadas apuntando hacia ADENTRO (→  ←) en color de skin */}
+          {/* 2 flechas nítidas rojas animadas apuntando hacia ADENTRO (→  ←) */}
           <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowInL' }} filter="url(#bhMotionGlow)">
-            <line x1="52" y1="114" x2="72" y2="114" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="78,114 69,108.5 69,119.5" fill="var(--bh-accent, #ef4444)" />
+            <line x1="52" y1="114" x2="72" y2="114" stroke="#EF4444" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="78,114 69,108.5 69,119.5" fill="#EF4444" />
           </g>
           <g className="bh-m" style={{ ...animStyle, animationName: 'bhArrowInR' }} filter="url(#bhMotionGlow)">
-            <line x1="168" y1="114" x2="148" y2="114" stroke="var(--bh-accent, #ef4444)" strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="142,114 151,108.5 151,119.5" fill="var(--bh-accent, #ef4444)" />
+            <line x1="168" y1="114" x2="148" y2="114" stroke="#EF4444" strokeWidth="3.2" strokeLinecap="round" />
+            <polygon points="142,114 151,108.5 151,119.5" fill="#EF4444" />
           </g>
         </g>
       );
@@ -1389,6 +1401,76 @@ function renderArchetypeRig(archetype, equipmentProp, animStyle, isInclinePress 
             <circle cx="146" cy="86" r="3" fill="#fafafa" />
           </g>
           <JointDot cx={66} cy={90} />
+        </g>
+      );
+
+    case 'shrug':
+      return (
+        <g>
+          {/* Piernas y caderas firmes de frente */}
+          <line x1="99" y1="92" x2="96" y2="146" stroke={BONE} strokeWidth="7.5" strokeLinecap="round" />
+          <line x1="121" y1="92" x2="124" y2="146" stroke={BONE} strokeWidth="7.5" strokeLinecap="round" />
+          {/* Torso estable */}
+          <path d="M92 50 L128 50 L122 94 L98 94 Z" fill={BONE} />
+          <circle cx="110" cy="30" r="8.5" fill={BONE} />
+          {/* Trapecio superior + hombros y brazos elevándose */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhShrug' }}>
+            <ActiveTarget>
+              <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
+                <path d="M92 50 Q110 38 128 50 L122 57 Q110 49 98 57 Z" />
+              </g>
+            </ActiveTarget>
+            <line x1="92" y1="50" x2="84" y2="96" stroke={BONE} strokeWidth="6" strokeLinecap="round" />
+            <line x1="128" y1="50" x2="136" y2="96" stroke={BONE} strokeWidth="6" strokeLinecap="round" />
+            <JointDot cx={92} cy={50} />
+            <JointDot cx={128} cy={50} />
+            {equipmentProp === 'dumbbell' ? (
+              <g>
+                <rect x="75" y="94" width="16" height="8" rx="2.5" fill={PROP_FILL} stroke={JOINT} strokeWidth="0.9" />
+                <rect x="129" y="94" width="16" height="8" rx="2.5" fill={PROP_FILL} stroke={JOINT} strokeWidth="0.9" />
+              </g>
+            ) : (
+              renderPropBar(76, 98, 144, 98, equipmentProp === 'bodyweight' ? 'barbell' : equipmentProp)
+            )}
+          </g>
+        </g>
+      );
+
+    case 'cardio':
+      return (
+        <g>
+          {/* Base sutil de caminadora / elíptica */}
+          <rect x="52" y="141" width="116" height="7" rx="3" fill={BENCH_FILL} stroke={BENCH_STROKE} />
+          <line x1="146" y1="74" x2="154" y2="141" stroke={BENCH_STROKE} strokeWidth="4.5" strokeLinecap="round" />
+          <line x1="138" y1="74" x2="152" y2="70" stroke={PROP_FILL} strokeWidth="4.5" strokeLinecap="round" />
+          {/* Pierna trasera */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhCardioLegL', transformOrigin: '104px 92px' }}>
+            <line x1="104" y1="92" x2="100" y2="118" stroke="#a1a1aa" strokeWidth="7" strokeLinecap="round" />
+            <line x1="100" y1="118" x2="94" y2="139" stroke="#a1a1aa" strokeWidth="6" strokeLinecap="round" />
+          </g>
+          {/* Pierna delantera activa */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhCardioLegR', transformOrigin: '104px 92px' }}>
+            <line x1="104" y1="92" x2="108" y2="118" stroke={BONE} strokeWidth="7.5" strokeLinecap="round" />
+            <line x1="108" y1="118" x2="104" y2="139" stroke={BONE} strokeWidth="6.5" strokeLinecap="round" />
+            <ActiveTarget>
+              <g className="bh-m" style={{ ...animStyle, animationName: 'bhContractGlow' }}>
+                <ellipse cx="106" cy="108" rx="5.5" ry="11" />
+              </g>
+            </ActiveTarget>
+            <JointDot cx={108} cy={118} r={2.8} />
+          </g>
+          {/* Torso ligeramente inclinado al frente */}
+          <line x1="104" y1="92" x2="114" y2="54" stroke={BONE} strokeWidth="10" strokeLinecap="round" />
+          <circle cx="117" cy="39" r="8" fill={BONE} />
+          {/* Brazos alternando ritmo */}
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhCardioArmL', transformOrigin: '112px 58px' }}>
+            <line x1="112" y1="58" x2="124" y2="80" stroke="#a1a1aa" strokeWidth="5.2" strokeLinecap="round" />
+          </g>
+          <g className="bh-m" style={{ ...animStyle, animationName: 'bhCardioArmR', transformOrigin: '112px 58px' }}>
+            <line x1="112" y1="58" x2="128" y2="78" stroke={BONE} strokeWidth="5.6" strokeLinecap="round" />
+            <JointDot cx={112} cy={58} />
+          </g>
+          <JointDot cx={104} cy={92} />
         </g>
       );
 

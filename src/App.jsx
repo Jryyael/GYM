@@ -8,6 +8,8 @@ import {
   ExternalLink,
   MessageCircle,
   Send,
+  Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -64,10 +66,6 @@ const CashAndMembersPage = lazyWithRetry(
 const CajaPage = lazyWithRetry(
   () => import('./pages/CajaPage'),
   'caja-pos'
-);
-const TurnstilePage = lazyWithRetry(
-  () => import('./pages/TurnstilePage'),
-  'turnstile'
 );
 const RoutinesPage = lazyWithRetry(
   () => import('./pages/RoutinesPage'),
@@ -239,10 +237,12 @@ import {
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   fetchPendingPreregistrationsFromCloud,
+  fetchProductsFromCloud,
   fetchStreakRoulettesFromCloud,
   finalizeStreakRouletteSpinInCloud,
   flushOfflineQueueToSupabase,
   getSupabaseClient,
+  hydrateGymExerciseRow,
   hydrateMemberFromSupabaseRow,
   hydrateMemberRoutineRow,
   insertMemberToCloud,
@@ -275,6 +275,7 @@ import {
   upsertCoachInCloud,
   upsertGymExpenseInCloud,
   upsertGymExpensesBatchInCloud,
+  upsertGymExerciseInCloud,
   upsertGymMachineInCloud,
   upsertGymMasterToCloud,
   upsertMemberRoutineInCloud,
@@ -341,10 +342,10 @@ function extractOperationalConfigPatch(src) {
   if (typeof merged.modoSalida === 'string' && merged.modoSalida) {
     patch.modoSalida = merged.modoSalida;
   }
-  if ('whatsappNumero' in opFallback && typeof opFallback.whatsappNumero === 'string') {
-    patch.whatsappNumero = opFallback.whatsappNumero;
-  } else if (typeof src.whatsappNumero === 'string' && src.whatsappNumero.trim()) {
-    patch.whatsappNumero = src.whatsappNumero;
+  if (typeof src.whatsappNumero === 'string') {
+    patch.whatsappNumero = src.whatsappNumero.replace(/\D/g, '');
+  } else if ('whatsappNumero' in opFallback && typeof opFallback.whatsappNumero === 'string') {
+    patch.whatsappNumero = opFallback.whatsappNumero.replace(/\D/g, '');
   }
   if ('ownerWhatsappNumero' in merged && typeof merged.ownerWhatsappNumero === 'string') {
     patch.ownerWhatsappNumero = merged.ownerWhatsappNumero;
@@ -506,6 +507,7 @@ export default function App() {
     };
   }, []);
   const [activeTab, setActiveTab] = useState('membresias');
+  const [gymSubTab, setGymSubTab] = useState('routines'); // 'routines' | 'machines' | 'coaches'
   const [initialSettingsSection, setInitialSettingsSection] = useState('branding');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
   const [portalMode, setPortalMode] = useState(initialRoute.mode === 'portal');
@@ -778,10 +780,16 @@ export default function App() {
     () => filterCollectionByGymId(gymState.gymExpenses || [], activeGymId),
     [gymState.gymExpenses, activeGymId]
   );
-  const scopedGymExercises = useMemo(
-    () => filterCollectionByGymId(gymState.gymExercises || [], activeGymId),
-    [gymState.gymExercises, activeGymId]
-  );
+  const scopedGymExercises = useMemo(() => {
+    const rawList = Array.isArray(gymState.gymExercises) ? gymState.gymExercises : [];
+    const currCanonical = resolveCanonicalGymId(activeGymId);
+    return rawList.filter((ex) => {
+      if (!ex || ex.is_active === false) return false;
+      const exGym = String(ex.gym_id || '').trim().toLowerCase();
+      if (!exGym || exGym === 'global' || exGym === 'default') return true;
+      return exGym === String(activeGymId || '').toLowerCase() || resolveCanonicalGymId(exGym) === currCanonical;
+    });
+  }, [gymState.gymExercises, activeGymId]);
 
   const theme = useMemo(
     () => resolveZoneTheme(gymState.gymConfig),
@@ -1000,25 +1008,47 @@ export default function App() {
 
   useEffect(() => {
     if (isMemberRoleActive) return;
+    if (activeTab === 'routines' || activeTab === 'rutinas') {
+      setGymSubTab('routines');
+      setActiveTab('gym');
+      return;
+    }
+    if (activeTab === 'machines' || activeTab === 'maquinas') {
+      setGymSubTab(isAdmin ? 'machines' : 'routines');
+      setActiveTab('gym');
+      return;
+    }
+    if (activeTab === 'coaches') {
+      setGymSubTab(isAdmin ? 'coaches' : 'routines');
+      setActiveTab('gym');
+      return;
+    }
     if (
-      ['settings', 'reports', 'roulette', 'machines', 'coaches'].includes(activeTab) &&
+      ['settings', 'reports', 'roulette'].includes(activeTab) &&
       !isAdmin
     ) {
-      setActiveTab(canReception ? 'membresias' : 'routines');
+      setActiveTab(canReception ? 'membresias' : 'gym');
     } else if (
       ['membresias', 'cash', 'pos', 'access', 'accesos', 'turnstile'].includes(activeTab) &&
       !canReception
     ) {
-      setActiveTab('routines');
+      setGymSubTab('routines');
+      setActiveTab('gym');
     } else if (
-      (activeTab === 'routines' || activeTab === 'rutinas') &&
+      activeTab === 'gym' &&
       !canEditCoach &&
       !canReception &&
       !isManagerAdmin
     ) {
       setActiveTab('membresias');
+    } else if (
+      activeTab === 'gym' &&
+      !isAdmin &&
+      (gymSubTab === 'machines' || gymSubTab === 'coaches')
+    ) {
+      setGymSubTab('routines');
     }
-  }, [activeTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
+  }, [activeTab, gymSubTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
 
   useEffect(() => {
     if (portalMode || registroMode) {
@@ -1075,16 +1105,38 @@ export default function App() {
     return () => window.removeEventListener('popstate', enforceRoutes);
   }, []);
 
-  // Dynamic Safari / PWA manifest injection so "Agregar a pantalla de inicio" always opens /mi-gym or /gym/:slug/mi-gym
+  // Dynamic Safari / PWA manifest injection so "Agregar a pantalla de inicio" always opens /mi-gym or /gym/:slug/mi-gym,
+  // while Super Admin (/super-admin) strictly preserves manifest-superadmin.json & icon-superadmin.png
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return undefined;
     const manifestLink = document.querySelector('link[rel="manifest"]');
+    const iconLinks = Array.from(document.querySelectorAll('link[rel="icon"]'));
+    const appleTouchLink = document.querySelector('link[rel="apple-touch-icon"]');
     const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    const isSuperAdminRoute =
+      Boolean(jriCommandMode) ||
+      /^\/super-admin(?:\/|$)/i.test(String(window.location.pathname || ''));
+
+    if (isSuperAdminRoute) {
+      if (appleTitle) appleTitle.setAttribute('content', 'XO Admin');
+      if (manifestLink) manifestLink.setAttribute('href', '/manifest-superadmin.json');
+      iconLinks.forEach((lnk) => lnk.setAttribute('href', '/icon-superadmin.png'));
+      if (appleTouchLink) appleTouchLink.setAttribute('href', '/icon-superadmin.png');
+      return undefined;
+    }
+
     const slug = String(activeTenantSlug || 'default').trim().toLowerCase();
     const gymName = String(gymState.gymConfig?.nombreGym || 'J$O').trim() || 'J$O';
 
     if (appleTitle) {
       appleTitle.setAttribute('content', gymName.slice(0, 24));
+    }
+    iconLinks.forEach((lnk) => {
+      const sizes = String(lnk.getAttribute('sizes') || '');
+      lnk.setAttribute('href', sizes.includes('192') ? '/icon-app-192.png?v=2' : '/favicon-32.png?v=2');
+    });
+    if (appleTouchLink) {
+      appleTouchLink.setAttribute('href', '/apple-touch-icon.png?v=2');
     }
     if (!manifestLink) return undefined;
 
@@ -1098,14 +1150,32 @@ export default function App() {
         start_url: targetStartUrl,
         scope: '/',
         display: 'standalone',
-        background_color: '#09090B',
-        theme_color: '#0A0A0A',
+        background_color: '#FFFFFF',
+        theme_color: '#09090B',
         icons: [
           {
-            src: `${window.location.origin}/logo-jso.png`,
+            src: `${window.location.origin}/icon-app-192.png?v=2`,
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: `${window.location.origin}/icon-app-512.png?v=2`,
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: `${window.location.origin}/icon-app-192.png?v=2`,
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
+            src: `${window.location.origin}/icon-app-512.png?v=2`,
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       };
@@ -1114,10 +1184,10 @@ export default function App() {
         `data:application/manifest+json;charset=utf-8,${encodeURIComponent(JSON.stringify(dynamicManifest))}`
       );
     } else {
-      manifestLink.setAttribute('href', '/manifest.json');
+      manifestLink.setAttribute('href', '/manifest.json?v=2');
     }
     return undefined;
-  }, [portalMode, activeTenantSlug, gymState.gymConfig?.nombreGym]);
+  }, [jriCommandMode, portalMode, activeTenantSlug, gymState.gymConfig?.nombreGym]);
 
   // Resolución Multi-Tenant y alineación canónica con public.gyms ('default') al arrancar
   useEffect(() => {
@@ -1575,6 +1645,12 @@ export default function App() {
                       ...(cloudGym.brandAccent ? { brandAccent: cloudGym.brandAccent } : {}),
                       ...(cloudGym.coloresPorZona ? { coloresPorZona: cloudGym.coloresPorZona } : {}),
                       ...extractOperationalConfigPatch(cloudGym),
+                      ...(typeof cloudGym.owner_phone === 'string'
+                        ? { owner_phone: cloudGym.owner_phone }
+                        : {}),
+                      ...(typeof cloudGym.receptionWhatsapp === 'string'
+                        ? { receptionWhatsapp: cloudGym.receptionWhatsapp }
+                        : {}),
                       status: cloudGym.status || 'active',
                       suspended: Boolean(cloudGym.suspended),
                       expires_at: cloudGym.expires_at ?? '',
@@ -2134,6 +2210,39 @@ export default function App() {
               };
             });
           }
+        } else if (table === 'gym_exercises' && (newRow || remoteSnapshot.oldRow)) {
+          const evtType = String(remoteSnapshot.eventType || '').toUpperCase();
+          if (evtType === 'DELETE' || newRow?.is_active === false) {
+            const deletedId = String(remoteSnapshot.oldRow?.id || newRow?.id || '').trim();
+            if (deletedId) {
+              commitGymState((prev) => ({
+                ...prev,
+                gymExercises: (Array.isArray(prev.gymExercises) ? prev.gymExercises : []).filter(
+                  (ex) => String(ex?.id || '') !== deletedId
+                ),
+              }));
+            }
+          } else if (newRow) {
+            const hydratedEx = hydrateGymExerciseRow(newRow, 0, newRow.gym_id || activeGymId);
+            commitGymState((prev) => {
+              const prevList = Array.isArray(prev.gymExercises) ? prev.gymExercises : [];
+              const nextId = String(hydratedEx.id || '').trim();
+              const filtered = prevList.filter((ex) => String(ex?.id || '') !== nextId);
+              return {
+                ...prev,
+                gymExercises: [hydratedEx, ...filtered],
+              };
+            });
+          }
+        } else if (table === 'products' || table === 'gym_products') {
+          fetchProductsFromCloud(activeGymId, { readOnly: true }).then((pRes) => {
+            if (active && pRes?.ok && Array.isArray(pRes.products)) {
+              commitGymState((prev) => ({
+                ...prev,
+                products: pRes.products,
+              }));
+            }
+          });
         } else if (
           (table === 'announcements' ||
             table === 'gyms' ||
@@ -2862,17 +2971,39 @@ export default function App() {
     }
   }, [activeTab, monitorMode]);
 
-  const handleSelectTab = (tab) => {
+  useEffect(() => {
+    if (activeTab === 'access' || activeTab === 'turnstile' || activeTab === 'accesos') {
+      setActiveTab('membresias');
+    }
+  }, [activeTab]);
+
+  const handleSelectTab = (tab, options = {}) => {
     if (tab === 'pos') {
       setInitialCajaTab('inventario');
       setActiveTab('cash');
+    } else if (tab === 'routines' || tab === 'rutinas') {
+      setGymSubTab('routines');
+      setActiveTab('gym');
+    } else if (tab === 'machines' || tab === 'maquinas') {
+      setGymSubTab(isAdmin ? 'machines' : 'routines');
+      setActiveTab('gym');
+    } else if (tab === 'coaches') {
+      setGymSubTab(isAdmin ? 'coaches' : 'routines');
+      setActiveTab('gym');
     } else {
       const normalized =
-        tab === 'turnstile' || tab === 'accesos'
-          ? 'access'
-          : tab === 'rutinas'
-          ? 'routines'
+        tab === 'access' || tab === 'turnstile' || tab === 'accesos'
+          ? 'membresias'
+          : tab === 'gimnasio'
+          ? 'gym'
           : tab;
+      if (normalized === 'gym' && options?.subTab) {
+        const sub = options.subTab;
+        setGymSubTab(!isAdmin && sub !== 'routines' ? 'routines' : sub);
+      }
+      if (normalized === 'settings' && options?.section) {
+        setInitialSettingsSection(options.section);
+      }
       setActiveTab(normalized);
     }
     if (typeof window !== 'undefined') {
@@ -3463,7 +3594,7 @@ export default function App() {
         fromCloud: false,
       };
     }
-    const res = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+    const res = await fetchCoachesFromCloud(activeGymId, { strictCloud: true, includePinStatus: true });
     if (res.ok && Array.isArray(res.coaches) && res.coaches.length > 0) {
       commitGymState((prev) => ({
         ...prev,
@@ -3502,7 +3633,7 @@ export default function App() {
           message: cloudRes.message || 'Error guardando coach en Supabase.',
         };
       }
-      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true, includePinStatus: true });
       const finalCoaches =
         refreshRes.ok && Array.isArray(refreshRes.coaches) && refreshRes.coaches.length > 0
           ? refreshRes.coaches
@@ -3548,7 +3679,7 @@ export default function App() {
           message: cloudRes.message || 'Error actualizando estado en Supabase.',
         };
       }
-      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true, includePinStatus: true });
       const finalCoaches =
         refreshRes.ok && Array.isArray(refreshRes.coaches) && refreshRes.coaches.length > 0
           ? refreshRes.coaches
@@ -4935,22 +5066,21 @@ export default function App() {
     }
     if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
       const cloudRes = await upsertProductToCloud(cleanPayload, activeGymId);
-      if (cloudRes && !cloudRes.ok) {
-        showToast(`Guardado localmente · Supabase: ${cloudRes.message || 'pendiente'}`, {
-          variant: 'warning',
-        });
-      } else {
-        if (cloudRes?.product) {
-          if (cloudRes.product.id && cloudRes.product.id !== cleanPayload.id) {
-            commitGymState((prev) => ({
-              ...prev,
-              products: (prev.products || []).filter((p) => String(p.id) !== cleanPayload.id),
-            }));
-          }
-          applyServiceTransition(saveCatalogProduct, cloudRes.product);
-        }
-        showToast(`Producto "${cleanPayload.nombre}" guardado en tienda.`);
+      if (!cloudRes?.ok) {
+        const errMsg = cloudRes?.message || 'No se pudo guardar el producto en Supabase.';
+        showToast(errMsg, { variant: 'error' });
+        return { ok: false, message: errMsg };
       }
+      if (cloudRes?.product) {
+        if (cloudRes.product.id && cloudRes.product.id !== cleanPayload.id) {
+          commitGymState((prev) => ({
+            ...prev,
+            products: (prev.products || []).filter((p) => String(p.id) !== cleanPayload.id),
+          }));
+        }
+        applyServiceTransition(saveCatalogProduct, cloudRes.product);
+      }
+      showToast(`Producto "${cleanPayload.nombre}" guardado en tienda.`);
     } else {
       showToast(`Producto "${cleanPayload.nombre}" guardado localmente.`);
     }
@@ -5718,6 +5848,83 @@ export default function App() {
     setRequestedMembersLeftTab({ tab: targetLeftTab, nonce: Date.now() });
   }, []);
 
+  const handleSaveGymConfigPatch = async (patch, options = {}) => {
+    const ok = applyServiceTransition(updateGymConfig, patch);
+    if (!ok) {
+      throw new Error('No se pudieron validar los datos de configuración.');
+    }
+    if (patch?.nombreGym && staffSession) {
+      const updatedSess = saveStaffSession({
+        ...staffSession,
+        nombreGym: ok.gymConfig?.nombreGym || patch.nombreGym,
+      });
+      setStaffSession(updatedSess);
+    }
+    saveCachedGymBranding(resolveBrandingGymId(activeGymId), {
+      gym_id: resolveBrandingGymId(activeGymId),
+      gym_name: ok.gymConfig?.nombreGym || 'J$O',
+      tagline: ok.gymConfig?.eslogan ?? 'Gestión de Gimnasios',
+      logo_url: ok.gymConfig?.logoUrl || '',
+      logo_mobile_url: ok.gymConfig?.logoMobileUrl || '',
+      primary_color: ok.gymConfig?.brandPrimary || '#E10600',
+      accent_color: ok.gymConfig?.brandAccent || '#FFFFFF',
+      bg_color: ok.gymConfig?.bgColor || '#09090B',
+    });
+    let cloudOk = true;
+    let cloudMessage = '';
+    const hasBrandPatch = BRAND_CONFIG_KEYS.some((k) => patch && k in patch);
+    const hasOperationalPatch = OPERATIONAL_CONFIG_KEYS.some((k) => patch && k in patch);
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      if (hasBrandPatch || !hasOperationalPatch) {
+        const brandRes = await saveGymBrandConfigToCloud(
+          activeGymId,
+          ok.gymConfig,
+          ok.gymConfig?.hardwareConfig
+        ).catch((err) => ({ ok: false, message: err?.message || 'Error guardando marca.' }));
+        if (brandRes && brandRes.ok === false) {
+          cloudOk = false;
+          cloudMessage = brandRes.message || 'No se pudo sincronizar la marca en Supabase.';
+        }
+      }
+      if (hasOperationalPatch) {
+        const opRes = await saveGymOperationalConfigToCloud(activeGymId, ok.gymConfig).catch(
+          (err) => ({ ok: false, message: err?.message || 'Error guardando configuración operativa.' })
+        );
+        if (opRes && opRes.ok === false) {
+          cloudOk = false;
+          cloudMessage = opRes.message || 'No se pudo sincronizar en Supabase.';
+        }
+      }
+    }
+    if (backendOnline) {
+      try {
+        await backendSync.updateGym({
+          ...patch,
+          ...(patch.preciosPlanes
+            ? {
+                preciosPlanes: {
+                  mensualidad: patch.preciosPlanes.Mensualidad,
+                  semana: patch.preciosPlanes.Semana,
+                  visita: patch.preciosPlanes.Visita,
+                },
+              }
+            : {}),
+        });
+      } catch {
+        // Offline/local fallback already persisted via applyServiceTransition
+      }
+    }
+    if (!cloudOk) {
+      showToast(`Guardado local, error al sincronizar en Supabase: ${cloudMessage}`);
+    } else {
+      showToast('Cambios guardados correctamente');
+      if (!options?.stayOnSettings) {
+        handleSelectTab('membresias');
+      }
+    }
+    return { ok: true, cloudOk, message: cloudMessage, gymConfig: ok.gymConfig };
+  };
+
   if (jriCommandMode) {
     const isPrivateSuperAdminPath =
       typeof window !== 'undefined' && /^\/super-admin(\/.*)?$/i.test(window.location.pathname || '');
@@ -6238,6 +6445,10 @@ export default function App() {
         pendingPaymentNotices={pendingPaymentNotices}
         pendingFeedbackItems={pendingFeedbackItems}
         onSelectNotificationSection={handleOpenAdminNotification}
+        onOpenHardwareSettings={() => {
+          setInitialSettingsSection('hardware');
+          handleSelectTab('settings', { section: 'hardware' });
+        }}
         activeUser={activeUser}
         users={scopedUsers}
         isAdmin={isAdmin}
@@ -6351,6 +6562,7 @@ export default function App() {
                 sectionView="membresias"
             members={scopedMembers}
             machines={scopedMachines}
+            generalTemplates={scopedMemberRoutines.filter((r) => Boolean(r?.is_general))}
             onSaveMachine={handleSaveMachine}
             products={gymState.products}
             timeSlot={gymState.timeSlot}
@@ -6635,6 +6847,12 @@ export default function App() {
               handleSelectTab('cash');
             }}
             onQuickOpenDoor={handleQuickManualTurnstileOpen}
+            onOpenSecondMonitor={handleOpenSecondMonitor}
+            onSimulateExit={(payload = {}) => {
+              const ok = applyServiceTransition(recordTurnstileExit, payload);
+              if (ok && backendOnline) backendSync.checkout(payload);
+              return ok;
+            }}
             onGoToPos={() => {
               setInitialCajaTab('inventario');
               setInitialPosTab('inventario');
@@ -6694,253 +6912,264 @@ export default function App() {
           </ErrorBoundary>
         )}
 
-        {(activeTab === 'access' || activeTab === 'turnstile') && (
-          <ErrorBoundary sectionName="Control de Acceso y Torniquete" compact resetKey={activeTab}>
-            <Suspense fallback={<ViewSuspenseFallback compact />}>
-              <TurnstilePage
-                members={gymState.members}
-            products={gymState.products}
-            accessLogs={gymState.accessLogs}
-            gymConfig={gymState.gymConfig}
-            onSaveHardwareConfig={(hwCfg) => {
-              applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
-              if (!isOfflineEffective && isSupabaseConfigured()) {
-                saveGymHardwareConfigToCloud(activeGymId, hwCfg).catch(() => {});
-              }
-            }}
-            theme={theme}
-            liveOccupancy={liveOccupancy}
-            lastCheckinDisplay={gymState.lastCheckinDisplay}
-            graceRuleEnabled={gymState.graceRuleEnabled}
-            graceDaysLimit={gymState.graceDaysLimit}
-            isAdmin={isAdmin}
-            hardwareStatus={nativeHardwareStatus}
-            onOpenHardwareSettings={() => {
-              setInitialSettingsSection('hardware');
-              setActiveTab('settings');
-            }}
-            localBridgeOnline={localBridgeOnline}
-            bridgeStatus={bridgeStatus}
-            fingerprintState={fingerprintState}
-            ramTemplatesCount={fingerprintState?.ramTemplatesCount || 0}
-            syncingTemplates={isSyncingTemplates || Boolean(fingerprintState?.syncingTemplates)}
-            onSyncFingerprints={handleManualSyncFingerprints}
-            autoCheckinEnabled={autoCheckinEnabled}
-            onToggleAutoCheckin={(nextVal) => {
-              userOverrodeAutoRef.current = true;
-              setAutoCheckinEnabled(Boolean(nextVal));
-            }}
-            autoListeningActive={autoListeningActive}
-            autoUnrecognizedAlert={autoUnrecognizedAlert}
-            onToggleGraceRule={() =>
-              commitGymState((prev) => ({ ...prev, graceRuleEnabled: !prev.graceRuleEnabled }))
-            }
-            onToggleSplash={() => {
-              commitGymState((prev) => ({
-                ...prev,
-                gymConfig: {
-                  ...prev.gymConfig,
-                  mostrarPantallazo: prev.gymConfig?.mostrarPantallazo === false,
-                },
-              }));
-            }}
-            onSimulateCheckIn={handleSimulateCheckIn}
-            onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
-            onSimulateUnmatchedFingerprint={() => {
-              const msg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
-              setAutoUnrecognizedAlert(msg);
-              showToast(msg);
-              setTimeout(() => setAutoUnrecognizedAlert(''), 3000);
-            }}
-            onAutoFingerprintAccess={({ memberId }) =>
-              handleSimulateCheckIn({
-                memberId,
-                method: 'Lector Biométrico Auto Check-in',
-                direction: 'auto',
-              })
-            }
-            hasOpenModal={Boolean(
-              splashDisplay ||
-                handoverConfirmIntent ||
-                barcodeDraftForNewProduct ||
-                operatorLocked ||
-                pendingUnknownFingerprint ||
-                newMemberFingerprintDraft
-            )}
-            onManualOpenTurnstile={(opts = {}) => {
-              const pulseMs = Number(opts.pulseMs) || 600;
-              const port = opts.puertoUsb || gymState.gymConfig?.turnstileUsb?.puerto || 'COM18';
-              if (backendOnline) {
-                backendSync.openTurnstile('manual', 'Apertura manual desde recepción', 1, port);
-              }
-              showToast(`Pulso rápido (${pulseMs}ms) enviado a ${port}.`);
-            }}
-            onSimulateExit={(payload = {}) => {
-              const ok = applyServiceTransition(recordTurnstileExit, payload);
-              if (ok && backendOnline) backendSync.checkout(payload);
-              return ok;
-            }}
-            onChangeExitMode={(nextMode) => {
-              const ok = applyServiceTransition(updateGymConfig, { modoSalida: nextMode });
-              if (ok && backendOnline) {
-                backendSync.updateGym({ modoSalida: nextMode });
-              }
-            }}
-            onOpenSecondMonitor={handleOpenSecondMonitor}
-            onGoToChargeMember={(memberId) => {
-              setPreselectedMemberId(memberId);
-              setActiveTab('cash');
-            }}
-            onDetectUsbPorts={handleDetectUsbPorts}
-            onSaveUsbPort={handleSaveUsbPort}
-            onTestUsbReader={handleTestUsbReader}
-            onSaveTurnstileUsbConfig={handleSaveTurnstileUsbConfig}
-            onTestTurnstileUsb={handleTestTurnstileUsb}
-          />
-            </Suspense>
-          </ErrorBoundary>
-        )}
+        {activeTab === 'gym' && (isAdmin || canReception || canEditCoach) && (() => {
+          const maintenanceMachinesCount = (scopedMachines || []).filter(
+            (m) => m && (m.is_active === false || m.estado === 'mantenimiento' || m.estado === 'baja')
+          ).length;
+          const totalMachinesCount = (scopedMachines || []).length;
+          const activeCoachesCount = (scopedCoaches || []).filter((c) => {
+            if (!c) return false;
+            const rt = String(c.role_type || 'coach').trim().toLowerCase();
+            const act = c.active !== undefined ? Boolean(c.active) : c.is_active !== false;
+            return act && (rt === 'coach' || !c.role_type);
+          }).length;
+          const activeRoutinesCount = (scopedMemberRoutines || []).length;
+          const effectiveGymSubTab = isAdmin ? gymSubTab : 'routines';
 
-        {activeTab === 'routines' && (isAdmin || canReception || canEditCoach) && (
-          <ErrorBoundary sectionName="Rutinas y Ejercicios" compact resetKey={activeTab}>
-            <Suspense fallback={<ViewSuspenseFallback compact />}>
-              <RoutinesPage
-                machines={gymState.machines}
-                gymExercises={scopedGymExercises}
-                members={gymState.members}
-                coaches={scopedCoaches}
-                memberRoutines={scopedMemberRoutines}
-                accessLogs={scopedAccessLogs}
-                frequencyRequests={scopedFrequencyRequests}
-                gymConfig={gymState.gymConfig}
-                theme={theme}
-                timeSlot={gymState.timeSlot}
-                liveOccupancy={liveOccupancy}
-                canEditCoach={canEditCoach || isAdmin}
-                activeUser={activeUser}
-                onChangeTimeSlot={(slotId) =>
-                  commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
-                }
-                onSaveMachine={handleSaveMachine}
-                onDeleteMachine={handleDeleteMachine}
-                onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
-                onSaveMember={async (payload) => {
-                  if (!payload?.id) return;
-                  const existing = (gymStateRef.current?.members || []).find(
-                    (m) => String(m?.id || '') === String(payload.id)
-                  );
-                  const safePayload = {
-                    ...payload,
-                    nombre: payload.nombre || existing?.nombre || existing?.name || 'Socio',
-                  };
-                  const ok = applyServiceTransition(saveMemberProfile, safePayload);
-                  if (ok && isSupabaseConfigured() && !isOfflineEffective) {
-                    const client = getSupabaseClient();
-                    if (client && payload.objetivo !== undefined) {
-                      try {
-                        await client
-                          .from('members')
-                          .update({
-                            objetivo: String(payload.objetivo || '').trim(),
-                            updated_at: new Date().toISOString(),
-                          })
-                          .eq('id', payload.id)
-                          .eq('gym_id', activeGymId);
-                      } catch {
-                        // non-blocking goal sync
+          return (
+            <div className="space-y-4">
+              {isAdmin && (
+                <div
+                  role="tablist"
+                  aria-label="Secciones de Gimnasio"
+                  className="grid grid-cols-3 gap-2 rounded-2xl border border-zinc-200 bg-white p-2 shadow-sm"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveGymSubTab === 'routines'}
+                    onClick={() => setGymSubTab('routines')}
+                    className={`min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                      effectiveGymSubTab === 'routines'
+                        ? 'bg-[#E10600] text-white shadow-xs'
+                        : 'text-zinc-700 hover:bg-slate-100 hover:text-zinc-950'
+                    }`}
+                  >
+                    <Dumbbell className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Rutinas</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-black ${
+                        effectiveGymSubTab === 'routines'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-zinc-100 text-zinc-700'
+                      }`}
+                    >
+                      {activeRoutinesCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveGymSubTab === 'machines'}
+                    onClick={() => setGymSubTab('machines')}
+                    className={`min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                      effectiveGymSubTab === 'machines'
+                        ? 'bg-[#E10600] text-white shadow-xs'
+                        : 'text-zinc-700 hover:bg-slate-100 hover:text-zinc-950'
+                    }`}
+                  >
+                    <Wrench className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Máquinas</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-black ${
+                        maintenanceMachinesCount > 0
+                          ? effectiveGymSubTab === 'machines'
+                            ? 'bg-white text-[#E10600]'
+                            : 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : effectiveGymSubTab === 'machines'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-zinc-100 text-zinc-700'
+                      }`}
+                    >
+                      {maintenanceMachinesCount > 0
+                        ? `${maintenanceMachinesCount} falla`
+                        : totalMachinesCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveGymSubTab === 'coaches'}
+                    onClick={() => setGymSubTab('coaches')}
+                    className={`min-w-0 inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                      effectiveGymSubTab === 'coaches'
+                        ? 'bg-[#E10600] text-white shadow-xs'
+                        : 'text-zinc-700 hover:bg-slate-100 hover:text-zinc-950'
+                    }`}
+                  >
+                    <Users className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Coaches</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-black ${
+                        effectiveGymSubTab === 'coaches'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-zinc-100 text-zinc-700'
+                      }`}
+                    >
+                      {activeCoachesCount}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {effectiveGymSubTab === 'routines' && (
+                <ErrorBoundary sectionName="Rutinas y Ejercicios" compact resetKey="gym-routines">
+                  <Suspense fallback={<ViewSuspenseFallback compact />}>
+                    <RoutinesPage
+                      machines={scopedMachines}
+                      gymExercises={scopedGymExercises}
+                      onSaveGymExercise={async (exPayload) => {
+                        const res = await upsertGymExerciseInCloud({
+                          ...exPayload,
+                          gym_id: exPayload?.gym_id || resolveCanonicalGymId(activeGymId),
+                        });
+                        if (res?.ok && res.exercise) {
+                          const savedEx = res.exercise;
+                          commitGymState((prev) => {
+                            const prevList = Array.isArray(prev.gymExercises) ? prev.gymExercises : [];
+                            const exists = prevList.some((e) => String(e?.id || '') === String(savedEx.id));
+                            return {
+                              ...prev,
+                              gymExercises: exists
+                                ? prevList.map((e) => (String(e?.id || '') === String(savedEx.id) ? savedEx : e))
+                                : [savedEx, ...prevList],
+                            };
+                          });
+                        }
+                        return res;
+                      }}
+                      members={gymState.members}
+                      coaches={scopedCoaches}
+                      memberRoutines={scopedMemberRoutines}
+                      accessLogs={scopedAccessLogs}
+                      frequencyRequests={scopedFrequencyRequests}
+                      gymConfig={gymState.gymConfig}
+                      theme={theme}
+                      timeSlot={gymState.timeSlot}
+                      liveOccupancy={liveOccupancy}
+                      canEditCoach={canEditCoach || isAdmin}
+                      activeUser={activeUser}
+                      onChangeTimeSlot={(slotId) =>
+                        commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
                       }
-                    }
-                  }
-                  if (ok && backendOnline) {
-                    backendSync.updateMember(payload.id, {
-                      ...(payload.nombre ? { nombre: payload.nombre } : {}),
-                      ...(payload.sexo ? { sexo: payload.sexo } : {}),
-                      ...(payload.objetivo !== undefined ? { objetivo: payload.objetivo } : {}),
-                      ...(payload.nivel ? { nivel: payload.nivel } : {}),
-                      ...(payload.diasPorSemana ? { diasPorSemana: payload.diasPorSemana } : {}),
-                      ...(payload.rutinaSemanal ? { rutinaSemanal: payload.rutinaSemanal } : {}),
-                    });
-                  }
-                }}
-                onSaveGymRoutineTemplate={(payload) => {
-                  const nextState = applyServiceTransition(updateGymRoutineTemplate, payload);
-                  if (nextState && backendOnline) {
-                    backendSync.updateGym({
-                      plantillasRutina: nextState.gymConfig.plantillasRutina,
-                    });
-                  }
-                }}
-                onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
-                onSaveMemberRoutine={handleSaveMemberRoutine}
-                onDeleteMemberRoutine={async (tpl) => {
-                  const targetId = String(tpl?.id || '').trim();
-                  if (!targetId) return { ok: false, message: 'ID de plantilla requerido.' };
-                  const targetGym = tpl?.gym_id || activeGymId;
-                  const res = await deleteMemberRoutineInCloud(targetId, targetGym);
-                  if (res?.ok) {
-                    commitGymState((prev) => ({
-                      ...prev,
-                      memberRoutines: (prev.memberRoutines || []).filter(
-                        (r) => String(r?.id || '') !== targetId
-                      ),
-                    }));
-                    showToast(res.message || 'Plantilla eliminada ✓');
-                  } else {
-                    showToast({
-                      message: res?.message || 'No se pudo eliminar la plantilla.',
-                      variant: 'error',
-                    });
-                  }
-                  return res;
-                }}
-                onResolveFrequencyRequest={handleResolveFrequencyRequest}
-                initialMemberId={preselectedRoutineMemberId}
-                onInitialMemberConsumed={() => setPreselectedRoutineMemberId(null)}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        )}
+                      onSaveMachine={handleSaveMachine}
+                      onDeleteMachine={handleDeleteMachine}
+                      onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
+                      onSaveMember={async (payload) => {
+                        if (!payload?.id) return;
+                        const existing = (gymStateRef.current?.members || []).find(
+                          (m) => String(m?.id || '') === String(payload.id)
+                        );
+                        const safePayload = {
+                          ...payload,
+                          nombre: payload.nombre || existing?.nombre || existing?.name || 'Socio',
+                        };
+                        const ok = applyServiceTransition(saveMemberProfile, safePayload);
+                        if (ok && isSupabaseConfigured() && !isOfflineEffective) {
+                          const client = getSupabaseClient();
+                          if (client && payload.objetivo !== undefined) {
+                            try {
+                              await client
+                                .from('members')
+                                .update({
+                                  objetivo: String(payload.objetivo || '').trim(),
+                                  updated_at: new Date().toISOString(),
+                                })
+                                .eq('id', payload.id)
+                                .eq('gym_id', activeGymId);
+                            } catch {
+                              // non-blocking goal sync
+                            }
+                          }
+                        }
+                        if (ok && backendOnline) {
+                          backendSync.updateMember(payload.id, {
+                            ...(payload.nombre ? { nombre: payload.nombre } : {}),
+                            ...(payload.sexo ? { sexo: payload.sexo } : {}),
+                            ...(payload.objetivo !== undefined ? { objetivo: payload.objetivo } : {}),
+                            ...(payload.nivel ? { nivel: payload.nivel } : {}),
+                            ...(payload.diasPorSemana ? { diasPorSemana: payload.diasPorSemana } : {}),
+                            ...(payload.rutinaSemanal ? { rutinaSemanal: payload.rutinaSemanal } : {}),
+                          });
+                        }
+                      }}
+                      onSaveGymRoutineTemplate={(payload) => {
+                        const nextState = applyServiceTransition(updateGymRoutineTemplate, payload);
+                        if (nextState && backendOnline) {
+                          backendSync.updateGym({
+                            plantillasRutina: nextState.gymConfig.plantillasRutina,
+                          });
+                        }
+                      }}
+                      onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+                      onSaveMemberRoutine={handleSaveMemberRoutine}
+                      onDeleteMemberRoutine={async (tpl) => {
+                        const targetId = String(tpl?.id || '').trim();
+                        if (!targetId) return { ok: false, message: 'ID de plantilla requerido.' };
+                        const targetGym = tpl?.gym_id || activeGymId;
+                        const res = await deleteMemberRoutineInCloud(targetId, targetGym);
+                        if (res?.ok) {
+                          commitGymState((prev) => ({
+                            ...prev,
+                            memberRoutines: (prev.memberRoutines || []).filter(
+                              (r) => String(r?.id || '') !== targetId
+                            ),
+                          }));
+                          showToast(res.message || 'Plantilla eliminada ✓');
+                        } else {
+                          showToast({
+                            message: res?.message || 'No se pudo eliminar la plantilla.',
+                            variant: 'error',
+                          });
+                        }
+                        return res;
+                      }}
+                      onResolveFrequencyRequest={handleResolveFrequencyRequest}
+                      initialMemberId={preselectedRoutineMemberId}
+                      onInitialMemberConsumed={() => setPreselectedRoutineMemberId(null)}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
 
-        {activeTab === 'machines' && isAdmin && (
-          <ErrorBoundary sectionName="Máquinas y Equipos" compact resetKey={activeTab}>
-            <Suspense fallback={<ViewSuspenseFallback compact />}>
-              <MachinesPage
-                machines={gymState.machines}
-                theme={theme}
-                isAdmin={isAdmin}
-                onSaveMachine={handleSaveMachine}
-                onToggleMaintenance={handleToggleMachineMaintenance}
-                onAdjustUnits={handleAdjustMachineUnits}
-                onUpdateOccupancy={handleUpdateMachineOccupancy}
-                onDeleteMachine={handleDeleteMachine}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        )}
+              {effectiveGymSubTab === 'machines' && isAdmin && (
+                <ErrorBoundary sectionName="Máquinas y Equipos" compact resetKey="gym-machines">
+                  <Suspense fallback={<ViewSuspenseFallback compact />}>
+                    <MachinesPage
+                      machines={scopedMachines}
+                      theme={theme}
+                      isAdmin={isAdmin}
+                      onSaveMachine={handleSaveMachine}
+                      onToggleMaintenance={handleToggleMachineMaintenance}
+                      onAdjustUnits={handleAdjustMachineUnits}
+                      onUpdateOccupancy={handleUpdateMachineOccupancy}
+                      onDeleteMachine={handleDeleteMachine}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
 
-        {activeTab === 'coaches' && isAdmin && (
-          <ErrorBoundary sectionName="Coaches" compact resetKey={activeTab}>
-            <CoachesManagerSection
-              gymId={activeGymId}
-              coaches={scopedCoaches}
-              theme={theme}
-              onSaveCoach={handleSaveCoach}
-              onToggleCoachActive={handleToggleCoachActive}
-              onRefreshCoaches={handleRefreshCoaches}
-              onAnnouncementsChange={(nextAnnouncements) => {
-                commitGymState((prev) => ({
-                  ...prev,
-                  announcements: Array.isArray(nextAnnouncements)
-                    ? nextAnnouncements
-                    : prev.announcements,
-                }));
-              }}
-            />
-          </ErrorBoundary>
-        )}
+              {effectiveGymSubTab === 'coaches' && isAdmin && (
+                <ErrorBoundary sectionName="Coaches" compact resetKey="gym-coaches">
+                  <CoachesManagerSection
+                    gymId={activeGymId}
+                    coaches={scopedCoaches}
+                    memberRoutines={scopedMemberRoutines}
+                    theme={theme}
+                    onSaveCoach={handleSaveCoach}
+                    onToggleCoachActive={handleToggleCoachActive}
+                    onRefreshCoaches={handleRefreshCoaches}
+                  />
+                </ErrorBoundary>
+              )}
+            </div>
+          );
+        })()}
 
         {activeTab === 'roulette' && isAdmin && (
-          <ErrorBoundary sectionName="Ruleta de Racha" compact resetKey={activeTab}>
+          <ErrorBoundary sectionName="Portal del Socio" compact resetKey={activeTab}>
             <Suspense fallback={<ViewSuspenseFallback compact />}>
               <StreakRouletteAdminPage
                 gymId={activeGymId}
@@ -6949,6 +7178,19 @@ export default function App() {
                 accessLogs={scopedAccessLogs}
                 diasApertura={gymState.gymConfig?.diasApertura}
                 streakRoulettes={scopedStreakRoulettes}
+                gymConfig={gymState.gymConfig}
+                theme={theme}
+                announcements={gymState.announcements || []}
+                isAdmin={isAdmin}
+                onSaveGymConfig={handleSaveGymConfigPatch}
+                onAnnouncementsChange={(nextAnnouncements) => {
+                  commitGymState((prev) => ({
+                    ...prev,
+                    announcements: Array.isArray(nextAnnouncements)
+                      ? nextAnnouncements
+                      : prev.announcements,
+                  }));
+                }}
                 onSaveRoulette={handleSaveStreakRoulette}
                 onSpinNow={handleSpinStreakRouletteNow}
                 onFinalizeSpin={handleFinalizeStreakRoulette}
@@ -7013,96 +7255,28 @@ export default function App() {
             onSaveCoach={handleSaveCoach}
             onToggleCoachActive={handleToggleCoachActive}
             onRefreshCoaches={handleRefreshCoaches}
-            onAnnouncementsChange={(nextAnnouncements) => {
-              commitGymState((prev) => ({
-                ...prev,
-                announcements: Array.isArray(nextAnnouncements)
-                  ? nextAnnouncements
-                  : prev.announcements,
-              }));
-            }}
-            onSaveGymConfig={async (patch, options = {}) => {
-              const ok = applyServiceTransition(updateGymConfig, patch);
-              if (!ok) {
-                throw new Error('No se pudieron validar los datos de configuración.');
-              }
-              if (patch?.nombreGym && staffSession) {
-                const updatedSess = saveStaffSession({
-                  ...staffSession,
-                  nombreGym: ok.gymConfig?.nombreGym || patch.nombreGym,
-                });
-                setStaffSession(updatedSess);
-              }
-              saveCachedGymBranding(resolveBrandingGymId(activeGymId), {
-                gym_id: resolveBrandingGymId(activeGymId),
-                gym_name: ok.gymConfig?.nombreGym || 'J$O',
-                tagline: ok.gymConfig?.eslogan ?? 'Gestión de Gimnasios',
-                logo_url: ok.gymConfig?.logoUrl || '',
-                logo_mobile_url: ok.gymConfig?.logoMobileUrl || '',
-                primary_color: ok.gymConfig?.brandPrimary || '#E10600',
-                accent_color: ok.gymConfig?.brandAccent || '#FFFFFF',
-                bg_color: ok.gymConfig?.bgColor || '#09090B',
-              });
-              let cloudOk = true;
-              let cloudMessage = '';
-              const hasBrandPatch = BRAND_CONFIG_KEYS.some((k) => patch && k in patch);
-              const hasOperationalPatch = OPERATIONAL_CONFIG_KEYS.some((k) => patch && k in patch);
-              if (!isOfflineEffective && isSupabaseConfigured()) {
-                if (hasBrandPatch || !hasOperationalPatch) {
-                  const brandRes = await saveGymBrandConfigToCloud(
-                    activeGymId,
-                    ok.gymConfig,
-                    ok.gymConfig?.hardwareConfig
-                  ).catch((err) => ({ ok: false, message: err?.message || 'Error guardando marca.' }));
-                  if (brandRes && brandRes.ok === false) {
-                    cloudOk = false;
-                    cloudMessage = brandRes.message || 'No se pudo sincronizar la marca en Supabase.';
-                  }
-                }
-                if (hasOperationalPatch) {
-                  const opRes = await saveGymOperationalConfigToCloud(activeGymId, ok.gymConfig).catch(
-                    (err) => ({ ok: false, message: err?.message || 'Error guardando configuración operativa.' })
-                  );
-                  if (opRes && opRes.ok === false) {
-                    cloudOk = false;
-                    cloudMessage = opRes.message || 'No se pudo sincronizar en Supabase.';
-                  }
-                }
-              }
-              if (backendOnline) {
-                try {
-                  await backendSync.updateGym({
-                    ...patch,
-                    ...(patch.preciosPlanes
-                      ? {
-                          preciosPlanes: {
-                            mensualidad: patch.preciosPlanes.Mensualidad,
-                            semana: patch.preciosPlanes.Semana,
-                            visita: patch.preciosPlanes.Visita,
-                          },
-                        }
-                      : {}),
-                  });
-                } catch {
-                  // Offline/local fallback already persisted via applyServiceTransition
-                }
-              }
-              if (!cloudOk) {
-                showToast(`Guardado local, error al sincronizar en Supabase: ${cloudMessage}`);
-              } else {
-                showToast('Cambios guardados correctamente');
-                if (!options?.stayOnSettings) {
-                  handleSelectTab('membresias');
-                }
-              }
-              return { ok: true, cloudOk, message: cloudMessage, gymConfig: ok.gymConfig };
-            }}
+            onSaveGymConfig={handleSaveGymConfigPatch}
             onSaveHardwareConfig={(hwCfg) => {
               applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
               if (!isOfflineEffective && isSupabaseConfigured()) {
                 saveGymHardwareConfigToCloud(activeGymId, hwCfg).catch(() => {});
               }
             }}
+            localBridgeOnline={localBridgeOnline}
+            bridgeStatus={bridgeStatus}
+            hardwareStatus={nativeHardwareStatus}
+            fingerprintState={fingerprintState}
+            ramTemplatesCount={fingerprintState?.ramTemplatesCount || 0}
+            syncingTemplates={isSyncingTemplates || Boolean(fingerprintState?.syncingTemplates)}
+            onSyncFingerprints={handleManualSyncFingerprints}
+            autoCheckinEnabled={autoCheckinEnabled}
+            onToggleAutoCheckin={(nextVal) => {
+              userOverrodeAutoRef.current = true;
+              setAutoCheckinEnabled(Boolean(nextVal));
+            }}
+            autoListeningActive={autoListeningActive}
+            autoUnrecognizedAlert={autoUnrecognizedAlert}
+            onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
             onOpenSecondMonitor={handleOpenSecondMonitor}
             onOpenSupportTicket={() => setSupportModalOpen(true)}
             onSimulateFingerprint={() => {
@@ -7341,6 +7515,7 @@ export default function App() {
           gymConfig={gymState.gymConfig}
           usbReader={gymState.gymConfig?.usbReader}
           existingMembers={scopedMembers}
+          generalTemplates={scopedMemberRoutines.filter((r) => Boolean(r?.is_general))}
           theme={theme}
           isAdmin={isAdmin}
           onClose={() => setNewMemberFingerprintDraft(null)}

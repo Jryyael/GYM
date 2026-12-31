@@ -41,12 +41,16 @@ const ATMOSPHERE_TRANSITION = {
  * Atmósfera global viva detrás de `/mi-gym`:
  * micro-retícula táctica con máscara radial superior + focos de luz aurora en GPU por pestaña.
  */
-export default function PortalAmbientStage({ activeTab = 'inicio' }) {
+export default function PortalAmbientStage({ activeTab = 'inicio', gymAccentRgb = '' }) {
   const resolvedTab =
     activeTab === 'rutinas' || activeTab === 'comunidad' || activeTab === 'perfil'
       ? activeTab
       : 'inicio';
   const pose = TAB_LAYOUT_POSES[resolvedTab] || TAB_LAYOUT_POSES.inicio;
+  const effectiveRgbVar =
+    resolvedTab === 'comunidad' && gymAccentRgb
+      ? gymAccentRgb
+      : 'var(--bh-accent-rgb, 220, 38, 38)';
 
   return (
     <div
@@ -69,25 +73,25 @@ export default function PortalAmbientStage({ activeTab = 'inicio' }) {
         }}
       />
 
-      {/* Foco 1 (Aurora principal ligada a la skin activa) */}
+      {/* Foco 1 (Aurora principal ligada a la skin activa o color del gym en Comunidad) */}
       <motion.div
         animate={pose.primary}
         transition={ATMOSPHERE_TRANSITION}
         className="absolute -top-36 left-1/2 -translate-x-1/2 h-[30rem] w-[42rem] max-w-[155vw] rounded-full will-change-transform"
         style={{
           background:
-            'radial-gradient(ellipse 68% 58% at 50% 34%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.25) 0%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.09) 46%, transparent 74%)',
+            `radial-gradient(ellipse 68% 58% at 50% 34%, rgba(${effectiveRgbVar}, 0.25) 0%, rgba(${effectiveRgbVar}, 0.09) 46%, transparent 74%)`,
         }}
       />
 
-      {/* Foco 2 (Halo lateral profundo dinámico de la skin) */}
+      {/* Foco 2 (Halo lateral profundo dinámico) */}
       <motion.div
         animate={pose.secondary}
         transition={ATMOSPHERE_TRANSITION}
         className="absolute top-[28%] -right-28 h-[28rem] w-[28rem] rounded-full will-change-transform"
         style={{
           background:
-            'radial-gradient(circle at center, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.14) 0%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.04) 48%, transparent 72%)',
+            `radial-gradient(circle at center, rgba(${effectiveRgbVar}, 0.14) 0%, rgba(${effectiveRgbVar}, 0.04) 48%, transparent 72%)`,
         }}
       />
 
@@ -109,7 +113,7 @@ export default function PortalAmbientStage({ activeTab = 'inicio' }) {
         className="absolute -top-24 inset-x-0 mx-auto h-[36rem] w-[44rem] max-w-[165vw] will-change-transform"
         style={{
           background:
-            'radial-gradient(ellipse 74% 58% at 50% 18%, rgba(245, 158, 11, 0.27) 0%, rgba(251, 191, 36, 0.11) 40%, rgba(var(--bh-accent-rgb, 220, 38, 38), 0.08) 64%, transparent 82%)',
+            `radial-gradient(ellipse 74% 58% at 50% 18%, rgba(245, 158, 11, 0.24) 0%, rgba(251, 191, 36, 0.10) 40%, rgba(${effectiveRgbVar}, 0.10) 64%, transparent 82%)`,
         }}
       />
 

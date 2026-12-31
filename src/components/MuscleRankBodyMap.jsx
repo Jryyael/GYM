@@ -60,17 +60,36 @@ export default function MuscleRankBodyMap({
   selectedZone = 'Pecho',
   onSelectZone,
 }) {
+  const hasSelection = Boolean(selectedZone);
   const getStyle = (zoneId) => {
     const info = zoneRanks?.[zoneId];
     const pal = resolveRankZonePalette(info?.tierId || 'unranked');
     const isSelected = selectedZone === zoneId;
+    const isRanked = Boolean(info?.tierId && info.tierId !== 'unranked');
+    const fill = isSelected
+      ? isRanked
+        ? pal.fill
+        : 'var(--bh-accent-bright, #EF4444)'
+      : pal.fill;
+    const fillOpacity = isSelected
+      ? isRanked
+        ? 0.95
+        : 0.72
+      : hasSelection
+      ? isRanked
+        ? 0.17
+        : 0.18
+      : pal.opacity;
     return {
-      fill: pal.fill,
-      fillOpacity: pal.opacity,
+      fill,
+      fillOpacity,
       stroke: isSelected ? '#FFFFFF' : pal.stroke,
-      strokeWidth: isSelected ? 1.8 : 0.9,
-      filter: info?.tierId && info.tierId !== 'unranked' ? 'url(#bhRankGlow)' : undefined,
-      className: 'cursor-pointer transition-all duration-200 hover:brightness-125',
+      strokeOpacity: isSelected ? 1 : hasSelection ? 0.22 : 0.75,
+      strokeWidth: isSelected ? 1.8 : 0.85,
+      filter: isSelected ? 'url(#bhRankGlow)' : undefined,
+      className: `cursor-pointer transition-all duration-200 hover:brightness-125 ${
+        isSelected ? 'bh-muscle-active' : ''
+      }`,
     };
   };
 

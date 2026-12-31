@@ -914,7 +914,7 @@ export function generateSmartRoutine({
   }
 
   if (strictMatching.length === 0 && availableMachines.length === 0) {
-    const cleanCatalog = buildGroupedExerciseCatalog(machines);
+    const cleanCatalog = buildGroupedExerciseCatalog(machines, gymExercises);
     const catalogStrict = (cleanCatalog?.all || []).filter((item) =>
       catalogExerciseMatchesGroups(item, dayPlan.grupos)
     );
@@ -1060,7 +1060,7 @@ export function generateSmartRoutine({
 
   // Completar hasta desiredCount usando exclusivamente ejercicios de public.gym_exercises / catálogo del mismo grupo muscular
   if (pickedList.length < desiredCount) {
-    const cleanCatalog = buildGroupedExerciseCatalog(machines);
+    const cleanCatalog = buildGroupedExerciseCatalog(machines, gymExercises);
     const catalogStrict = (cleanCatalog?.all || []).filter((item) =>
       catalogExerciseMatchesGroups(item, dayPlan.grupos)
     );
@@ -1220,7 +1220,7 @@ export function findEquivalentSwapExercise({
       machine_name: item.machine_name || '',
     }));
 
-  const cleanCatalog = buildGroupedExerciseCatalog(machines);
+  const cleanCatalog = buildGroupedExerciseCatalog(machines, gymExercises);
   const activeCatalogFallback = (cleanCatalog?.all || [])
     .filter((item) => catalogExerciseMatchesGroups(item, targetMuscle ? [targetMuscle] : allowedGroups))
     .map((item) => ({

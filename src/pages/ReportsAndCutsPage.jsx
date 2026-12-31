@@ -105,8 +105,15 @@ export default function ReportsAndCutsPage({
   const [workerFilter, setWorkerFilter] = useState('Todos');
   const [expandedCorteId, setExpandedCorteId] = useState(null);
   const [activeReportTab, setActiveReportTab] = useState('resumen');
+  const [attendanceQuery, setAttendanceQuery] = useState('');
+  const [attendanceStatusFilter, setAttendanceStatusFilter] = useState('all'); // 'all' | 'allowed' | 'denied'
+  const [attendanceDayFilter, setAttendanceDayFilter] = useState('todas'); // 'hoy' | 'semana' | 'todas'
 
   const mexicoTodayISO = useMemo(() => getMexicoDateString(), []);
+  const membersById = useMemo(
+    () => new Map((Array.isArray(members) ? members : []).map((m) => [String(m?.id || ''), m])),
+    [members]
+  );
   const [cloudTodayTransactions, setCloudTodayTransactions] = useState([]);
   const [cloudAuditEvents, setCloudAuditEvents] = useState([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
@@ -610,6 +617,7 @@ export default function ReportsAndCutsPage({
           { id: 'resumen', label: 'Resumen y Analítica', icon: BarChart3 },
           { id: 'pnl', label: 'Estado de Resultados (P&L)', icon: TrendingUp },
           { id: 'cortes', label: 'Cortes de Caja', icon: Printer },
+          { id: 'asistencias', label: 'Asistencias', icon: UserCheck },
           { id: 'calendario', label: 'Calendario y Auditoría', icon: CalendarDays },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1284,6 +1292,208 @@ export default function ReportsAndCutsPage({
           )}
         </div>
       )}
+
+      {/* SUB-PESTAÑA 4: ASISTENCIAS (HISTORIAL COMPLETO DE ENTRADAS Y SALIDAS) */}
+      {activeReportTab === 'asistencias' && (() => {
+        const weekCutoffISO = addDaysISO(mexicoTodayISO, -6);
+        const queryClean = String(attendanceQuery || '').trim().toLowerCase();
+        const normalizedLogs = (Array.isArray(accessLogs) ? accessLogs : [])
+          .map((log, idx) => {
+            const fechaISO =
+              toISODate(log?.fechaISO || log?.created_at || log?.timestamp) ||
+              (log?.fecha && /^\d{4}-\d{2}-\d{2}/.test(String(log.fecha))
+                ? String(log.fecha).slice(0, 10)
+                : '');
+            const horaText =
+              log?.hora ||
+              (log?.created_at ? getMexicoDateTimeParts(log.created_at).hora : '') ||
+              '—';
+            const memberName =
+              log?.memberName ||
+              log?.nombre ||
+              log?.member_name ||
+              membersById.get(String(log?.memberId || log?.member_id || ''))?.nombre ||
+              'Socio';
+            const methodStr = String(log?.metodo || log?.method || 'Acceso').trim();
+            const detailStr = String(log?.motivo || log?.reason || log?.detail || '').trim();
+            const isAllowed = log?.allowed !== false && log?.permitido !== false;
+            return {
+              id: log?.id || `att-${idx}`,
+              memberId: log?.memberId || log?.member_id || '',
+              memberName,
+              fechaISO,
+              horaText,
+              methodStr,
+              detailStr,
+              isAllowed,
+            };
+          })
+          .sort((a, b) =>
+            `${b.fechaISO || ''} ${b.horaText || ''}`.localeCompare(
+              `${a.fechaISO || ''} ${a.horaText || ''}`
+            )
+          );
+
+        const todayLogs = normalizedLogs.filter((l) => l.fechaISO === mexicoTodayISO);
+        const todayAllowed = todayLogs.filter((l) => l.isAllowed).length;
+        const todayDenied = todayLogs.filter((l) => !l.isAllowed).length;
+
+        const filteredLogs = normalizedLogs.filter((l) => {
+          if (attendanceDayFilter === 'hoy' && l.fechaISO !== mexicoTodayISO) return false;
+          if (
+            attendanceDayFilter === 'semana' &&
+            l.fechaISO &&
+            weekCutoffISO &&
+            l.fechaISO < weekCutoffISO
+          ) {
+            return false;
+          }
+          if (attendanceStatusFilter === 'allowed' && !l.isAllowed) return false;
+          if (attendanceStatusFilter === 'denied' && l.isAllowed) return false;
+          if (queryClean) {
+            const haystack = `${l.memberName} ${l.methodStr} ${l.detailStr}`.toLowerCase();
+            if (!haystack.includes(queryClean)) return false;
+          }
+          return true;
+        });
+
+        return (
+          <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-zinc-900 flex items-center gap-2">
+                  <UserCheck className="h-4 w-4 text-[#E10600]" />
+                  <span>Historial Completo de Asistencias</span>
+                </h2>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Entradas por huella, recepción manual y eventos de acceso registrados en el gimnasio.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 font-bold text-zinc-800">
+                  Hoy: {todayLogs.length} eventos
+                </span>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-bold text-emerald-800">
+                  {todayAllowed} permitidos
+                </span>
+                {todayDenied > 0 && (
+                  <span className="rounded-full border border-red-200 bg-red-50 px-3 py-1 font-bold text-red-700">
+                    {todayDenied} denegados
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+              <div className="md:col-span-5">
+                <input
+                  type="text"
+                  value={attendanceQuery}
+                  onChange={(e) => setAttendanceQuery(e.target.value)}
+                  placeholder="Buscar socio, método o detalle..."
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-4 flex flex-wrap gap-1">
+                {[
+                  { id: 'hoy', label: 'Hoy' },
+                  { id: 'semana', label: 'Últimos 7 días' },
+                  { id: 'todas', label: 'Historial completo' },
+                ].map((opt) => (
+                  <button
+                    key={`att-day-${opt.id}`}
+                    type="button"
+                    onClick={() => setAttendanceDayFilter(opt.id)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                      attendanceDayFilter === opt.id
+                        ? 'border-zinc-950 bg-zinc-950 text-white'
+                        : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="md:col-span-3 flex flex-wrap gap-1 md:justify-end">
+                {[
+                  { id: 'all', label: 'Todos' },
+                  { id: 'allowed', label: 'Permitidos' },
+                  { id: 'denied', label: 'Denegados' },
+                ].map((st) => (
+                  <button
+                    key={`att-st-${st.id}`}
+                    type="button"
+                    onClick={() => setAttendanceStatusFilter(st.id)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                      attendanceStatusFilter === st.id
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredLogs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-200 bg-slate-50 px-4 py-8 text-center text-xs text-zinc-500">
+                No hay registros de asistencia que coincidan con el filtro actual.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-[540px] overflow-y-auto pr-1">
+                {filteredLogs.slice(0, 150).map((log) => (
+                  <div
+                    key={`rep-att-${log.id}`}
+                    className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-black text-zinc-900">{log.memberName}</span>
+                        <span className="font-mono text-[11px] text-zinc-500">
+                          {log.fechaISO ? `${log.fechaISO} · ` : ''}
+                          {log.horaText}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-600 mt-0.5">
+                        {log.methodStr}
+                        {log.detailStr ? ` · ${log.detailStr}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                          log.isAllowed
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                            : 'border-red-300 bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {log.isAllowed ? 'Permitido' : 'Denegado'}
+                      </span>
+                      {!log.isAllowed && log.memberId && onQuickChargeMember && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mObj = membersById.get(String(log.memberId));
+                            if (mObj) onQuickChargeMember(mObj);
+                          }}
+                          className="rounded-lg bg-zinc-950 px-2.5 py-1 text-[10px] font-black text-white hover:bg-zinc-800 cursor-pointer"
+                        >
+                          Cobrar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Modal Limpio de Detalles del Corte */}
       {(() => {

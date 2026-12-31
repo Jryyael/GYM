@@ -25,30 +25,27 @@ import { MEMBERSHIP_RATES } from '../data/mockData';
 import { downloadJsonBackup, parseBackupFileText } from '../utils/exportData';
 import { WEEKDAY_KEYS_ORDER, normalizeOpeningDays } from '../utils/attendanceUtils';
 import {
+  PLAN_DISCIPLINE_OPTIONS,
   buildPricesMapFromPlans,
+  getPlanDisciplineBadgeMeta,
   normalizeGymSchedules,
   normalizeMembershipPlans,
+  normalizePlanDiscipline,
   schedulesToDiasApertura,
 } from '../utils/memberEnrich';
 import {
-  deleteCommunityCommentInCloud,
-  deleteCommunityPostAsSuperAdminInCloud,
-  fetchAllCommunityForModerationInCloud,
+  deactivateMembershipPlanInCloud,
   fetchGymBrandingFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
   loadCachedGymBranding,
   resolveBrandingGymId,
-  resolveCloudGymFilterId,
+  resolveGymReceptionWhatsapp,
   upsertGymBrandingToCloud,
   upsertGymSchedulesToCloud,
   upsertMembershipPlansToCloud,
 } from '../services/syncEngine';
-import {
-  DEFAULT_MOTIVATIONAL_QUOTES,
-  normalizeMotivationalQuotes,
-} from '../utils/portalRecommendations';
 import {
   DEFAULT_BRAND_ACCENT,
   DEFAULT_BRAND_NAME,
@@ -60,15 +57,12 @@ import {
   normalizeHexInput,
 } from '../utils/theme';
 import BlackHorseLogo from '../components/BlackHorseLogo';
-import AnnouncementsAdminSection from '../components/AnnouncementsAdminSection';
 import DataMigrationWizard from '../components/DataMigrationWizard';
+import HardwareControlCenter from '../components/HardwareControlCenter';
 import HardwareGuidePanel from '../components/HardwareGuidePanel';
-import HardwarePeripheralsPanel from '../components/HardwarePeripheralsPanel';
 import ImagePickerField from '../components/ImagePickerField';
 import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import RoleBadge from '../components/RoleBadge';
-import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
-import UsbReaderPanel from '../components/UsbReaderPanel';
 
 const OFFICIAL_ROLES = [
   { id: 'Admin', label: 'Admin' },
@@ -79,7 +73,6 @@ const OFFICIAL_ROLES = [
 const SETTINGS_SECTIONS = [
   { id: 'branding', label: 'Marca y Pantallas', icon: Palette },
   { id: 'business', label: 'Negocio y Planes', icon: CreditCard },
-  { id: 'portal', label: 'Portal del Socio', icon: Smartphone },
   { id: 'staff', label: 'Personal y Roles', icon: Users },
   { id: 'hardware', label: 'Hardware y Recepción', icon: Cpu },
   { id: 'system', label: 'Datos y Sistema', icon: Database },
@@ -110,6 +103,18 @@ export default function SettingsPage({
   onTestTurnstileUsb,
   onOpenSecondMonitor,
   onSimulateFingerprint,
+  onPhysicalFingerprintCheckIn,
+  localBridgeOnline = false,
+  bridgeStatus = null,
+  hardwareStatus = null,
+  fingerprintState = null,
+  ramTemplatesCount = 0,
+  syncingTemplates = false,
+  onSyncFingerprints,
+  autoCheckinEnabled = false,
+  onToggleAutoCheckin,
+  autoListeningActive = false,
+  autoUnrecognizedAlert = '',
   onSwitchUser,
   onSaveUser,
   onDeleteUser,
@@ -120,17 +125,17 @@ export default function SettingsPage({
   onResetSystemToZero,
   onClearLocalCache,
   onResetDatabaseCloudAndLocal,
-  onAnnouncementsChange,
   initialSection = '',
 }) {
-  const [activeSection, setActiveSection] = useState(initialSection || 'branding');
+  const [activeSection, setActiveSection] = useState(
+    initialSection && initialSection !== 'portal' ? initialSection : 'branding'
+  );
   useEffect(() => {
-    if (initialSection) {
+    if (initialSection && initialSection !== 'portal') {
       setActiveSection(initialSection);
     }
   }, [initialSection]);
   const [showNewUserForm, setShowNewUserForm] = useState(false);
-  const [showAdvancedHardware, setShowAdvancedHardware] = useState(false);
   const [showHardwareGuide, setShowHardwareGuide] = useState(false);
   const gymConfig = rawGymConfig || gymState?.gymConfig || {};
   const initialPrices = gymConfig.preciosPlanes || MEMBERSHIP_RATES;
@@ -140,65 +145,6 @@ export default function SettingsPage({
   const [brandingGymId, setBrandingGymId] = useState(() =>
     resolveBrandingGymId(gymConfig?.gym_id || 'default')
   );
-  const portalGymFilterId = resolveCloudGymFilterId(gymConfig?.gym_id || 'default');
-  const [wallModPosts, setWallModPosts] = useState([]);
-  const [wallModComments, setWallModComments] = useState([]);
-  const [wallModLoading, setWallModLoading] = useState(false);
-  const [wallModError, setWallModError] = useState('');
-  const [wallModFilter, setWallModFilter] = useState('all'); // 'all' | 'anonymous'
-  const [wallModConfirmKey, setWallModConfirmKey] = useState('');
-  const [wallModBusyKey, setWallModBusyKey] = useState('');
-
-  const loadWallModeration = useCallback(async () => {
-    if (!isSupabaseConfigured()) return;
-    setWallModLoading(true);
-    setWallModError('');
-    try {
-      const res = await fetchAllCommunityForModerationInCloud({
-        gymId: portalGymFilterId,
-        limit: 40,
-      });
-      if (!res?.ok) {
-        setWallModError(res?.message || 'No se pudo cargar la moderación del muro.');
-        return;
-      }
-      setWallModPosts(Array.isArray(res.posts) ? res.posts : []);
-      setWallModComments(Array.isArray(res.comments) ? res.comments : []);
-    } finally {
-      setWallModLoading(false);
-    }
-  }, [portalGymFilterId]);
-
-  useEffect(() => {
-    if (activeSection === 'portal') {
-      loadWallModeration();
-    }
-  }, [activeSection, loadWallModeration]);
-
-  const handleDeleteWallModItem = async (kind, item) => {
-    if (!isAdmin || !item?.id) return;
-    const itemKey = `${kind}:${item.id}`;
-    setWallModBusyKey(itemKey);
-    setWallModError('');
-    try {
-      const res =
-        kind === 'comment'
-          ? await deleteCommunityCommentInCloud(item.id)
-          : await deleteCommunityPostAsSuperAdminInCloud(item.id);
-      if (!res?.ok) {
-        setWallModError(res?.message || 'No se pudo eliminar la publicación.');
-        return;
-      }
-      if (kind === 'comment') {
-        setWallModComments((prev) => prev.filter((c) => c.id !== item.id));
-      } else {
-        setWallModPosts((prev) => prev.filter((p) => p.id !== item.id));
-      }
-      setWallModConfirmKey('');
-    } finally {
-      setWallModBusyKey('');
-    }
-  };
   const initialCachedBrand = loadCachedGymBranding(gymConfig?.gym_id || 'default');
   const [nombreGym, setNombreGym] = useState(
     initialCachedBrand?.gym_name || gymConfig.nombreGym || DEFAULT_BRAND_NAME
@@ -226,7 +172,9 @@ export default function SettingsPage({
   const [resetKey, setResetKey] = useState(0);
 
   const [modoSalida, setModoSalida] = useState(gymConfig.modoSalida || 'boton');
-  const [whatsappNumero, setWhatsappNumero] = useState(gymConfig.whatsappNumero || '');
+  const [whatsappNumero, setWhatsappNumero] = useState(() =>
+    resolveGymReceptionWhatsapp(gymConfig)
+  );
   const [ownerWhatsappNumero, setOwnerWhatsappNumero] = useState(
     gymConfig.ownerWhatsappNumero || ''
   );
@@ -247,6 +195,7 @@ export default function SettingsPage({
   const [membershipPlans, setMembershipPlans] = useState(() =>
     normalizeMembershipPlans(gymConfig.membershipPlans, initialPrices)
   );
+  const [planDisciplineFilter, setPlanDisciplineFilter] = useState('all');
   const [plansSaving, setPlansSaving] = useState(false);
   const [plansFeedback, setPlansFeedback] = useState(null);
   const plansDirtyRef = useRef(false);
@@ -274,31 +223,6 @@ export default function SettingsPage({
   const [newUserPin, setNewUserPin] = useState('0000');
   const [newUserAlsoReception, setNewUserAlsoReception] = useState(false);
 
-  // Motivational Quotes & Goal extra notes state
-  const [frasesMotivacionales, setFrasesMotivacionales] = useState(() =>
-    normalizeMotivationalQuotes(
-      Array.isArray(gymConfig.frasesMotivacionales) && gymConfig.frasesMotivacionales.length > 0
-        ? gymConfig.frasesMotivacionales
-        : DEFAULT_MOTIVATIONAL_QUOTES
-    ).map((item) => ({
-      ...item,
-      autor:
-        String(item.autor || '').trim().toUpperCase() === 'J$O'
-          ? gymConfig?.nombreGym || 'BLACK HORSE'
-          : item.autor,
-    }))
-  );
-  const [newQuoteText, setNewQuoteText] = useState('');
-  const [newQuoteAuthor, setNewQuoteAuthor] = useState('');
-  const [editingQuoteId, setEditingQuoteId] = useState(null);
-  const [editingQuoteDraft, setEditingQuoteDraft] = useState('');
-  const [recPerderGrasa, setRecPerderGrasa] = useState(
-    gymConfig.recomendacionesObjetivo?.perder_grasa || ''
-  );
-  const [recGanarMusculo, setRecGanarMusculo] = useState(
-    gymConfig.recomendacionesObjetivo?.ganar_musculo || ''
-  );
-
   // Backup restore state
   const backupInputRef = useRef(null);
   const [backupMessage, setBackupMessage] = useState('');
@@ -324,7 +248,7 @@ export default function SettingsPage({
     setColoresPorZona(nextZones);
     setMonitor2Config({ ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) });
     setModoSalida(gymConfig.modoSalida || 'boton');
-    setWhatsappNumero(gymConfig.whatsappNumero || '');
+    setWhatsappNumero(resolveGymReceptionWhatsapp(gymConfig));
     setOwnerWhatsappNumero(gymConfig.ownerWhatsappNumero || '');
     setModoEnvioWhatsapp(gymConfig.modoEnvioWhatsapp || 'manual_link');
     setCapacidadMaxima(gymConfig.capacidadMaxima || 120);
@@ -598,27 +522,48 @@ export default function SettingsPage({
       const nextPrecios = buildPricesMapFromPlans(normalizedPlans);
       const gymIdScope = gymConfig?.gym_id || 'default';
 
+      const cloudFailures = [];
       if (isSupabaseConfigured()) {
-        await Promise.all([
-          upsertGymSchedulesToCloud(normalizedSchedules, gymIdScope),
-          upsertMembershipPlansToCloud(normalizedPlans, gymIdScope),
+        const [schedRes, plansRes] = await Promise.all([
+          upsertGymSchedulesToCloud(normalizedSchedules, gymIdScope).catch((err) => ({
+            ok: false,
+            message: err?.message || 'Error guardando horarios.',
+          })),
+          upsertMembershipPlansToCloud(normalizedPlans, gymIdScope).catch((err) => ({
+            ok: false,
+            message: err?.message || 'Error guardando planes.',
+          })),
         ]);
+        if (schedRes && schedRes.ok === false) {
+          cloudFailures.push(schedRes.message || 'Horarios no sincronizados');
+        }
+        if (plansRes && plansRes.ok === false) {
+          cloudFailures.push(plansRes.message || 'Planes no sincronizados');
+        }
       }
 
       const primaryHex = isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : DEFAULT_BRAND_PRIMARY;
       const accentHex = isValidHex(brandAccent) ? brandAccent.toUpperCase() : '#FFFFFF';
       const bgHex = isValidHex(brandingBgColor) ? brandingBgColor.toUpperCase() : '#09090B';
 
-      await upsertGymBrandingToCloud({
-        gym_id: resolveBrandingGymId(brandingGymId || gymIdScope),
-        gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
-        tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
-        logo_url: logoUrl || '',
-        logo_mobile_url: logoMobileUrl || '',
-        primary_color: primaryHex,
-        accent_color: accentHex,
-        bg_color: bgHex,
-      }).catch(() => {});
+      if (isSupabaseConfigured()) {
+        const brandCloudRes = await upsertGymBrandingToCloud({
+          gym_id: resolveBrandingGymId(brandingGymId || gymIdScope),
+          gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
+          tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
+          logo_url: logoUrl || '',
+          logo_mobile_url: logoMobileUrl || '',
+          primary_color: primaryHex,
+          accent_color: accentHex,
+          bg_color: bgHex,
+        }).catch((err) => ({
+          ok: false,
+          message: err?.message || 'Error guardando marca en la nube.',
+        }));
+        if (brandCloudRes && brandCloudRes.ok === false) {
+          cloudFailures.push(brandCloudRes.message || 'Marca no sincronizada');
+        }
+      }
 
       const saveRes = await onSaveGymConfig?.({
         nombreGym: nombreGym.trim() || DEFAULT_BRAND_NAME,
@@ -636,7 +581,7 @@ export default function SettingsPage({
         },
         monitor2Config,
         modoSalida,
-        whatsappNumero: whatsappNumero.trim(),
+        whatsappNumero: String(whatsappNumero || '').replace(/\D/g, ''),
         ownerWhatsappNumero: ownerWhatsappNumero.trim(),
         modoEnvioWhatsapp,
         capacidadMaxima: Math.max(10, Number(capacidadMaxima) || 120),
@@ -647,18 +592,18 @@ export default function SettingsPage({
           cierre: firstOpen?.close_time || '22:00',
         },
         diasApertura: nextDiasApertura,
-        frasesMotivacionales,
-        recomendacionesObjetivo: {
-          ...(gymConfig.recomendacionesObjetivo || {}),
-          perder_grasa: recPerderGrasa.trim(),
-          ganar_musculo: recGanarMusculo.trim(),
-        },
         membershipPlans: normalizedPlans,
         preciosPlanes: nextPrecios,
       });
-      if (saveRes && saveRes.cloudOk === false) {
+      if ((saveRes && saveRes.cloudOk === false) || cloudFailures.length > 0) {
+        const combinedErr = [
+          ...cloudFailures,
+          ...(saveRes && saveRes.cloudOk === false ? [saveRes.message || 'Verifica conexión.'] : []),
+        ]
+          .filter(Boolean)
+          .join(' · ');
         setSaveError(
-          `Guardado localmente, pero falló en Supabase: ${saveRes.message || 'Verifica conexión.'}`
+          `Guardado localmente, pero falló en Supabase: ${combinedErr || 'Verifica conexión.'}`
         );
       }
     } catch (err) {
@@ -787,17 +732,9 @@ export default function SettingsPage({
         <div>
           <h1 className="text-lg sm:text-xl font-bold text-zinc-900">Ajustes del Sistema</h1>
           <p className="text-xs sm:text-sm text-zinc-600">
-            Administra marca, planes, portal del socio, personal, hardware de recepción y respaldos.
+            Administra marca, planes, personal, hardware de recepción y respaldos.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenSecondMonitor}
-          className="rounded-xl border border-zinc-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-zinc-900 hover:border-zinc-400 hover:bg-slate-50 cursor-pointer self-start shrink-0"
-        >
-          Abrir 2do Monitor
-        </button>
       </div>
 
       {!isAdmin && (
@@ -1462,26 +1399,96 @@ export default function SettingsPage({
                 !isAdmin ? 'opacity-70 pointer-events-none select-none' : ''
               }`}
             >
-              {/* Precios de los 5 Planes de Membresía */}
+              {/* Planes de Membresía editables por Disciplina */}
               <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm p-5 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
                   <div>
                     <h2 className="text-base font-extrabold text-zinc-900">
-                      Precios de Planes de Membresía (MXN)
+                      Planes de Membresía por Disciplina (MXN)
                     </h2>
                     <p className="text-xs text-zinc-600">
-                      Edita el precio de los 5 planes activos sincronizados en la nube.
+                      Crea o edita nombre, disciplina (Pesas, Zumba, Box, Mixto), duración y precio sincronizados en la nube.
                     </p>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        plansDirtyRef.current = true;
+                        const defaultDisc =
+                          planDisciplineFilter !== 'all' ? planDisciplineFilter : 'pesas';
+                        const discLabel =
+                          PLAN_DISCIPLINE_OPTIONS.find((o) => o.value === defaultDisc)?.label ||
+                          'Pesas';
+                        const stamp = Date.now().toString(36);
+                        setMembershipPlans((prev) => [
+                          ...prev,
+                          {
+                            id: `plan_${stamp}`,
+                            name:
+                              defaultDisc === 'pesas'
+                                ? `Plan ${prev.length + 1}`
+                                : `Mensualidad ${discLabel}`,
+                            discipline: defaultDisc,
+                            duration_days: 30,
+                            price: 500,
+                            sort_order: prev.length + 1,
+                            is_active: true,
+                            active: true,
+                            _isLocalNew: true,
+                          },
+                        ]);
+                      }}
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-bold text-zinc-900 cursor-pointer"
+                    >
+                      + Nuevo plan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={plansSaving}
+                      onClick={handleSavePlansOnly}
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
+                    >
+                      <Save className="h-3.5 w-3.5 shrink-0" />
+                      {plansSaving ? 'Guardando...' : 'Guardar planes'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filtros discretos por disciplina */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={plansSaving}
-                    onClick={handleSavePlansOnly}
-                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
+                    onClick={() => setPlanDisciplineFilter('all')}
+                    className={`rounded-full border px-3 py-1 text-xs font-bold cursor-pointer transition ${
+                      planDisciplineFilter === 'all'
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400'
+                    }`}
                   >
-                    <Save className="h-3.5 w-3.5 shrink-0" />
-                    {plansSaving ? 'Guardando...' : 'Guardar precios de planes'}
+                    Todos ({membershipPlans.length})
                   </button>
+                  {PLAN_DISCIPLINE_OPTIONS.map((opt) => {
+                    const count = membershipPlans.filter(
+                      (pl) =>
+                        normalizePlanDiscipline(pl.discipline, `${pl.id || ''} ${pl.name || ''}`) ===
+                        opt.value
+                    ).length;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setPlanDisciplineFilter(opt.value)}
+                        className={`rounded-full border px-3 py-1 text-xs font-bold cursor-pointer transition ${
+                          planDisciplineFilter === opt.value
+                            ? 'border-[#E10600] bg-[#E10600] text-white'
+                            : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400'
+                        }`}
+                      >
+                        {opt.label} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {plansFeedback && (
@@ -1496,40 +1503,148 @@ export default function SettingsPage({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                  {membershipPlans.map((plan) => (
-                    <div
-                      key={plan.id || plan.name}
-                      className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <label className="text-xs font-bold text-zinc-900 leading-tight">
-                          {plan.name}
-                        </label>
-                        <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-700 shrink-0">
-                          {plan.duration_days}d
-                        </span>
-                      </div>
-                      <input
-                        type="number"
-                        min={1}
-                        aria-label={`Precio ${plan.name}`}
-                        value={plan.price}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          plansDirtyRef.current = true;
-                          setMembershipPlans((prev) =>
-                            prev.map((p) =>
-                              (plan.id && p.id ? p.id === plan.id : p.name === plan.name)
-                                ? { ...p, price: nextVal === '' ? '' : Number(nextVal) }
-                                : p
-                            )
-                          );
-                        }}
-                        className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {membershipPlans
+                    .filter((plan) =>
+                      planDisciplineFilter === 'all'
+                        ? true
+                        : normalizePlanDiscipline(
+                            plan.discipline,
+                            `${plan.id || ''} ${plan.name || ''}`
+                          ) === planDisciplineFilter
+                    )
+                    .map((plan) => {
+                      const planKey = plan.id || plan.name;
+                      const isCorePlan = [
+                        'mensual',
+                        'estudiante',
+                        'quincena',
+                        'semana',
+                        'visita',
+                        'acceso_socios',
+                      ].includes(String(plan.id || '').toLowerCase());
+                      const discValue = normalizePlanDiscipline(
+                        plan.discipline,
+                        `${plan.id || ''} ${plan.name || ''}`
+                      );
+                      const discMeta = getPlanDisciplineBadgeMeta(discValue, plan.name);
+                      const updatePlanField = (patch) => {
+                        plansDirtyRef.current = true;
+                        setMembershipPlans((prev) =>
+                          prev.map((p) =>
+                            (plan.id && p.id ? p.id === plan.id : p.name === plan.name)
+                              ? { ...p, ...patch }
+                              : p
+                          )
+                        );
+                      };
+                      return (
+                        <div
+                          key={planKey}
+                          className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${discMeta.lightBadgeCls}`}
+                            >
+                              {discMeta.label}
+                            </span>
+                            {!isCorePlan && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  plansDirtyRef.current = true;
+                                  if (!plan._isLocalNew && isSupabaseConfigured() && plan.id) {
+                                    await deactivateMembershipPlanInCloud(
+                                      plan.id,
+                                      gymConfig?.gym_id || 'default'
+                                    );
+                                  }
+                                  setMembershipPlans((prev) =>
+                                    prev.filter((p) =>
+                                      plan.id && p.id ? p.id !== plan.id : p.name !== plan.name
+                                    )
+                                  );
+                                }}
+                                title="Eliminar plan personalizado"
+                                className="rounded-lg p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                              Nombre del plan
+                            </label>
+                            <input
+                              type="text"
+                              value={plan.name}
+                              onChange={(e) => updatePlanField({ name: e.target.value })}
+                              className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                Disciplina
+                              </label>
+                              <select
+                                value={discValue}
+                                onChange={(e) =>
+                                  updatePlanField({ discipline: e.target.value })
+                                }
+                                className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                              >
+                                {PLAN_DISCIPLINE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                Días
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={plan.duration_days}
+                                onChange={(e) =>
+                                  updatePlanField({
+                                    duration_days:
+                                      e.target.value === ''
+                                        ? ''
+                                        : Math.max(1, Number(e.target.value) || 1),
+                                  })
+                                }
+                                className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                Precio
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                aria-label={`Precio ${plan.name}`}
+                                value={plan.price}
+                                onChange={(e) =>
+                                  updatePlanField({
+                                    price: e.target.value === '' ? '' : Number(e.target.value),
+                                  })
+                                }
+                                className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               </section>
 
@@ -1713,15 +1828,16 @@ export default function SettingsPage({
                   </div>
 
                   <div>
-                    <label className="block text-sm font-semibold text-zinc-700 mb-2">
-                      Teléfono / WhatsApp del gimnasio
+                    <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
+                      WhatsApp de Recepción / Barra (solo dígitos con lada)
                     </label>
                     <div className="flex gap-2">
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="numeric"
                         value={whatsappNumero}
-                        onChange={(e) => setWhatsappNumero(e.target.value)}
-                        placeholder="525512345678"
+                        onChange={(e) => setWhatsappNumero(e.target.value.replace(/\D/g, ''))}
+                        placeholder="Ej. 529711234567"
                         className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
                       />
                       <select
@@ -1733,6 +1849,9 @@ export default function SettingsPage({
                         <option value="auto_api">Auto API</option>
                       </select>
                     </div>
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Sincronizado en tiempo real con Super Admin y Barra &amp; Suplementos en /mi-gym. Si se deja vacío, se usará el teléfono del dueño.
+                    </p>
                     <div className="mt-3">
                       <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
                         WhatsApp del Dueño (para recibir Cortes de Caja)
@@ -1768,436 +1887,6 @@ export default function SettingsPage({
                     </strong>
                   </span>
 
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || !isAdmin}
-                    className="rounded-xl bg-[#E10600] px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50 hover:brightness-110 transition cursor-pointer shadow-sm"
-                  >
-                    {isSubmitting ? 'Guardando...' : 'Guardar Cambios'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* SECCIÓN 3: PORTAL DEL SOCIO */}
-          {activeSection === 'portal' && (
-            <div className="space-y-6">
-              {/* Avisos, Horarios Especiales y Protección de Racha */}
-              <AnnouncementsAdminSection
-                gymId={gymConfig?.gym_id || 'default'}
-                initialAnnouncements={gymState?.announcements || []}
-                theme={theme}
-                isAdmin={isAdmin}
-                onAnnouncementsChange={onAnnouncementsChange}
-              />
-
-              {/* Moderación del Muro (sucursal actual, revela autor real de anónimos) */}
-              <section className="rounded-2xl border border-zinc-200 bg-white text-zinc-900 p-5 sm:p-6 shadow-sm space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-extrabold text-zinc-900 flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-[#E10600]" />
-                      Moderación del Muro
-                    </h2>
-                    <p className="text-xs text-zinc-600 mt-0.5">
-                      Revisa publicaciones y comentarios recientes de tu gimnasio, incluyendo la identidad real de publicaciones anónimas.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setWallModFilter('all')}
-                      className={`rounded-full border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                        wallModFilter === 'all'
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
-                          : 'border-zinc-200 bg-slate-50 text-zinc-700'
-                      }`}
-                    >
-                      Todos ({wallModPosts.length + wallModComments.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setWallModFilter('anonymous')}
-                      className={`rounded-full border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                        wallModFilter === 'anonymous'
-                          ? 'border-amber-600 bg-amber-500 text-white'
-                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                      }`}
-                    >
-                      Solo Anónimos
-                    </button>
-                    <button
-                      type="button"
-                      disabled={wallModLoading}
-                      onClick={loadWallModeration}
-                      className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-800 hover:border-zinc-400 disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${wallModLoading ? 'animate-spin' : ''}`} />
-                      <span>Actualizar</span>
-                    </button>
-                  </div>
-                </div>
-
-                {wallModError && (
-                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                    {wallModError}
-                  </div>
-                )}
-
-                {(() => {
-                  const combined = [
-                    ...wallModPosts.map((p) => ({ ...p, _modKind: 'post' })),
-                    ...wallModComments.map((c) => ({ ...c, _modKind: 'comment' })),
-                  ]
-                    .filter((it) => wallModFilter !== 'anonymous' || it.is_anonymous)
-                    .sort((a, b) =>
-                      String(b.created_at || '').localeCompare(String(a.created_at || ''))
-                    )
-                    .slice(0, 30);
-
-                  if (combined.length === 0) {
-                    return (
-                      <div className="rounded-xl border border-dashed border-zinc-200 bg-slate-50/70 p-4 text-center text-xs text-zinc-600">
-                        {wallModLoading
-                          ? 'Cargando actividad del Muro...'
-                          : 'No hay publicaciones o comentarios para mostrar en esta sucursal.'}
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                      {combined.map((item) => {
-                        const isComment = item._modKind === 'comment';
-                        const itemKey = `${item._modKind}:${item.id}`;
-                        const isConfirming = wallModConfirmKey === itemKey;
-                        const isBusy = wallModBusyKey === itemKey;
-                        return (
-                          <div
-                            key={`admin-mod-${itemKey}`}
-                            className="rounded-xl border border-zinc-200 bg-slate-50/80 p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
-                          >
-                            <div className="min-w-0 space-y-1 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                    isComment
-                                      ? 'border-sky-200 bg-sky-50 text-sky-700'
-                                      : 'border-zinc-200 bg-white text-zinc-700'
-                                  }`}
-                                >
-                                  {isComment ? 'Comentario' : 'Publicación'}
-                                </span>
-                                {item.is_anonymous ? (
-                                  <span className="rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                    Anónimo · Real: {item.real_author_name}
-                                  </span>
-                                ) : (
-                                  <span className="text-xs font-bold text-zinc-900">
-                                    {item.real_author_name}
-                                  </span>
-                                )}
-                              </div>
-                              {item.content && (
-                                <p className="text-xs text-zinc-700 whitespace-pre-wrap break-words">
-                                  {item.content}
-                                </p>
-                              )}
-                              {item.photo_url && (
-                                <img
-                                  src={item.photo_url}
-                                  alt="Adjunto en Muro"
-                                  className="max-h-28 rounded-lg border border-zinc-200 object-cover"
-                                />
-                              )}
-                            </div>
-
-                            {isAdmin && (
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {!isConfirming ? (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => setWallModConfirmKey(itemKey)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    <span>Eliminar</span>
-                                  </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => setWallModConfirmKey('')}
-                                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 cursor-pointer"
-                                    >
-                                      Cancelar
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleDeleteWallModItem(item._modKind, item)}
-                                      className="rounded-lg bg-[#E10600] px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
-                                    >
-                                      {isBusy ? 'Borrando...' : 'Confirmar'}
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </section>
-
-              {/* Frases de Motivación */}
-              <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm p-5 sm:p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-extrabold text-zinc-900">
-                      Frases de Motivación
-                    </h2>
-                    <p className="text-xs text-zinc-600">
-                      Frases propias del gimnasio mostradas en el Portal de Socios. Solo editable por Admin.
-                    </p>
-                  </div>
-                  <span className="rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 text-xs font-bold text-zinc-700">
-                    {frasesMotivacionales.filter((q) => q.activa !== false).length} activas
-                  </span>
-                </div>
-
-                <div className="space-y-2">
-                  {frasesMotivacionales.map((q) => {
-                    const isEditing = editingQuoteId === q.id;
-                    return (
-                      <div
-                        key={q.id}
-                        className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                          q.activa !== false
-                            ? 'border-zinc-200 bg-slate-50'
-                            : 'border-zinc-200 bg-slate-100 opacity-65'
-                        }`}
-                      >
-                        <div className="flex-1 min-w-0">
-                          {isEditing && isAdmin ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <input
-                                type="text"
-                                value={editingQuoteDraft}
-                                onChange={(e) => setEditingQuoteDraft(e.target.value)}
-                                className="flex-1 min-w-[200px] rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!editingQuoteDraft.trim()) return;
-                                  const next = frasesMotivacionales.map((item) =>
-                                    item.id === q.id
-                                      ? { ...item, texto: editingQuoteDraft.trim() }
-                                      : item
-                                  );
-                                  setFrasesMotivacionales(next);
-                                  onSaveGymConfig?.({ frasesMotivacionales: next });
-                                  setEditingQuoteId(null);
-                                }}
-                                className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
-                              >
-                                Guardar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingQuoteId(null)}
-                                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 cursor-pointer"
-                              >
-                                Cancelar
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="text-xs sm:text-sm font-semibold text-zinc-900">
-                                &ldquo;{q.texto}&rdquo;
-                              </div>
-                              {q.autor && (
-                                <div className="text-[11px] text-zinc-500">— {q.autor}</div>
-                              )}
-                            </>
-                          )}
-                        </div>
-
-                        {isAdmin && !isEditing && (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = frasesMotivacionales.map((item) =>
-                                  item.id === q.id ? { ...item, activa: item.activa === false } : item
-                                );
-                                setFrasesMotivacionales(next);
-                                onSaveGymConfig?.({ frasesMotivacionales: next });
-                              }}
-                              className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                                q.activa !== false
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                  : 'border-zinc-200 bg-white text-zinc-600'
-                              }`}
-                            >
-                              {q.activa !== false ? 'Activa ✓' : 'Pausada'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingQuoteId(q.id);
-                                setEditingQuoteDraft(q.texto);
-                              }}
-                              className="whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-800 hover:border-zinc-400 cursor-pointer"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = frasesMotivacionales.filter((item) => item.id !== q.id);
-                                setFrasesMotivacionales(next);
-                                onSaveGymConfig?.({ frasesMotivacionales: next });
-                              }}
-                              className="whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-600 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
-                            >
-                              Eliminar
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {isAdmin && (
-                  <div className="pt-3 border-t border-zinc-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div className="sm:col-span-7">
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                        Nueva frase motivacional
-                      </label>
-                      <input
-                        type="text"
-                        value={newQuoteText}
-                        onChange={(e) => setNewQuoteText(e.target.value)}
-                        placeholder="Ej. Hoy es un gran día para superar tu marca..."
-                        className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                        Autor / Firma
-                      </label>
-                      <input
-                        type="text"
-                        value={newQuoteAuthor}
-                        onChange={(e) => setNewQuoteAuthor(e.target.value)}
-                        placeholder="Ej. Coach"
-                        className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!newQuoteText.trim()) return;
-                          const created = {
-                            id: `Q-${Date.now().toString().slice(-5)}`,
-                            texto: newQuoteText.trim().slice(0, 220),
-                            autor: newQuoteAuthor.trim().slice(0, 60) || gymConfig?.nombreGym || 'BLACK HORSE',
-                            activa: true,
-                          };
-                          const next = [created, ...frasesMotivacionales];
-                          setFrasesMotivacionales(next);
-                          onSaveGymConfig?.({ frasesMotivacionales: next });
-                          setNewQuoteText('');
-                          setNewQuoteAuthor('');
-                        }}
-                        className="w-full whitespace-nowrap rounded-xl bg-[#E10600] px-3 py-2 text-xs font-bold text-white hover:brightness-110 cursor-pointer"
-                      >
-                        Agregar frase
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Notas extra de Coach/Admin & Bienvenida */}
-              <form
-                onSubmit={handleSubmit}
-                className={`rounded-2xl border border-zinc-200 bg-white shadow-sm p-5 sm:p-6 space-y-4 ${
-                  !isAdmin ? 'opacity-70 pointer-events-none select-none' : ''
-                }`}
-              >
-                <div className="border-b border-zinc-200 pb-3">
-                  <h2 className="text-base font-extrabold text-zinc-900">
-                    Notas de Objetivo y Pantalla de Bienvenida
-                  </h2>
-                  <p className="text-xs text-zinc-600">
-                    Mensajes fijos por meta en el portal móvil y comportamiento del pantallazo al validar huella.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                      Nota extra del Coach/Admin: Perder grasa (Portal)
-                    </label>
-                    <input
-                      type="text"
-                      value={recPerderGrasa}
-                      onChange={(e) => setRecPerderGrasa(e.target.value)}
-                      placeholder="Ej. Pide evaluación corporal quincenal en recepción."
-                      className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                      Nota extra del Coach/Admin: Ganar músculo (Portal)
-                    </label>
-                    <input
-                      type="text"
-                      value={recGanarMusculo}
-                      onChange={(e) => setRecGanarMusculo(e.target.value)}
-                      placeholder="Ej. Registra tus pesos máximos cada viernes en el portal."
-                      className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center justify-between rounded-xl border border-zinc-200 bg-slate-50 px-4 py-3.5 cursor-pointer">
-                  <div>
-                    <div className="text-sm font-semibold text-zinc-900">
-                      Mostrar pantallazo de bienvenida al validar huella
-                    </div>
-                    <div className="text-xs text-zinc-600">
-                      Se cierra con cualquier tecla o clic y regresa a recepción.
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={mostrarPantallazo}
-                    onChange={(e) => setMostrarPantallazo(e.target.checked)}
-                    className="h-5 w-5 accent-[#E10600] cursor-pointer"
-                  />
-                </label>
-
-                {saveError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700"
-                  >
-                    {saveError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end pt-3 border-t border-zinc-200">
                   <button
                     type="submit"
                     disabled={isSubmitting || !isAdmin}
@@ -2598,79 +2287,74 @@ export default function SettingsPage({
           {/* SECCIÓN 5: HARDWARE Y RECEPCIÓN */}
           {activeSection === 'hardware' && (
             <div className="space-y-4">
+              <HardwareControlCenter
+                gymState={gymState}
+                gymConfig={gymConfig}
+                products={products}
+                localBridgeOnline={localBridgeOnline}
+                bridgeStatus={bridgeStatus}
+                hardwareStatus={hardwareStatus}
+                fingerprintState={fingerprintState}
+                ramTemplatesCount={ramTemplatesCount}
+                syncingTemplates={syncingTemplates}
+                onSyncFingerprints={onSyncFingerprints}
+                autoCheckinEnabled={autoCheckinEnabled}
+                onToggleAutoCheckin={onToggleAutoCheckin}
+                autoListeningActive={autoListeningActive}
+                autoUnrecognizedAlert={autoUnrecognizedAlert}
+                onSaveHardwareConfig={onSaveHardwareConfig}
+                onDetectUsbPorts={onDetectUsbPorts}
+                onSaveUsbPort={onSaveUsbPort}
+                onTestUsbReader={onTestUsbReader}
+                onSaveTurnstileUsbConfig={onSaveTurnstileUsbConfig}
+                onTestTurnstileUsb={onTestTurnstileUsb}
+                onPhysicalFingerprintCheckIn={onPhysicalFingerprintCheckIn}
+                onSimulateFingerprint={onSimulateFingerprint}
+              />
+
+              <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-4 shadow-sm">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-sm font-bold text-zinc-900">
+                      Mostrar pantallazo de bienvenida al validar huella
+                    </div>
+                    <div className="text-xs text-zinc-600">
+                      Muestra foto y vencimiento del socio en recepción y se cierra con cualquier tecla o clic.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={mostrarPantallazo}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setMostrarPantallazo(next);
+                      onSaveGymConfig?.({ mostrarPantallazo: next }, { stayOnSettings: true });
+                    }}
+                    className="h-5 w-5 accent-[#E10600] cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+
               <LocalBridgeConnectorCard
                 gymConfig={gymConfig}
                 theme={theme}
                 onSaveHardwareConfig={onSaveHardwareConfig}
               />
 
-              {/* Acordeón cerrado por defecto para puertos/periféricos avanzados */}
-              <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm overflow-hidden">
+              <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-600">
+                  Referencia técnica de conexiones físicas Wiegand / Relay / Puerto COM
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowAdvancedHardware((prev) => !prev)}
-                  className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition cursor-pointer"
+                  onClick={() => setShowHardwareGuide((v) => !v)}
+                  className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-zinc-900 hover:border-zinc-400 cursor-pointer"
                 >
-                  <div>
-                    <div className="text-sm font-extrabold text-zinc-900">
-                      Configuración avanzada de puertos y periféricos (COM / USB / Impresora)
-                    </div>
-                    <div className="text-xs text-zinc-600 mt-0.5">
-                      Ajustes directos del lector biométrico USB, relé de torniquete, escáner e impresora térmica.
-                    </div>
-                  </div>
-                  {showAdvancedHardware ? (
-                    <ChevronUp className="h-5 w-5 text-zinc-500 shrink-0" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-zinc-500 shrink-0" />
-                  )}
+                  {showHardwareGuide ? 'Ocultar guía técnica' : 'Ver guía técnica de conexiones'}
                 </button>
-
-                {showAdvancedHardware && (
-                  <div className="border-t border-zinc-200 p-4 sm:p-5 space-y-4 bg-slate-50/60">
-                    <HardwarePeripheralsPanel
-                      gymConfig={gymConfig}
-                      products={products}
-                      theme={theme}
-                      onSaveHardwareConfig={onSaveHardwareConfig}
-                      onSimulateFingerprint={onSimulateFingerprint}
-                    />
-
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                      <UsbReaderPanel
-                        usbReader={gymState?.usbReader}
-                        theme={theme}
-                        onDetectPorts={onDetectUsbPorts}
-                        onSavePort={onSaveUsbPort}
-                        onTestReader={onTestUsbReader}
-                      />
-
-                      <TurnstileUsbPanel
-                        turnstileUsb={gymState?.turnstileUsb}
-                        theme={theme}
-                        onDetectPorts={onDetectUsbPorts}
-                        onSaveConfig={onSaveTurnstileUsbConfig}
-                        onTestTurnstile={onTestTurnstileUsb}
-                      />
-                    </div>
-
-                    <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-zinc-600">
-                        Referencia técnica de conexiones físicas Wiegand / Relay / Puerto COM
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowHardwareGuide((v) => !v)}
-                        className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-zinc-900 hover:border-zinc-400 cursor-pointer"
-                      >
-                        {showHardwareGuide ? 'Ocultar guía técnica' : 'Ver guía técnica de conexiones'}
-                      </button>
-                    </div>
-
-                    {showHardwareGuide && <HardwareGuidePanel />}
-                  </div>
-                )}
               </div>
+
+              {showHardwareGuide && <HardwareGuidePanel />}
             </div>
           )}
 

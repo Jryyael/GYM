@@ -27,6 +27,7 @@ import {
   addDaysISO,
   computeMembershipExpiryISO,
   getMexicoDateString,
+  getPlanDisciplineLabel,
   normalizeMembershipPlans,
   resolveMembershipPlan,
   toISODate,
@@ -1716,7 +1717,8 @@ export default function CounterPOSPage({
                                     : 'border-zinc-300 bg-slate-50 text-zinc-800 hover:border-zinc-950 hover:bg-white'
                                 }`}
                               >
-                                {plan.name} {formatMXN(plan.price)} · {plan.duration_days}d
+                                {plan.name} · {getPlanDisciplineLabel(plan.discipline, plan.name)}{' '}
+                                {formatMXN(plan.price)} · {plan.duration_days}d
                               </button>
                             );
                           })}
@@ -1976,6 +1978,7 @@ export default function CounterPOSPage({
         <ProductFormModal
           product={editingProduct}
           products={activeProducts}
+          gymId={gymConfig?.gym_id || 'default'}
           theme={theme}
           onClose={() => {
             setShowProductModal(false);

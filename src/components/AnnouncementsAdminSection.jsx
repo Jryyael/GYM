@@ -300,7 +300,7 @@ export default function AnnouncementsAdminSection({
             />
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="min-w-0 sm:col-span-3">
             <label className="block text-xs font-bold text-zinc-700 mb-1">
               Fecha
             </label>
@@ -308,7 +308,7 @@ export default function AnnouncementsAdminSection({
               type="date"
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
+              className="w-full max-w-full min-w-0 box-border block appearance-none rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 

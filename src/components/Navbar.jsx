@@ -46,13 +46,10 @@ function formatOfficialNavRole(rol) {
 }
 
 const UNIFIED_NAV_ITEMS = [
-  { id: 'membresias', label: 'Membresías', icon: CreditCard },
+  { id: 'membresias', label: 'Inicio', icon: CreditCard },
   { id: 'cash', label: 'Caja', icon: Wallet },
-  { id: 'access', label: 'Accesos', icon: Fingerprint },
-  { id: 'routines', label: 'Rutinas', icon: Dumbbell },
-  { id: 'machines', label: 'Máquinas', icon: Wrench },
-  { id: 'coaches', label: 'Coaches', icon: Users },
-  { id: 'roulette', label: 'Pase de Temporada', icon: Trophy },
+  { id: 'gym', label: 'Gimnasio', icon: Dumbbell },
+  { id: 'roulette', label: 'Portal', icon: Smartphone },
   { id: 'reports', label: 'Reportes', icon: BarChart3 },
   { id: 'settings', label: 'Ajustes', icon: Settings },
 ];
@@ -90,6 +87,7 @@ export default function Navbar({
   pendingPaymentNotices = [],
   pendingFeedbackItems = [],
   onSelectNotificationSection = null,
+  onOpenHardwareSettings = null,
   onOpenPortal,
   activeUser,
   users = [],
@@ -216,60 +214,31 @@ export default function Navbar({
     if (activeRole === 'Admin' || isAdmin) return true;
     if (activeRole === 'Coach') {
       return (
-        ['routines'].includes(id) ||
-        (canOperateReception && ['membresias', 'cash', 'access'].includes(id))
+        ['gym'].includes(id) ||
+        (canOperateReception && ['membresias', 'cash'].includes(id))
       );
     }
-    return ['membresias', 'cash', 'access', 'routines'].includes(id);
+    return ['membresias', 'cash', 'gym'].includes(id);
   };
 
   const visibleNavItems = UNIFIED_NAV_ITEMS.filter(
     (item, idx, arr) =>
       canViewItem(item.id) && arr.findIndex((other) => other.id === item.id) === idx
-  ).map((item) =>
-    item.id === 'membresias' && activeRole !== 'Admin' && !isAdmin
-      ? { ...item, label: 'Recepción' }
-      : item
   );
   const normalizedActiveTab =
-    activeTab === 'turnstile' || activeTab === 'accesos'
-      ? 'access'
-      : activeTab === 'rutinas'
-      ? 'routines'
+    activeTab === 'access' || activeTab === 'turnstile' || activeTab === 'accesos'
+      ? 'membresias'
+      : activeTab === 'routines' ||
+        activeTab === 'rutinas' ||
+        activeTab === 'machines' ||
+        activeTab === 'maquinas' ||
+        activeTab === 'coaches' ||
+        activeTab === 'gimnasio' ||
+        activeTab === 'gym'
+      ? 'gym'
       : activeTab;
 
-  const GESTION_SUB_IDS = ['machines', 'coaches', 'roulette'];
-  const [showGestionMenu, setShowGestionMenu] = useState(false);
-  const [gestionAnchorRect, setGestionAnchorRect] = useState(null);
-  const gestionBtnRef = useRef(null);
-  const gestionPortalRef = useRef(null);
-
-  const primaryDesktopNavItems = isAdmin
-    ? visibleNavItems.filter((item) => !GESTION_SUB_IDS.includes(item.id))
-    : visibleNavItems;
-  const gestionSubItems = isAdmin
-    ? visibleNavItems.filter((item) => GESTION_SUB_IDS.includes(item.id))
-    : [];
-  const isGestionTabActive = GESTION_SUB_IDS.includes(normalizedActiveTab);
-
-  useEffect(() => {
-    if (!showGestionMenu) return undefined;
-    const handleOutside = (event) => {
-      const target = event.target;
-      if (gestionBtnRef.current?.contains(target)) return;
-      if (gestionPortalRef.current?.contains(target)) return;
-      setShowGestionMenu(false);
-    };
-    const handleEsc = (event) => {
-      if (event.key === 'Escape') setShowGestionMenu(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleEsc);
-    };
-  }, [showGestionMenu]);
+  const primaryDesktopNavItems = visibleNavItems;
 
   const hasWebViewBridge = isNativeWebView2() || Boolean(liveNativeHw?.nativeApp);
   const hasHardwareBridgeActive = hasWebViewBridge || (canUseHardwareBridge && localBridgeOnline);
@@ -561,7 +530,7 @@ export default function Navbar({
           }`}
         />
         <span>{item.label}</span>
-        {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
+        {item.id === 'gym' && pendingCoachRequestsCount > 0 && (
           <span
             className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-extrabold ${
               isActive ? 'bg-white text-[#E10600]' : 'bg-[#E10600] text-white'
@@ -610,115 +579,7 @@ export default function Navbar({
               aria-label="Navegación principal"
               className="flex items-center gap-0.5 xl:gap-1 mx-auto shrink-0"
             >
-              {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
-              {gestionSubItems.length > 0 && (
-                <div className="relative shrink-0">
-                  <button
-                    ref={gestionBtnRef}
-                    type="button"
-                    onClick={() => {
-                      if (gestionBtnRef.current) {
-                        setGestionAnchorRect(gestionBtnRef.current.getBoundingClientRect());
-                      }
-                      setShowHardwarePopover(false);
-                      setShowUserMenu(false);
-                      setShowNotifPopover(false);
-                      setShowGestionMenu((prev) => !prev);
-                    }}
-                    aria-expanded={showGestionMenu}
-                    aria-haspopup="menu"
-                    style={
-                      isGestionTabActive
-                        ? {
-                            backgroundColor: 'var(--brand-primary, #E10600)',
-                            color: theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)',
-                            borderColor:
-                              theme?.headerIsDark === false
-                                ? 'rgba(9, 9, 11, 0.14)'
-                                : 'rgba(255, 255, 255, 0.14)',
-                          }
-                        : undefined
-                    }
-                    className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 2xl:gap-1.5 rounded-lg border px-2 2xl:px-3 text-[11px] 2xl:text-xs font-semibold transition-all cursor-pointer ${
-                      isGestionTabActive
-                        ? 'shadow-sm shadow-[#E10600]/25'
-                        : theme?.headerIsDark === false
-                        ? 'border-transparent text-zinc-700 hover:bg-black/[0.06] hover:border-black/[0.08] hover:text-zinc-950'
-                        : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    <Wrench
-                      style={
-                        isGestionTabActive
-                          ? { color: theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)' }
-                          : undefined
-                      }
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        isGestionTabActive
-                          ? ''
-                          : theme?.headerIsDark === false
-                          ? 'text-zinc-600 group-hover:text-zinc-950'
-                          : 'text-zinc-400 group-hover:text-white'
-                      }`}
-                    />
-                    <span>Gestión</span>
-                    <ChevronDown
-                      className={`h-3 w-3 shrink-0 transition-transform ${
-                        showGestionMenu ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                {showGestionMenu &&
-                  typeof document !== 'undefined' &&
-                  createPortal(
-                    <div
-                      ref={gestionPortalRef}
-                      role="menu"
-                      style={{
-                        position: 'fixed',
-                        top: (gestionAnchorRect?.bottom ?? 64) + 6,
-                        left: Math.max(
-                          8,
-                          Math.min(
-                            (gestionAnchorRect?.left ?? 16),
-                            (typeof window !== 'undefined' ? window.innerWidth : 1366) - 230
-                          )
-                        ),
-                      }}
-                      className="z-[9999] w-56 rounded-xl border border-zinc-800 bg-[#09090B] p-1.5 text-white shadow-2xl"
-                    >
-                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Gestión del gimnasio
-                      </div>
-                      {gestionSubItems.map((sub) => {
-                        const SubIcon = sub.icon;
-                        const activeSub = normalizedActiveTab === sub.id;
-                        return (
-                          <button
-                            key={sub.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              onSelectTab?.(sub.id);
-                              setShowGestionMenu(false);
-                            }}
-                            className={`mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold transition cursor-pointer ${
-                              activeSub
-                                ? 'bg-[#E10600] text-white'
-                                : 'text-zinc-200 hover:bg-zinc-900 hover:text-white'
-                            }`}
-                          >
-                            <SubIcon className="h-3.5 w-3.5 shrink-0" />
-                            <span>{sub.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>,
-                    document.body
-                  )}
-              </div>
-            )}
-            {primaryDesktopNavItems.slice(4).map(renderNavButton)}
+              {primaryDesktopNavItems.map(renderNavButton)}
             </nav>
           </div>
 
@@ -739,7 +600,6 @@ export default function Navbar({
                     onClick={() => {
                       setShowHardwarePopover(false);
                       setShowUserMenu(false);
-                      setShowGestionMenu(false);
                       setShowNotifPopover((prev) => !prev);
                     }}
                     className="relative h-8 w-8 rounded-lg border border-zinc-800 bg-[#141417] inline-flex items-center justify-center text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
@@ -891,17 +751,24 @@ export default function Navbar({
               );
             })()}
 
-            {/* Compact Interactive Hardware Status Pill + Popover */}
+            {/* Compact Interactive Hardware Pill — direct 1-click navigation to Ajustes > Hardware */}
             <div className="relative" ref={systemMenuRef}>
               <button
                 type="button"
-                aria-expanded={showHardwarePopover}
-                aria-label="Equipos y diagnóstico de hardware"
+                aria-label="Ir a Ajustes de Hardware"
                 onClick={() => {
                   setShowUserMenu(false);
-                  setShowGestionMenu(false);
                   setShowNotifPopover(false);
-                  setShowHardwarePopover((prev) => !prev);
+                  if (isAdmin) {
+                    setShowHardwarePopover(false);
+                    if (typeof onOpenHardwareSettings === 'function') {
+                      onOpenHardwareSettings();
+                    } else {
+                      onSelectTab?.('settings');
+                    }
+                  } else {
+                    setShowHardwarePopover((prev) => !prev);
+                  }
                 }}
                 title={`${peripheralItems
                   .map(
@@ -916,7 +783,7 @@ export default function Navbar({
                           : 'DISCONNECTED'
                       }`
                   )
-                  .join(' · ')} · ${syncStatusLabel} (Clic para ver equipos)`}
+                  .join(' · ')} · ${syncStatusLabel} (Clic para ir a Hardware)`}
                 className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 h-8 text-[11px] font-semibold transition cursor-pointer ${
                   anyHardwareRecovering
                     ? 'border-amber-500/45 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
@@ -927,11 +794,6 @@ export default function Navbar({
               >
                 <span className={`h-2 w-2 rounded-full shrink-0 ${hardwareSummaryDotClass}`} />
                 <span>{hardwareSummaryText}</span>
-                <ChevronDown
-                  className={`h-3 w-3 text-zinc-400 shrink-0 transition-transform ${
-                    showHardwarePopover ? 'rotate-180' : ''
-                  }`}
-                />
               </button>
 
               {showHardwarePopover && (
@@ -1232,7 +1094,11 @@ export default function Navbar({
                                   type="button"
                                   onClick={() => {
                                     setShowSystemMenu(false);
-                                    onSelectTab('access');
+                                    if (typeof onOpenHardwareSettings === 'function') {
+                                      onOpenHardwareSettings();
+                                    } else {
+                                      onSelectTab('settings');
+                                    }
                                   }}
                                   className="flex-1 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-zinc-800 transition cursor-pointer"
                                 >
@@ -1266,7 +1132,6 @@ export default function Navbar({
                 onClick={() => {
                   setShowSystemMenu(false);
                   setShowHardwarePopover(false);
-                  setShowGestionMenu(false);
                   setShowNotifPopover(false);
                   setShowUserMenu((prev) => !prev);
                 }}

@@ -409,7 +409,7 @@ export default function JriCommandPage({
       <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 sm:p-8 shadow-2xl space-y-6">
           <div className="flex flex-col items-center text-center space-y-3">
-            <JsoLogo size="lg" showWordmark subtitle="Admin Supremo J$O · Dominio Dedicado" lightText />
+            <JsoLogo size="lg" src="/icon-superadmin.png" showWordmark subtitle="Admin Supremo J$O · Dominio Dedicado" lightText />
             <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold text-emerald-400">
               <ShieldCheck className="h-3.5 w-3.5" />
               Consola Privada del Fundador · SaaS Multi-Tenant
@@ -490,7 +490,7 @@ export default function JriCommandPage({
       <header className="bg-neutral-950 text-white border-b border-zinc-800 px-4 sm:px-6 py-3.5">
         <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <JsoLogo size="sm" showWordmark subtitle="Admin Supremo J$O · Control SaaS México" lightText />
+            <JsoLogo size="sm" src="/icon-superadmin.png" showWordmark subtitle="Admin Supremo J$O · Control SaaS México" lightText />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

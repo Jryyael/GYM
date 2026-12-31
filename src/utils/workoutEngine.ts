@@ -107,6 +107,37 @@ export function getRoutineGoalLabel(raw?: unknown): string {
   return ROUTINE_GOAL_OPTIONS.find((o) => o.value === key)?.label || 'General (Todos)';
 }
 
+export function routineGoalToMemberGoal(raw?: unknown): string {
+  const key = normalizeRoutineGoalKey(raw);
+  if (key === 'fat_loss') return 'Pérdida de grasa';
+  if (key === 'strength') return 'Fuerza';
+  if (key === 'endurance') return 'Resistencia / Acondicionamiento';
+  return 'Ganar masa / Hipertrofia';
+}
+
+export function filterGeneralTemplatesByGender(
+  templates: Record<string, any>[] = [],
+  gender: unknown = 'hombre'
+): Record<string, any>[] {
+  const normMemberGender = normalizeRoutineTargetGender(gender);
+  const list = Array.isArray(templates) ? templates : [];
+  return list.filter((tpl) => {
+    if (!tpl || tpl.is_general !== true) return false;
+    const days = Array.isArray(tpl.days)
+      ? tpl.days
+      : Array.isArray(tpl.days_config)
+      ? tpl.days_config
+      : [];
+    if (!days.some((d: any) => Array.isArray(d?.exercises) && d.exercises.length > 0)) {
+      return false;
+    }
+    const tplGender = normalizeRoutineTargetGender(
+      tpl.target_gender ?? tpl.targetGender ?? tpl.gender ?? tpl.sexo
+    );
+    return tplGender === 'unisex' || tplGender === normMemberGender;
+  });
+}
+
 export interface GymExerciseRow {
   id: string | number;
   name: string;

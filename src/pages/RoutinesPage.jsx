@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -37,7 +37,9 @@ import {
   EXERCISE_GROUP_MACHINES,
   EXERCISE_MUSCLE_GROUPS,
   buildGroupedExerciseCatalog,
+  hydrateRoutineDaysWithCatalog,
   isExerciseEquipmentRecord,
+  normalizeExerciseAliases,
 } from '../utils/exerciseCatalog';
 import CoachWarmupBanner from '../components/CoachWarmupBanner';
 import { normalizeText } from '../utils/memberEnrich';
@@ -123,6 +125,7 @@ export default function RoutinesPage({
   canEditCoach = true,
   activeUser,
   onSaveMachine,
+  onSaveGymExercise = null,
   onSaveMember,
   onSaveMemberRoutine,
   onDeleteMemberRoutine,
@@ -160,6 +163,8 @@ export default function RoutinesPage({
   const lastSyncedSelectionKeyRef = useRef('');
 
   // Importador directo de rutina pegada de WhatsApp
+  const [selectedCoachIdDraft, setSelectedCoachIdDraft] = useState('');
+  const [legacyCoachNameDraft, setLegacyCoachNameDraft] = useState('');
   const [waImportModalOpen, setWaImportModalOpen] = useState(false);
   const [waImportText, setWaImportText] = useState('');
   const [waImportPreview, setWaImportPreview] = useState(null);
@@ -171,6 +176,7 @@ export default function RoutinesPage({
   const shareMenuRef = useRef(null);
   const [templatesStripOverride, setTemplatesStripOverride] = useState(null);
   const [stripAudienceFilter, setStripAudienceFilter] = useState('all'); // 'all' | 'hombre' | 'mujer' | 'general'
+  const [stripCoachFilter, setStripCoachFilter] = useState('all'); // 'all' | 'official' | <coach.id>
   const [templatesDrawerOpen, setTemplatesDrawerOpen] = useState(false);
   const [templatesDrawerTab, setTemplatesDrawerTab] = useState('saved'); // 'base' | 'saved'
   const [templatesDayFilter, setTemplatesDayFilter] = useState('all');
@@ -191,6 +197,9 @@ export default function RoutinesPage({
 
   const [editingMachine, setEditingMachine] = useState(null);
   const [showMachineModal, setShowMachineModal] = useState(false);
+  const [branchExerciseDraft, setBranchExerciseDraft] = useState(null);
+  const [isSavingBranchExercise, setIsSavingBranchExercise] = useState(false);
+  const [branchExerciseError, setBranchExerciseError] = useState('');
 
   const exerciseCatalog = useMemo(
     () => buildGroupedExerciseCatalog(machines, gymExercises),
@@ -334,10 +343,38 @@ export default function RoutinesPage({
       ? templatesStripOverride
       : Boolean(selectedMember && !hasAssignedPersonalRoutine);
 
+  const activeGymCoaches = useMemo(
+    () =>
+      (Array.isArray(coaches) ? coaches : []).filter(
+        (c) => c && (c.active !== undefined ? Boolean(c.active) : c.is_active !== false)
+      ),
+    [coaches]
+  );
+
+  const isCoachSession = String(activeUser?.rol || '').trim().toLowerCase() === 'coach';
+
+  const matchesStripCoachFilter = useCallback(
+    (tpl) => {
+      if (stripCoachFilter === 'all') return true;
+      const rCoachId = String(tpl?.coach_id || '').trim();
+      const rCoachName = String(tpl?.coach_name || tpl?.assigned_by_name || '').trim().toLowerCase();
+      if (stripCoachFilter === 'official') {
+        return !rCoachId && (!rCoachName || /^(oficial del gimnasio|admin|super admin|sin coach)$/.test(rCoachName));
+      }
+      if (rCoachId && rCoachId === stripCoachFilter) return true;
+      const targetCoach = activeGymCoaches.find((c) => String(c.id) === stripCoachFilter);
+      return Boolean(
+        targetCoach && rCoachName && rCoachName === String(targetCoach.name || '').trim().toLowerCase()
+      );
+    },
+    [stripCoachFilter, activeGymCoaches]
+  );
+
   const stripTemplatesList = useMemo(() => {
     const list = Array.isArray(generalCloudTemplates) ? generalCloudTemplates : [];
-    if (stripAudienceFilter === 'all') return list;
     return list.filter((tpl) => {
+      if (!matchesStripCoachFilter(tpl)) return false;
+      if (stripAudienceFilter === 'all') return true;
       const explicitGender = normalizeRoutineTargetGender(
         tpl?.target_gender ?? tpl?.targetGender ?? tpl?.gender ?? tpl?.sexo
       );
@@ -358,7 +395,7 @@ export default function RoutinesPage({
       }
       return true;
     });
-  }, [generalCloudTemplates, stripAudienceFilter]);
+  }, [generalCloudTemplates, stripAudienceFilter, matchesStripCoachFilter]);
 
   const resolvedMethodologyName = String(
     customMethodologyName ||
@@ -368,25 +405,23 @@ export default function RoutinesPage({
   ).trim();
 
   const activeDays = useMemo(() => {
-    if (Array.isArray(overrideDays) && overrideDays.length > 0) {
-      return overrideDays;
-    }
-    if (
-      savedCloudRoutineForMember &&
-      Array.isArray(savedCloudRoutineForMember.days) &&
-      savedCloudRoutineForMember.days.length > 0
-    ) {
-      return savedCloudRoutineForMember.days;
-    }
-    return [
-      {
-        dayIndex: 1,
-        label: 'Día 1',
-        focus: 'Entrenamiento general',
-        exercises: [],
-      },
-    ];
-  }, [overrideDays, savedCloudRoutineForMember]);
+    const baseDays =
+      Array.isArray(overrideDays) && overrideDays.length > 0
+        ? overrideDays
+        : savedCloudRoutineForMember &&
+          Array.isArray(savedCloudRoutineForMember.days) &&
+          savedCloudRoutineForMember.days.length > 0
+        ? savedCloudRoutineForMember.days
+        : [
+            {
+              dayIndex: 1,
+              label: 'Día 1',
+              focus: 'Entrenamiento general',
+              exercises: [],
+            },
+          ];
+    return hydrateRoutineDaysWithCatalog(baseDays, gymExercises);
+  }, [overrideDays, savedCloudRoutineForMember, gymExercises]);
 
   const nonEmptyDaysCount = useMemo(
     () =>
@@ -408,6 +443,56 @@ export default function RoutinesPage({
     return () => clearTimeout(timer);
   }, [pdfNotice]);
 
+  const resolveCoachSelectionFromRoutine = (routineObj) => {
+    const rCoachId = String(routineObj?.coach_id || '').trim();
+    if (rCoachId) {
+      const hitById = activeGymCoaches.find((c) => String(c.id || '').trim() === rCoachId);
+      if (hitById) return { choice: String(hitById.id), legacyName: '' };
+    }
+    const rawName = String(
+      routineObj?.coach_name || routineObj?.assigned_by_name || ''
+    ).trim();
+    if (rawName) {
+      const hitByName = activeGymCoaches.find(
+        (c) => String(c.name || '').trim().toLowerCase() === rawName.toLowerCase()
+      );
+      if (hitByName) return { choice: String(hitByName.id), legacyName: '' };
+      if (!/^(oficial del gimnasio|admin|super admin|coach)$/i.test(rawName)) {
+        return { choice: '__legacy__', legacyName: rawName };
+      }
+    }
+    return { choice: '', legacyName: '' };
+  };
+
+  const resolveDraftCoachMeta = () => {
+    if (selectedCoachIdDraft === '__legacy__' && legacyCoachNameDraft) {
+      return {
+        coach_id: null,
+        coach_name: legacyCoachNameDraft,
+        assigned_by_name: legacyCoachNameDraft,
+        assigned_by_role: 'Coach',
+      };
+    }
+    if (selectedCoachIdDraft) {
+      const hit = activeGymCoaches.find((c) => String(c.id) === String(selectedCoachIdDraft));
+      if (hit) {
+        return {
+          coach_id: String(hit.id),
+          coach_name: String(hit.name || 'Coach').trim(),
+          assigned_by_name: String(hit.name || 'Coach').trim(),
+          assigned_by_role:
+            String(hit.role_type || '').toLowerCase() === 'admin' ? 'Admin' : 'Coach',
+        };
+      }
+    }
+    return {
+      coach_id: null,
+      coach_name: 'Oficial del Gimnasio',
+      assigned_by_name: 'Oficial del Gimnasio',
+      assigned_by_role: 'Admin',
+    };
+  };
+
   const hasUnsavedChanges = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) return true;
     if (Boolean(selectedGeneralTemplateId)) return true;
@@ -426,6 +511,8 @@ export default function RoutinesPage({
       const savedMeth = normalizeText(savedCloudRoutineForMember.methodology || '');
       const currentMeth = normalizeText(resolvedMethodologyName || '');
       if (savedMeth && currentMeth && savedMeth !== currentMeth) return true;
+      const baseCoach = resolveCoachSelectionFromRoutine(savedCloudRoutineForMember);
+      if (selectedCoachIdDraft !== baseCoach.choice) return true;
     } else if (Boolean(customMethodologyName)) {
       return true;
     }
@@ -442,6 +529,8 @@ export default function RoutinesPage({
     targetGenderDraft,
     resolvedMethodologyName,
     customMethodologyName,
+    selectedCoachIdDraft,
+    activeGymCoaches,
   ]);
 
   useEffect(() => {
@@ -481,6 +570,9 @@ export default function RoutinesPage({
       setEditingNoteUid(null);
       setSaveNotice('');
       setSaveNoticeIsError(false);
+      const nextCoachSel = resolveCoachSelectionFromRoutine(savedCloudRoutineForMember);
+      setSelectedCoachIdDraft(nextCoachSel.choice);
+      setLegacyCoachNameDraft(nextCoachSel.legacyName);
     } else {
       setCustomMethodologyName('');
       setGoalDraft(normalizeRoutineGoalKey(selectedMember?.objetivo || 'general'));
@@ -492,6 +584,13 @@ export default function RoutinesPage({
       setEditingNoteUid(null);
       setSaveNotice('');
       setSaveNoticeIsError(false);
+      const activeUserMatch = activeGymCoaches.find(
+        (c) =>
+          String(c.name || '').trim().toLowerCase() ===
+          String(activeUser?.nombre || '').trim().toLowerCase()
+      );
+      setSelectedCoachIdDraft(activeUserMatch ? String(activeUserMatch.id) : '');
+      setLegacyCoachNameDraft('');
     }
   }, [
     selectedMemberId,
@@ -540,11 +639,14 @@ export default function RoutinesPage({
       .slice(0, 12);
   }, [members, memberSearch]);
 
+  const draftCoachMeta = resolveDraftCoachMeta();
   const resolvedCoachNombre =
-    savedCloudRoutineForMember?.assigned_by_name ||
-    selectedMember?.coachAsignado ||
-    gymConfig?.coachPrincipal ||
-    (activeUser?.rol === 'Coach' ? activeUser.nombre : 'Osvaldo Sánchez');
+    draftCoachMeta.coach_name && draftCoachMeta.coach_name !== 'Oficial del Gimnasio'
+      ? draftCoachMeta.coach_name
+      : savedCloudRoutineForMember?.assigned_by_name ||
+        selectedMember?.coachAsignado ||
+        gymConfig?.coachPrincipal ||
+        (activeUser?.rol === 'Coach' ? activeUser.nombre : 'Oficial del Gimnasio');
 
   const routinePlanData = useMemo(
     () =>
@@ -595,11 +697,14 @@ export default function RoutinesPage({
 
   const filteredSavedTemplates = useMemo(() => {
     const list = Array.isArray(generalCloudTemplates) ? generalCloudTemplates : [];
-    if (templatesDayFilter === 'all') return list;
-    return list.filter(
-      (t) => Number(t?.days?.length || t?.days_per_week || 0) === Number(templatesDayFilter)
-    );
-  }, [generalCloudTemplates, templatesDayFilter]);
+    return list.filter((t) => {
+      if (!matchesStripCoachFilter(t)) return false;
+      if (templatesDayFilter !== 'all') {
+        return Number(t?.days?.length || t?.days_per_week || 0) === Number(templatesDayFilter);
+      }
+      return true;
+    });
+  }, [generalCloudTemplates, templatesDayFilter, matchesStripCoachFilter]);
 
   const quickPickerItems = useMemo(() => {
     const q = normalizeText(quickPickerSearch);
@@ -1172,7 +1277,7 @@ export default function RoutinesPage({
               String(r.member_id || '') === String(selectedMember.id || '')
           );
       const forceNewGenTemplate = Boolean(isGen && !matchingSavedRoutine?.id);
-      const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
+      const coachMeta = resolveDraftCoachMeta();
       const methToSave = resolvedMethodologyName;
       const res = await onSaveMemberRoutine({
         id: matchingSavedRoutine?.id || '',
@@ -1181,10 +1286,11 @@ export default function RoutinesPage({
         forceNewTemplate: forceNewGenTemplate,
         member_id: isGen ? null : selectedMember.id,
         member_name: isGen ? 'General' : String(selectedMember.nombre || selectedMember.name || 'Socio'),
-        assigned_by_name: assigneeName,
-        coach_name: assigneeName,
-        assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
-        last_modified_by: activeUser?.rol === 'Coach' ? 'coach' : 'admin',
+        coach_id: coachMeta.coach_id,
+        assigned_by_name: coachMeta.assigned_by_name,
+        coach_name: coachMeta.coach_name,
+        assigned_by_role: coachMeta.assigned_by_role,
+        last_modified_by: coachMeta.assigned_by_role === 'Coach' ? 'coach' : 'admin',
         goal: normalizeRoutineGoalKey(goalDraft),
         target_gender: normalizeRoutineTargetGender(targetGenderDraft),
         methodology: methToSave,
@@ -1254,7 +1360,7 @@ export default function RoutinesPage({
     const cleanTitle =
       String(newTemplateTitleDraft || '').trim() ||
       `${resolvedMethodologyName} (${daysConfig.length} días)`;
-    const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
+    const coachMeta = resolveDraftCoachMeta();
     setIsSavingTemplate(true);
     setTemplateDrawerNotice('');
     try {
@@ -1265,9 +1371,10 @@ export default function RoutinesPage({
         forceNewTemplate: true,
         member_id: null,
         member_name: 'General',
-        assigned_by_name: assigneeName,
-        coach_name: assigneeName,
-        assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
+        coach_id: coachMeta.coach_id,
+        assigned_by_name: coachMeta.assigned_by_name,
+        coach_name: coachMeta.coach_name,
+        assigned_by_role: coachMeta.assigned_by_role,
         goal: normalizeRoutineGoalKey(goalDraft),
         target_gender: normalizeRoutineTargetGender(targetGenderDraft),
         methodology: resolvedMethodologyName,
@@ -1587,6 +1694,26 @@ export default function RoutinesPage({
                     ))}
                   </select>
                 )}
+
+                <select
+                  aria-label="Coach responsable"
+                  disabled={!canEditCoach}
+                  value={selectedCoachIdDraft}
+                  onChange={(e) => setSelectedCoachIdDraft(e.target.value)}
+                  className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-800 focus:border-[#E10600] focus:outline-none cursor-pointer disabled:opacity-75 disabled:cursor-default max-w-[200px]"
+                >
+                  <option value="">Oficial del Gimnasio</option>
+                  {activeGymCoaches.map((c) => (
+                    <option key={`rp-coach-${c.id}`} value={String(c.id)}>
+                      Coach: {c.name}
+                    </option>
+                  ))}
+                  {legacyCoachNameDraft && (
+                    <option value="__legacy__">
+                      Anterior: {legacyCoachNameDraft}
+                    </option>
+                  )}
+                </select>
 
                 {selectedMember && (
                   <span className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
@@ -2109,6 +2236,33 @@ export default function RoutinesPage({
                   </button>
                 </div>
               </div>
+
+              {isTemplatesStripOpen && !isCoachSession && activeGymCoaches.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] font-bold text-zinc-500 mr-0.5">Coach:</span>
+                  {[
+                    { id: 'all', label: 'Todos' },
+                    { id: 'official', label: 'Oficial del Gym' },
+                    ...activeGymCoaches.map((c) => ({
+                      id: String(c.id),
+                      label: String(c.name || 'Coach').trim(),
+                    })),
+                  ].map((cf) => (
+                    <button
+                      key={`rp-cf-${cf.id}`}
+                      type="button"
+                      onClick={() => setStripCoachFilter(cf.id)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                        stripCoachFilter === cf.id
+                          ? 'border-[#E10600] bg-[#E10600] text-white'
+                          : 'border-zinc-200 bg-slate-50 text-zinc-600 hover:border-zinc-400 hover:text-zinc-950'
+                      }`}
+                    >
+                      {cf.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {isTemplatesStripOpen && (
                 stripTemplatesList.length === 0 ? (
@@ -2781,16 +2935,39 @@ export default function RoutinesPage({
                 {exerciseCatalog.all.length} ejercicios disponibles para tus rutinas y máquinas del gimnasio.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingMachine(null);
-                setShowMachineModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer shadow-sm"
-            >
-              <Plus className="h-4 w-4" /> Nueva máquina
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {canEditCoach && typeof onSaveGymExercise === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBranchExerciseError('');
+                    setBranchExerciseDraft({
+                      id: '',
+                      gym_id: normalizedActiveGymId,
+                      name: '',
+                      muscle_group: EXERCISE_MUSCLE_GROUPS[0] || 'Pecho',
+                      equipment_type: EXERCISE_EQUIPMENT_TYPES[0] || 'Máquina',
+                      machine_name: '',
+                      aliasesText: '',
+                      notes: '',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 px-4 py-2 text-xs font-extrabold text-white cursor-pointer shadow-sm"
+                >
+                  <Plus className="h-4 w-4" /> Nuevo ejercicio
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMachine(null);
+                  setShowMachineModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer shadow-sm"
+              >
+                <Plus className="h-4 w-4" /> Nueva máquina
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -2836,13 +3013,22 @@ export default function RoutinesPage({
               const rawMachine = item.machineId
                 ? (machines || []).find((m) => String(m.id) === String(item.machineId))
                 : null;
+              const itemGymRaw = String(item.gym_id || '').trim().toLowerCase();
+              const isGlobalCatalogItem =
+                !rawMachine && (!itemGymRaw || itemGymRaw === 'global' || itemGymRaw === 'default');
+              const isBranchOwnedExercise = Boolean(
+                !rawMachine &&
+                  item.id &&
+                  !isGlobalCatalogItem &&
+                  normalizeScopedGymId(item.gym_id) === normalizedActiveGymId
+              );
               return (
                 <div
                   key={item.key}
                   className="rounded-xl border border-zinc-200 bg-slate-50 p-4 flex items-start justify-between gap-2"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="text-sm font-black text-zinc-900 truncate">{item.name}</div>
+                    <div className="text-sm font-black text-zinc-900 break-words">{item.name}</div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[10px] font-extrabold text-[#E10600]">
                         {item.muscle_group || item.category}
@@ -2850,6 +3036,16 @@ export default function RoutinesPage({
                       <span className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-bold text-zinc-700">
                         {item.machine_name || item.equipment_type || item.category}
                       </span>
+                      {isGlobalCatalogItem && (
+                        <span className="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[9px] font-bold uppercase text-zinc-500">
+                          Global
+                        </span>
+                      )}
+                      {isBranchOwnedExercise && (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase text-emerald-700">
+                          Propio
+                        </span>
+                      )}
                     </div>
                     {item.notes && (
                       <div className="text-xs text-zinc-600 line-clamp-2">{item.notes}</div>
@@ -2864,6 +3060,28 @@ export default function RoutinesPage({
                       }}
                       className="rounded-lg p-1.5 text-zinc-500 hover:bg-white hover:text-zinc-900 cursor-pointer shrink-0"
                       title="Editar en inventario"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  )}
+                  {isBranchOwnedExercise && canEditCoach && typeof onSaveGymExercise === 'function' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBranchExerciseError('');
+                        setBranchExerciseDraft({
+                          id: String(item.id),
+                          gym_id: normalizedActiveGymId,
+                          name: String(item.name || ''),
+                          muscle_group: String(item.muscle_group || 'Pecho'),
+                          equipment_type: String(item.equipment_type || 'Máquina'),
+                          machine_name: String(item.machine_name || ''),
+                          aliasesText: normalizeExerciseAliases(item.aliases).join(', '),
+                          notes: String(item.notes || ''),
+                        });
+                      }}
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-white hover:text-zinc-900 cursor-pointer shrink-0"
+                      title="Editar ejercicio de esta sucursal"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -3219,6 +3437,30 @@ export default function RoutinesPage({
             </div>
 
             <div className="p-5 space-y-3 overflow-y-auto">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-600 mb-1">
+                  Coach responsable de esta rutina
+                </label>
+                <select
+                  aria-label="Coach responsable en importación WhatsApp"
+                  value={selectedCoachIdDraft}
+                  onChange={(e) => setSelectedCoachIdDraft(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                >
+                  <option value="">Oficial del Gimnasio</option>
+                  {activeGymCoaches.map((c) => (
+                    <option key={`wa-coach-${c.id}`} value={String(c.id)}>
+                      {c.name}{c.specialty ? ` · ${c.specialty}` : ''}
+                    </option>
+                  ))}
+                  {legacyCoachNameDraft && (
+                    <option value="__legacy__">
+                      Anterior: {legacyCoachNameDraft}
+                    </option>
+                  )}
+                </select>
+              </div>
+
               <textarea
                 rows={7}
                 value={waImportText}
@@ -3238,32 +3480,90 @@ export default function RoutinesPage({
               )}
 
               {waImportPreview?.blocks?.length > 0 && (
-                <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2 max-h-52 overflow-y-auto">
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2 max-h-60 overflow-y-auto">
                   <div className="text-xs font-extrabold text-zinc-800">
                     Vista previa: {waImportPreview.blocks.length} día(s) ·{' '}
                     {waImportPreview.allItems?.length || 0} ejercicio(s)
                   </div>
                   {waImportPreview.blocks.map((blk) => (
-                    <div key={blk.id} className="space-y-1">
+                    <div key={blk.id} className="space-y-1.5">
                       <div className="text-[11px] font-black text-[#E10600] uppercase">
                         {blk.title}
                       </div>
-                      {(blk.items || []).map((it) => (
-                        <div
-                          key={it.lineId}
-                          className="text-[11px] text-zinc-700 flex items-center justify-between gap-2 bg-white rounded-lg border border-zinc-200 px-2.5 py-1"
-                        >
-                          <span className="truncate font-semibold">
-                            {it.supersetGroup ? `[${it.supersetGroup}] ` : ''}
-                            {it.matchedExercise?.name || it.matchedName || it.rawName}
-                            {!it.matchedExercise ? ' (personalizado)' : ''}
-                          </span>
-                          <span className="font-mono text-[10px] text-zinc-500 shrink-0">
-                            {it.series}x{it.reps}
-                            {it.restSeconds ? ` · ${it.restSeconds}s` : ''}
-                          </span>
-                        </div>
-                      ))}
+                      {(blk.items || []).map((it) => {
+                        const topSug = Array.isArray(it.topSuggestions)
+                          ? it.topSuggestions.slice(0, 3)
+                          : Array.isArray(it.suggestions)
+                          ? it.suggestions.slice(0, 3)
+                          : [];
+                        return (
+                          <div
+                            key={it.lineId}
+                            className="text-[11px] text-zinc-700 bg-white rounded-lg border border-zinc-200 px-2.5 py-2 space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-zinc-950 break-words">
+                                {it.supersetGroup ? `[${it.supersetGroup}] ` : ''}
+                                {it.matchedExercise?.name || it.matchedName || it.rawName}
+                                {!it.matchedExercise ? ' (personalizado)' : ''}
+                              </span>
+                              <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                {it.series}x{it.reps}
+                                {it.restSeconds ? ` · ${it.restSeconds}s` : ''}
+                              </span>
+                            </div>
+                            {it.techNote && (
+                              <div className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] text-sky-800">
+                                <span className="font-bold">Nota técnica: </span>
+                                <span>{it.techNote}</span>
+                              </div>
+                            )}
+                            {(!it.matchedExercise || it.status !== 'exact') && topSug.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                <span className="text-[9px] font-bold uppercase text-zinc-500">
+                                  Sugerencias:
+                                </span>
+                                {topSug.map((sug) => (
+                                  <button
+                                    key={sug.id || sug.name}
+                                    type="button"
+                                    onClick={() =>
+                                      setWaImportPreview((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              blocks: (prev.blocks || []).map((b) =>
+                                                b.id !== blk.id
+                                                  ? b
+                                                  : {
+                                                      ...b,
+                                                      items: (b.items || []).map((row) =>
+                                                        row.lineId !== it.lineId
+                                                          ? row
+                                                          : {
+                                                              ...row,
+                                                              status: 'exact',
+                                                              matchedExercise: sug,
+                                                              matchedName: sug.name,
+                                                              matchedId: sug.id,
+                                                            }
+                                                      ),
+                                                    }
+                                              ),
+                                            }
+                                          : prev
+                                      )
+                                    }
+                                    className="rounded border border-zinc-300 bg-slate-50 hover:border-[#E10600] hover:bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-zinc-800 cursor-pointer"
+                                  >
+                                    {sug.name}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
@@ -3298,6 +3598,172 @@ export default function RoutinesPage({
         >
           <Check className="h-4 w-4 text-emerald-600" />
           <span>{routineToast}</span>
+        </div>
+      )}
+
+      {branchExerciseDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => {
+            if (!isSavingBranchExercise) setBranchExerciseDraft(null);
+          }}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onSaveGymExercise || isSavingBranchExercise) return;
+              const cleanName = String(branchExerciseDraft.name || '').trim();
+              if (!cleanName) {
+                setBranchExerciseError('Escribe el nombre del ejercicio.');
+                return;
+              }
+              setIsSavingBranchExercise(true);
+              setBranchExerciseError('');
+              try {
+                const res = await onSaveGymExercise({
+                  ...(branchExerciseDraft.id ? { id: branchExerciseDraft.id } : {}),
+                  gym_id: normalizedActiveGymId,
+                  name: cleanName,
+                  muscle_group: branchExerciseDraft.muscle_group || 'Pecho',
+                  equipment_type: branchExerciseDraft.equipment_type || 'Máquina',
+                  machine_name: String(branchExerciseDraft.machine_name || '').trim() || null,
+                  aliases: normalizeExerciseAliases(branchExerciseDraft.aliasesText || ''),
+                  notes: String(branchExerciseDraft.notes || '').trim(),
+                  is_active: true,
+                });
+                if (!res?.ok) {
+                  setBranchExerciseError(res?.message || 'No se pudo guardar el ejercicio.');
+                  return;
+                }
+                setBranchExerciseDraft(null);
+                setRoutineToast(
+                  branchExerciseDraft.id
+                    ? `✓ "${cleanName}" actualizado en tu sucursal`
+                    : `✓ Ejercicio "${cleanName}" creado en tu sucursal`
+                );
+              } finally {
+                setIsSavingBranchExercise(false);
+              }
+            }}
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-zinc-950">
+                  {branchExerciseDraft.id ? 'Editar ejercicio propio' : 'Nuevo ejercicio de sucursal'}
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  Solo aplica a esta sucursal; los ejercicios globales no se sobrescriben.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBranchExerciseDraft(null)}
+                className="rounded-lg p-1 text-zinc-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              {branchExerciseError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                  {branchExerciseError}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Nombre</label>
+                <input
+                  type="text"
+                  required
+                  value={branchExerciseDraft.name}
+                  onChange={(e) =>
+                    setBranchExerciseDraft((p) => (p ? { ...p, name: e.target.value } : p))
+                  }
+                  placeholder="Ej. Remo T en máquina"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Músculo</label>
+                  <select
+                    value={branchExerciseDraft.muscle_group}
+                    onChange={(e) =>
+                      setBranchExerciseDraft((p) => (p ? { ...p, muscle_group: e.target.value } : p))
+                    }
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-950"
+                  >
+                    {EXERCISE_MUSCLE_GROUPS.map((mg) => (
+                      <option key={`br-mg-${mg}`} value={mg}>
+                        {mg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1">Equipo</label>
+                  <select
+                    value={branchExerciseDraft.equipment_type}
+                    onChange={(e) =>
+                      setBranchExerciseDraft((p) => (p ? { ...p, equipment_type: e.target.value } : p))
+                    }
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-950"
+                  >
+                    {EXERCISE_EQUIPMENT_TYPES.map((eq) => (
+                      <option key={`br-eq-${eq}`} value={eq}>
+                        {eq}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
+                  Máquina relacionada (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={branchExerciseDraft.machine_name}
+                  onChange={(e) =>
+                    setBranchExerciseDraft((p) => (p ? { ...p, machine_name: e.target.value } : p))
+                  }
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
+                  Aliases (separados por coma)
+                </label>
+                <input
+                  type="text"
+                  value={branchExerciseDraft.aliasesText}
+                  onChange={(e) =>
+                    setBranchExerciseDraft((p) => (p ? { ...p, aliasesText: e.target.value } : p))
+                  }
+                  placeholder="Ej. Remo T, T-Bar Row"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-950"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3.5 border-t border-zinc-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingBranchExercise}
+                onClick={() => setBranchExerciseDraft(null)}
+                className="rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingBranchExercise}
+                className="rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white cursor-pointer disabled:opacity-50"
+              >
+                {isSavingBranchExercise ? 'Guardando...' : 'Guardar ejercicio'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

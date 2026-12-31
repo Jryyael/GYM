@@ -1,7 +1,28 @@
 /* Push & Network-First Navigation Service Worker for BLACK HORSE (/mi-gym) — zero HTML caching */
 
+const SW_CACHE_VERSION = 'bh-pwa-assets-v2-20261230';
+const PRECACHE_ASSETS = [
+  '/icon-app-192.png?v=2',
+  '/icon-app-512.png?v=2',
+  '/apple-touch-icon.png?v=2',
+  '/favicon-32.png?v=2',
+  '/manifest.json?v=2',
+];
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    (async () => {
+      if (typeof caches !== 'undefined') {
+        try {
+          const cache = await caches.open(SW_CACHE_VERSION);
+          await cache.addAll(PRECACHE_ASSETS);
+        } catch {
+          // ignore precache fetch failure
+        }
+      }
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -9,7 +30,11 @@ self.addEventListener('activate', (event) => {
     (async () => {
       if (typeof caches !== 'undefined') {
         const keys = await caches.keys().catch(() => []);
-        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+        await Promise.all(
+          keys
+            .filter((k) => k !== SW_CACHE_VERSION)
+            .map((k) => caches.delete(k).catch(() => false))
+        );
       }
       await self.clients.claim();
     })()
@@ -74,8 +99,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/logo-jso.png',
-      badge: '/favicon.svg',
+      icon: '/icon-app-192.png?v=2',
+      badge: '/favicon-32.png?v=2',
       tag: payload.tag || 'blackhorse-reminder',
       renotify: true,
       vibrate: [120, 60, 120],

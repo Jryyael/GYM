@@ -8,11 +8,13 @@ export const EXERCISE_MUSCLE_GROUPS = [
   'Cuádriceps',
   'Pecho',
   'Espalda',
+  'Trapecio',
   'Hombro',
   'Bíceps',
   'Tríceps',
   'Abdomen',
   'Pantorrilla',
+  'Cardio',
 ];
 
 export const EXERCISE_EQUIPMENT_TYPES = [

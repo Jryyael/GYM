@@ -1,4 +1,5 @@
 import { matchesExerciseQuery, normalizeExerciseText } from '../data/weeklyPlansCatalog.js';
+import { normalizeExerciseAliases } from './exerciseCatalog.js';
 import { inferExerciseTechniqueMeta } from './routineAnalyzer.js';
 
 const STOP_WORDS = new Set([
@@ -160,7 +161,10 @@ const STANDALONE_GENERIC_TITLE_SET = new Set([
 ]);
 
 const EXERCISE_OR_EQUIPMENT_KEYWORD_REGEX =
-  /\b(cross\s*over|crossover|cables?|poleas?|mancuernas?|barras?|smith|prensa|sentadillas?|desplantes?|zancadas?|extension(?:es)?|curls?|press|remos?|jalon(?:es)?|elevacion(?:es)?|abductor(?:es)?|aductor(?:es)?|patada|fondos?|pull\s*over|pullover|hip\s*thrust|peso\s*muerto|face\s*pull|pec\s*fly|peck?\s*deck|cristos?|aperturas?|martillo|predicador|pantorrillas?|gemelos?|dominadas?|crunch|plancha)\b/i;
+  /\b(cross\s*over|crossover|cables?|poleas?|mancuernas?|barras?|smith|prensa|sentadillas?|desplantes?|zancadas?|extension(?:es)?|curls?|press|remos?|jalon(?:es)?|elevacion(?:es)?|abductor(?:es)?|aductor(?:es)?|patada|fondos?|pull\s*over|pullover|hip\s*thrust|peso\s*muerto|face\s*pull|pec\s*fly|peck?\s*deck|cristos?|aperturas?|martillo|predicador|pantorrillas?|gemelos?|dominadas?|crunch|plancha|encogimientos?|shrugs?|caminadora|bicicleta|bici|eliptica|escaladora|burpees?)\b/i;
+
+const CARDIO_EQUIPMENT_REGEX =
+  /\b(caminadora|bicicleta|bici(?:\s*(?:estatica|fija))?|eliptica|escaladora|remo\s*cardio|saltar\s*(?:la\s*)?cuerda|salto\s*(?:de|con)\s*cuerda)\b/i;
 
 const DAY_HEADER_REGEX =
   /^(?:dia\s*\d+|semana\s*\d+|lunes|martes|miercoles|jueves|viernes|sabado|domingo|sesion\s*[a-z0-9]+|bloque\s*[a-z0-9]+|entrenamiento\s*[a-z0-9]+)\b/i;
@@ -348,6 +352,12 @@ function extractMovementPattern(normText = '', blockContext = null) {
   ) {
     return 'core_abs';
   }
+  if (/\b(encogimientos?|shrugs?)\b/.test(t) && !/\b(cuerda|polea|maquina|abdom|core)\b/.test(t)) {
+    return 'encogimiento_trapecio';
+  }
+  if (/\b(caminadora|bicicleta|bici|eliptica|escaladora|remo\s*cardio|burpees?|cardio)\b/.test(t) && !/para\s+abdomen/.test(t)) {
+    return 'cardio';
+  }
   if (/\bpress\b/.test(t)) {
     return 'press_generico';
   }
@@ -453,30 +463,43 @@ function extractTechNotesAndClean(segment = '') {
   let text = restCleaned;
   const techParts = [];
 
-  // Extraer notas técnicas comunes + RIR/RPE/tempo/unilateral/cues de ejecución
+  // Extraer notas técnicas comunes + RIR/RPE/tempo/unilateral/jerga 2a persona antes de buscar ejercicio
   const techPatterns = [
     /\b\d+\s+pesos?\s+\d+(?:\s*(?:y|,|\/|-)\s*\d+)?\b/gi,
     /\b\d+\s+pesos?\b/gi,
     /\bRIR\s*\d+(?:\s*[-–]\s*\d+)?\b/gi,
     /\bRPE\s*\d+(?:\s*[-–]\s*\d+)?\b/gi,
     /\btempo\s*\d\s*[-–]\s*\d\s*[-–]\s*\d(?:\s*[-–]\s*\d)?\b/gi,
-    /\b(?:apretando|sosteniendo|sostener|manteniendo|aguantando|aguantar|con\s+pausa\s+de?)\s+\d+\s*(?:s|seg|segundos?)(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
+    /\b(?:subes|bajas|haces|mantienes|sostienes|aguantas|controlas)\s+\d+(?:\s*(?:s|seg|segundos?|reps?|veces?|pasos?))?(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
+    /\b(?:apretando|aprietas|sosteniendo|sostener|sostienes|manteniendo|mantener|mantienes|aguantando|aguantar|aguantas|con\s+pausa\s+de?)\s+\d+\s*(?:s|seg|segundos?)(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
     /\b\d+\s*(?:s|seg|segundos?)\s+(?:abajo|arriba|de\s+pausa|en\s+cada\s+rep(?:eticion)?|aguantando|sosteniendo)\b/gi,
     /\b(?:bajada|excentrica|negativa)\s+lenta(?:\s+\d+\s*(?:s|seg|segundos?))?\b/gi,
     /\bapretando\s+(?:abajo|arriba)\b/gi,
-    /\bpausa\s+(?:arriba|abajo)\b/gi,
+    /\bpausa\s+(?:de\s+\d+\s*(?:s|seg|segundos?)\s+)?(?:arriba|abajo|al\s+final)\b/gi,
     /\bdrop\s*sets?\b/gi,
     /\brest\s*[- ]?\s*pause\b/gi,
+    /\bcon\s+(?:liga|banda)\b/gi,
+    /\bsin\s+descanso\b/gi,
+    /\bparciales(?:\s+al\s+final)?\b/gi,
     /\bunilateral\b/gi,
     /\bexc[eé]ntrica\s+lenta\b/gi,
     /\bnegativa\s+lenta\b/gi,
     /\bsin\s+bloquear(?:\s+(?:rodillas?|codos?))?\b/gi,
-    /\b(?:hasta|al)\s+fallo\b/gi,
+    /\b(?:hasta(?:\s+el)?|al)\s+fallo\b/gi,
     /\bpausa\s+de?\s*\d+\s*(?:s|seg|segundos?)\b/gi,
     /\bisometr(?:ia|ico|ica)\s*\d*\s*(?:s|seg|segundos?)?\b/gi,
     /\b(?:en\s+)?piramid(?:e|al)\b/gi,
     /\bcontrolad[oa]s?\b/gi,
   ];
+
+  // Marcadores de cierre en línea de cardio (ej. "al final 30 min de bicicleta")
+  if (CARDIO_EQUIPMENT_REGEX.test(text)) {
+    text = text.replace(/\b(?:al\s+final|para\s+terminar|al\s+terminar|de\s+cierre)\b/gi, (match) => {
+      const cleanMatch = match.trim();
+      if (cleanMatch && !techParts.includes(cleanMatch)) techParts.push(cleanMatch);
+      return ' ';
+    });
+  }
 
   techPatterns.forEach((re) => {
     text = text.replace(re, (match) => {
@@ -498,16 +521,22 @@ function extractTechNotesAndClean(segment = '') {
     }
   }
 
-  // Extraer paréntesis técnicos si no son el único texto
+  // Extraer paréntesis técnicos o aclaraciones largas de ejecución
   text = text.replace(/\(([^)]+)\)/g, (full, inner) => {
-    const normInner = normalizeExerciseText(inner);
+    const cleanInner = String(inner || '')
+      .replace(/^(?:[\s,.;·]|y\b|e\b|o\b)+|(?:[\s,.;·]|\by|\be|\bo)+$/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleanInner) return ' ';
+    const normInner = normalizeExerciseText(cleanInner);
     if (
-      /\d+\s*[x×]\s*\d+|fallo|drop|peso|pausa|seg|lento|control|unilateral|serie|rir|rpe|tempo|exc[eé]ntric|negativ|bloquear/.test(
+      cleanInner.length > 12 ||
+      /\d+\s*[x×]\s*\d+|fallo|drop|peso|pausa|seg|lento|lenta|control|unilateral|serie|rir|rpe|tempo|exc[eé]ntric|negativ|bloquear|sube|baja|aguant|sost|mant|liga|banda|parcial|descanso|espalda|rodilla|codo/.test(
         normInner
       )
     ) {
-      if (inner.trim() && !techParts.includes(inner.trim())) {
-        techParts.push(inner.trim());
+      if (cleanInner && !techParts.includes(cleanInner)) {
+        techParts.push(cleanInner);
       }
       return ' ';
     }
@@ -596,6 +625,20 @@ function extractSetsRepsAndNotes(cleanedSegment = '') {
             reps = trailingReps[1].replace(/\s*[-–]\s*/g, '-').trim();
             hasExplicit = true;
             text = text.slice(0, trailingReps.index).trim();
+          } else {
+            const cardioDurationMatch = text.match(
+              /(?:^|\s)(\d{1,3}(?:\s*[-–]\s*\d{1,3})?)\s*(min|minutos?|s|seg|segundos?)(?:\s+de)?(?=\s|$|[.,;])/i
+            );
+            if (cardioDurationMatch && CARDIO_EQUIPMENT_REGEX.test(text)) {
+              const durNum = cardioDurationMatch[1].replace(/\s*[-–]\s*/g, '-').trim();
+              const isMinUnit = /^min/i.test(cardioDurationMatch[2] || '');
+              series = 1;
+              reps = `${durNum} ${isMinUnit ? 'min' : 's'}`;
+              hasExplicit = true;
+              text = `${text.slice(0, cardioDurationMatch.index)} ${text.slice(
+                (cardioDurationMatch.index || 0) + cardioDurationMatch[0].length
+              )}`;
+            }
           }
         }
       }
@@ -611,6 +654,8 @@ function extractSetsRepsAndNotes(cleanedSegment = '') {
   const rawName = text
     .replace(/[-–—:|()[\].,·]+/g, ' ')
     .replace(/\b(?:reps?|repeticiones|series)\b/gi, ' ')
+    .replace(/^(?:de|en|con|y|e|o)\s+/i, '')
+    .replace(/\s+(?:de|en|con|y|e|o)$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -768,7 +813,17 @@ function classifyCleanedLine(cleaned = '', blockContext = null) {
     extracted.hasExplicit || /\d+\s+pesos?|drop\s*set|fallo|piramide/i.test(extracted.techNote || '')
   );
 
-  // 1) Notas generales, cues instruccionales o instrucciones largas
+  // 1) Notas generales, cues instruccionales, calentamiento/estiramiento o cierre sin máquina
+  const isClosingOrWarmupWithoutEquipment =
+    /^(?:calentamiento|enfriamiento|estirar|estiramiento|cardio\s+opcional|al\s+final|para\s+terminar|movilidad)\b/i.test(
+      norm
+    ) && !CARDIO_EQUIPMENT_REGEX.test(norm);
+  if (isClosingOrWarmupWithoutEquipment && !extracted.hasExplicit) {
+    return 'note';
+  }
+  if (/^cardio\s+\d+\s*(?:min|minutos?|s|seg)\b/i.test(norm) && !CARDIO_EQUIPMENT_REGEX.test(norm)) {
+    return 'note';
+  }
   if (GENERIC_NOTE_TITLE_REGEX.test(norm) && !hasRealExercise) {
     return 'note';
   }
@@ -828,12 +883,16 @@ function scoreCatalogCandidate(item, rawName, queryTokens, blockContext = null) 
 
   const qNorm = normalizeExerciseText(rawName);
   const itemNorm = normalizeExerciseText(itemNameRaw);
+  const itemAliases = normalizeExerciseAliases(item.aliases)
+    .map((a) => normalizeExerciseText(a))
+    .filter(Boolean);
   const muscleNorm = normalizeExerciseText(
     item.muscle_group || item.zonaMuscular || item.grupoMuscular || ''
   );
   if (!qNorm || !itemNorm) return { score: 0, patternMatch: false };
 
   if (itemNorm === qNorm) return { score: 1000, patternMatch: true };
+  if (itemAliases.some((al) => al === qNorm)) return { score: 950, patternMatch: true };
 
   const queryPattern = extractMovementPattern(qNorm, blockContext);
   const itemPattern = extractMovementPattern(itemNorm);
@@ -855,6 +914,23 @@ function scoreCatalogCandidate(item, rawName, queryTokens, blockContext = null) 
   } else if (qNorm.includes(itemNorm) && itemNorm.length >= 5) {
     score = Math.max(score, 290);
   }
+  itemAliases.forEach((alNorm) => {
+    if (alNorm.includes(qNorm)) {
+      score = Math.max(score, 310 + Math.min(70, qNorm.length * 2));
+    } else if (qNorm.includes(alNorm) && alNorm.length >= 5) {
+      score = Math.max(score, 275);
+    } else {
+      const alTokens = getSignificantTokens(alNorm);
+      const alSet = new Set(alTokens);
+      if (querySignificant.length > 0 && alTokens.length > 0) {
+        const alHits = querySignificant.filter((qt) => alSet.has(qt)).length;
+        const alRecall = alHits / querySignificant.length;
+        if (alHits >= 1 && alRecall >= 0.5) {
+          score = Math.max(score, 175 + Math.round(alRecall * 120));
+        }
+      }
+    }
+  });
 
   const matchesAliasOrQuery = matchesExerciseQuery(item, rawName);
   if (matchesAliasOrQuery) {
@@ -983,7 +1059,10 @@ function formatSuggestionItem(item) {
     name: String(item?.name || item?.nombre || item?.ejercicio || 'Ejercicio').trim(),
     muscle_group: String(item?.muscle_group || item?.zonaMuscular || 'General').trim(),
     equipment_type: String(item?.equipment_type || item?.zona || 'Máquina').trim(),
+    machine_name: String(item?.machine_name || '').trim(),
+    equipment_key: String(item?.equipment_key || '').trim(),
     animation_url: String(item?.animation_url || '').trim(),
+    aliases: normalizeExerciseAliases(item?.aliases),
   };
 }
 
@@ -1010,7 +1089,11 @@ function matchExerciseAgainstCatalog(rawName, safeCatalog, blockContext = null) 
     if (deduped.length >= 4) break;
   }
 
-  const suggestions = deduped.map((d) => formatSuggestionItem(d.item));
+  const suggestions = deduped.map((d) => ({
+    ...formatSuggestionItem(d.item),
+    score: d.score,
+  }));
+  const topSuggestions = suggestions.slice(0, 3);
   const top = deduped[0];
   const second = deduped[1];
 
@@ -1031,7 +1114,7 @@ function matchExerciseAgainstCatalog(rawName, safeCatalog, blockContext = null) 
     }
   }
 
-  return { status, matchedExercise, suggestions };
+  return { status, matchedExercise, suggestions, topSuggestions };
 }
 
 function formatBlockTitle(cleaned = '') {
@@ -1254,7 +1337,7 @@ export function parseRoutineText(rawText = '', catalog = []) {
       const cleanNoteText = cleaned.replace(/\s*__VS__\s*/g, ' vs ').trim();
       const normNote = normalizeExerciseText(cleanNoteText);
       const isGlobalNote =
-        /^(?:indicaciones\s+generales|calentamiento\s+general|enfriamiento|estiramiento\s+general|hidratacion|cardio\s+opcional|recordatorio\s+general)\b/i.test(
+        /^(?:indicaciones\s+generales|calentamiento|enfriamiento|estirar|estiramiento|movilidad|hidratacion|cardio\s+opcional|recordatorio\s+general)\b/i.test(
           normNote
         ) || cleaned.includes('=');
       const startsWithAttachedMarker =
@@ -1413,6 +1496,138 @@ export function parseRoutineText(rawText = '', catalog = []) {
   };
 }
 
+const CATALOG_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isCatalogExerciseUuid(value) {
+  return typeof value === 'string' && CATALOG_UUID_RE.test(value.trim());
+}
+
+/**
+ * Devuelve el semáforo de validación en catálogo de un ejercicio importado:
+ * - `'green'`: coincidencia exacta o confirmada con ID real de catálogo (`exercise_id` / `id` no sintético)
+ * - `'yellow'`: coincidencia difusa con Top 3 sugerencias pendientes de confirmar
+ * - `'red'`: inexistente en catálogo sin coincidencia
+ */
+export function resolveWaExerciseTrafficLight(ex) {
+  if (!ex) return 'red';
+  const candidateId = String(ex.exercise_id || ex.id || '').trim();
+  const isSynthetic = !candidateId || candidateId.startsWith('CUSTOM-WA-');
+  const isConfirmed =
+    Boolean(ex.matchedInCatalog) &&
+    (ex.matchStatus === 'exact' || Boolean(ex.resolvedFromPicker)) &&
+    !isSynthetic;
+  if (isConfirmed) return 'green';
+  if (Array.isArray(ex.topSuggestions) && ex.topSuggestions.length > 0) return 'yellow';
+  return 'red';
+}
+
+/**
+ * Calcula métricas de validación por semáforo para los días parseados de WhatsApp.
+ */
+export function getWaDaysValidationStats(days = []) {
+  let total = 0;
+  let green = 0;
+  let yellow = 0;
+  let red = 0;
+  for (const d of Array.isArray(days) ? days : []) {
+    for (const ex of d?.exercises || []) {
+      total += 1;
+      const light = resolveWaExerciseTrafficLight(ex);
+      if (light === 'green') green += 1;
+      else if (light === 'yellow') yellow += 1;
+      else red += 1;
+    }
+  }
+  return {
+    total,
+    matched: green,
+    green,
+    yellow,
+    red,
+    unresolved: yellow + red,
+  };
+}
+
+/**
+ * Aplica resoluciones del usuario (elegir/crear ejercicio, convertir a nota del día o descartar línea)
+ * preservando claves originales `dIdx-eIdx` antes de filtrar.
+ */
+export function applyWaImportActionsToDays(baseDays = [], actionMap = {}) {
+  const safeDays = Array.isArray(baseDays) ? baseDays : [];
+  return safeDays
+    .map((day, dIdx) => {
+      const convertedNotes = [];
+      const nextExercises = [];
+      (day?.exercises || []).forEach((ex, eIdx) => {
+        const slotKey = String(ex?.waSlotKey || `${dIdx}-${eIdx}`);
+        const act = actionMap?.[slotKey];
+        if (act?.type === 'discard') {
+          return;
+        }
+        if (act?.type === 'note') {
+          const noteStr = String(
+            act.noteText || ex.rawLine || ex.rawName || ex.name || ''
+          ).trim();
+          if (noteStr) convertedNotes.push(noteStr);
+          return;
+        }
+        if (act?.type === 'pick' && act.exercise) {
+          const picked = act.exercise;
+          const pickedId = String(picked.id || '').trim();
+          nextExercises.push({
+            ...ex,
+            waSlotKey: slotKey,
+            id: pickedId,
+            exercise_id: pickedId,
+            name: picked.name || ex.name,
+            ejercicio: picked.name || ex.name,
+            muscle_group: picked.muscle_group || ex.muscle_group,
+            category: picked.muscle_group || ex.category,
+            grupoMuscular: picked.muscle_group || ex.grupoMuscular,
+            equipment_type: picked.equipment_type || ex.equipment_type,
+            machine_name: picked.machine_name || ex.machine_name,
+            equipment_key: picked.equipment_key || ex.equipment_key,
+            animation_url: picked.animation_url || ex.animation_url,
+            aliases: normalizeExerciseAliases(picked.aliases),
+            sourceType: 'catalog',
+            matchedInCatalog: true,
+            matchStatus: 'exact',
+            resolvedFromPicker: true,
+          });
+          return;
+        }
+        nextExercises.push({ ...ex, waSlotKey: slotKey });
+      });
+
+      const mergedDayNotes = [
+        ...(Array.isArray(day?.dayNotes) ? day.dayNotes : []),
+        ...convertedNotes,
+      ].filter(Boolean);
+
+      if (mergedDayNotes.length > 0 && nextExercises.length > 0) {
+        const extraNote = mergedDayNotes.join(' · ');
+        nextExercises[0] = {
+          ...nextExercises[0],
+          notes: nextExercises[0].notes
+            ? `${nextExercises[0].notes} · ${extraNote}`
+            : extraNote,
+          notas: nextExercises[0].notas
+            ? `${nextExercises[0].notas} · ${extraNote}`
+            : extraNote,
+        };
+      }
+
+      return {
+        ...day,
+        dayNotes: mergedDayNotes,
+        ...(mergedDayNotes.length > 0 ? { notes: mergedDayNotes.join(' · ') } : {}),
+        exercises: nextExercises,
+      };
+    })
+    .filter((d) => Array.isArray(d.exercises) && d.exercises.length > 0);
+}
+
 /**
  * Convierte la salida de `parseRoutineText(rawText, catalog)` en el arreglo `days` (máximo 7 días)
  * compatible con `upsertMemberRoutineInCloud` y con el constructor de rutinas.
@@ -1430,8 +1645,10 @@ export function buildRoutineDaysFromParsedText(parsed) {
     dayIndex: dIdx + 1,
     label: `Día ${dIdx + 1}`,
     focus: String(blk.title || '').trim() || `Día ${dIdx + 1}`,
+    dayNotes: globalNotes ? [globalNotes] : [],
     exercises: (blk.items || []).map((item, eIdx) => {
       const matchedEx = item?.matchedExercise || null;
+      const realId = String(matchedEx?.id || item?.matchedId || '').trim();
       const resolvedName = String(
         matchedEx?.name || item?.matchedName || item?.rawName || 'Ejercicio'
       ).trim();
@@ -1445,8 +1662,14 @@ export function buildRoutineDaysFromParsedText(parsed) {
       const cleanSeries = Math.max(1, Math.min(12, Number(item?.series) || 4));
       const noteText = String(item?.techNote || globalNotes || '').trim();
       return {
+        waSlotKey: `${dIdx}-${eIdx}`,
         uid: `EX-WA-${stamp}-${dIdx + 1}-${eIdx + 1}`,
-        id: String(matchedEx?.id || item?.matchedId || `CUSTOM-WA-${dIdx + 1}-${eIdx + 1}`),
+        id: realId || `CUSTOM-WA-${dIdx + 1}-${eIdx + 1}`,
+        exercise_id: realId || '',
+        rawName: String(item?.rawName || '').trim(),
+        techNote: String(item?.techNote || '').trim(),
+        techniqueNote: String(item?.techniqueNote || item?.techNote || '').trim(),
+        techniqueType: String(item?.techniqueType || 'normal').trim(),
         sourceType: matchedEx ? matchedEx.sourceType || 'machine' : 'custom',
         machineId: matchedEx?.machineId || null,
         category: resolvedMuscle,
@@ -1454,6 +1677,9 @@ export function buildRoutineDaysFromParsedText(parsed) {
         grupoMuscular: resolvedMuscle,
         equipment_type: resolvedEquip,
         machine_name: String(matchedEx?.machine_name || '').trim(),
+        equipment_key: String(matchedEx?.equipment_key || '').trim(),
+        animation_url: String(matchedEx?.animation_url || '').trim(),
+        aliases: normalizeExerciseAliases(matchedEx?.aliases),
         name: resolvedName,
         ejercicio: resolvedName,
         series: cleanSeries,
@@ -1467,7 +1693,13 @@ export function buildRoutineDaysFromParsedText(parsed) {
         supersetGroup: item?.supersetGroup || null,
         supersetId: item?.supersetId || null,
         methodBadge: item?.supersetGroup ? `Biserie ${item.supersetGroup}` : '',
-        matchedInCatalog: Boolean(matchedEx),
+        matchedInCatalog: Boolean(matchedEx && realId),
+        matchStatus: item?.status || (matchedEx && realId ? 'exact' : 'unknown'),
+        topSuggestions: Array.isArray(item?.topSuggestions)
+          ? item.topSuggestions
+          : Array.isArray(item?.suggestions)
+          ? item.suggestions.slice(0, 3)
+          : [],
       };
     }),
   }));

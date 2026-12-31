@@ -629,6 +629,16 @@ export function saveMemberProfile(state, payload) {
         objetivo: payload.objetivo || m.objetivo,
         ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
         ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
+        ...(payload.assignedTemplateId !== undefined
+          ? {
+              routine: {
+                ...(m.routine && typeof m.routine === 'object' ? m.routine : {}),
+                assignedTemplateId: payload.assignedTemplateId
+                  ? String(payload.assignedTemplateId).trim()
+                  : null,
+              },
+            }
+          : {}),
         ...(payload.injury_zone !== undefined ? { injury_zone: payload.injury_zone || 'none' } : {}),
         ...(payload.injury_severity !== undefined
           ? { injury_severity: payload.injury_severity || 'none' }
@@ -911,6 +921,9 @@ export function saveMemberProfile(state, payload) {
     objetivo: payload.objetivo || 'Ganar masa muscular',
     ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
     ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
+    ...(payload.assignedTemplateId
+      ? { routine: { assignedTemplateId: String(payload.assignedTemplateId).trim() } }
+      : {}),
     ...(payload.injury_zone !== undefined ? { injury_zone: payload.injury_zone || 'none' } : {}),
     ...(payload.injury_severity !== undefined
       ? { injury_severity: payload.injury_severity || 'none' }

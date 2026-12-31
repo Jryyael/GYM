@@ -7,10 +7,13 @@ import {
   Flame,
   Gift,
   Image as ImageIcon,
+  Megaphone,
   Play,
   RefreshCw,
   RotateCcw,
   Save,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Trophy,
@@ -31,7 +34,10 @@ import {
   isSupabaseConfigured,
   redeemSeasonVoucherInCloud,
 } from '../services/syncEngine';
+import AnnouncementsAdminSection from './AnnouncementsAdminSection';
 import ImagePickerField from './ImagePickerField';
+import PortalQuotesSection from './PortalQuotesSection';
+import PortalWallModerationSection from './PortalWallModerationSection';
 import StreakRouletteWidget from './StreakRouletteWidget';
 
 const PRESET_PRIZES = [
@@ -172,6 +178,12 @@ export default function StreakRouletteAdminPage({
   accessLogs = [],
   diasApertura,
   streakRoulettes = [],
+  gymConfig = {},
+  theme,
+  announcements = [],
+  isAdmin = true,
+  onSaveGymConfig,
+  onAnnouncementsChange,
   onSaveRoulette,
   onSpinNow,
   onFinalizeSpin,
@@ -180,6 +192,7 @@ export default function StreakRouletteAdminPage({
   onRefreshRoulettes,
   onResetSeasonStreaks,
 }) {
+  const [activePortalTab, setActivePortalTab] = useState('temporada'); // 'temporada' | 'avisos' | 'muro' | 'frases'
   const selection = useMemo(
     () => pickActiveNextAndLastRoulettes(streakRoulettes),
     [streakRoulettes]
@@ -453,7 +466,77 @@ export default function StreakRouletteAdminPage({
   };
 
   return (
-    <div className="space-y-6 text-zinc-900">
+    <div className="space-y-5 text-zinc-900">
+      {/* Cabecera Hub Portal + 4 sub-pestañas */}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-[#E10600]">
+            <Smartphone className="h-3.5 w-3.5" />
+            Portal del Socio (/mi-gym)
+          </div>
+          <h1 className="text-lg sm:text-xl font-black tracking-tight text-zinc-900">
+            Temporada, Avisos, Muro y Frases
+          </h1>
+        </div>
+
+        <nav
+          aria-label="Sub-pestañas del Portal"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+        >
+          {[
+            { id: 'temporada', label: 'Temporada', icon: Crown },
+            { id: 'avisos', label: 'Avisos', icon: Megaphone },
+            { id: 'muro', label: 'Muro', icon: ShieldCheck },
+            { id: 'frases', label: 'Frases', icon: Sparkles },
+          ].map((tab) => {
+            const TabIcon = tab.icon;
+            const active = activePortalTab === tab.id;
+            return (
+              <button
+                key={`portal-tab-${tab.id}`}
+                type="button"
+                onClick={() => setActivePortalTab(tab.id)}
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                  active
+                    ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
+                    : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400 hover:text-zinc-900'
+                }`}
+              >
+                <TabIcon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-white' : 'text-zinc-500'}`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {activePortalTab === 'avisos' && (
+        <AnnouncementsAdminSection
+          gymId={gymId || gymConfig?.gym_id || 'default'}
+          initialAnnouncements={announcements}
+          theme={theme}
+          isAdmin={isAdmin}
+          onAnnouncementsChange={onAnnouncementsChange}
+        />
+      )}
+
+      {activePortalTab === 'muro' && (
+        <PortalWallModerationSection
+          gymId={gymId || gymConfig?.gym_id || 'default'}
+          isAdmin={isAdmin}
+        />
+      )}
+
+      {activePortalTab === 'frases' && (
+        <PortalQuotesSection
+          gymConfig={gymConfig}
+          isAdmin={isAdmin}
+          onSaveGymConfig={onSaveGymConfig}
+        />
+      )}
+
+      {activePortalTab === 'temporada' && (
+        <div className="space-y-6">
       {/* Header Exclusivo Admin PC: Pase de Temporada */}
       <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm text-zinc-900 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -1192,6 +1275,8 @@ export default function StreakRouletteAdminPage({
               </button>
             </div>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

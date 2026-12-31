@@ -108,6 +108,7 @@ export default function MuscleRankMapSVG({
     ? selectedPalette.c2
     : 'var(--bh-accent-bright, #EF4444)';
 
+  const hasSelection = Boolean(selectedZone);
   const getZoneVisualStyle = (zoneKey) => {
     const zInfo = zoneRanks?.[zoneKey];
     const pal = resolveRankMetalPalette(zInfo?.tierId || 'unranked');
@@ -116,16 +117,32 @@ export default function MuscleRankMapSVG({
     if (!isSel && !isUnlocked) return null;
 
     const fillHex = isUnlocked ? pal.c2 : 'var(--bh-accent-bright, #EF4444)';
+    const fillOpacity = isSel
+      ? isUnlocked
+        ? 0.8
+        : 0.72
+      : hasSelection
+      ? 0.16
+      : 0.34;
+    const strokeOpacity = isSel ? 0.92 : hasSelection ? 0.16 : 0.28;
     return {
       fill: fillHex,
-      fillOpacity: isSel ? 0.66 : 0.34,
-      stroke: isSel ? (isUnlocked ? pal.stroke : 'var(--bh-accent-bright, #EF4444)') : pal.stroke,
-      strokeOpacity: isSel ? 0.72 : 0.28,
-      strokeWidth: isSel ? 1.2 : 0.55,
+      fillOpacity,
+      stroke: isSel
+        ? isUnlocked
+          ? pal.stroke
+          : '#FFFFFF'
+        : pal.stroke,
+      strokeOpacity,
+      strokeWidth: isSel ? 1.35 : 0.5,
       strokeLinejoin: 'round',
       style: {
         filter: isSel
-          ? `drop-shadow(0 0 8px ${isUnlocked ? pal.glow : 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.72)'})`
+          ? `drop-shadow(0 0 11px ${
+              isUnlocked
+                ? pal.glow
+                : 'rgba(var(--bh-accent-rgb, 220, 38, 38), 0.88)'
+            })`
           : undefined,
       },
       className: `pointer-events-none transition-all duration-300 ${isSel ? 'bh-muscle-active' : ''}`,

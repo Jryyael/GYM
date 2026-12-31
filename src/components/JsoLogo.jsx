@@ -47,6 +47,7 @@ export default function JsoLogo({
   subtitle = '',
   lightText = false,
   preferPng = true,
+  src = '/icon-app-192.png?v=2',
   className = '',
 }) {
   const dim = SIZE_MAP[size] || SIZE_MAP.md;
@@ -59,7 +60,7 @@ export default function JsoLogo({
       >
         {preferPng && !imgFailed ? (
           <img
-            src="/logo-jso.png"
+            src={src}
             alt="J$O"
             onError={() => setImgFailed(true)}
             className="h-full w-full object-contain select-none"

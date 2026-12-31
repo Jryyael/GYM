@@ -9,9 +9,12 @@ import {
   resolveMemberPortalPin,
 } from '../utils/storage';
 import {
+  PLAN_DISCIPLINE_OPTIONS,
   computeMembershipExpiryISO,
   getMexicoDateString,
+  getPlanDisciplineBadgeMeta,
   normalizeMembershipPlans,
+  normalizePlanDiscipline,
 } from '../utils/memberEnrich';
 import ImagePickerField from './ImagePickerField';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
@@ -20,6 +23,10 @@ import {
   normalizeCloudExperienceLevel,
   normalizeCloudGoalFields,
 } from '../services/syncEngine';
+import {
+  filterGeneralTemplatesByGender,
+  routineGoalToMemberGoal,
+} from '../utils/workoutEngine';
 
 function normalizeNameForDuplicateCheck(str) {
   return String(str || '')
@@ -72,6 +79,7 @@ export default function MemberFormModal({
   gymConfig,
   usbReader,
   existingMembers = [],
+  generalTemplates = [],
   theme,
   isAdmin = true,
   onClose,
@@ -115,6 +123,23 @@ export default function MemberFormModal({
     return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
   });
   const [objetivo, setObjetivo] = useState(() => normalizeMemberFormGoal(member?.objetivo));
+  const [assignedTemplateId, setAssignedTemplateId] = useState(() =>
+    String(member?.routine?.assignedTemplateId || '').trim()
+  );
+  const filteredGeneralTemplates = useMemo(
+    () => filterGeneralTemplatesByGender(generalTemplates, sexo),
+    [generalTemplates, sexo]
+  );
+
+  useEffect(() => {
+    if (!assignedTemplateId) return;
+    const stillCompatible = filteredGeneralTemplates.some(
+      (t) => String(t?.id || '') === String(assignedTemplateId)
+    );
+    if (!stillCompatible) {
+      setAssignedTemplateId('');
+    }
+  }, [filteredGeneralTemplates, assignedTemplateId]);
   const [nivel, setNivel] = useState(
     () => normalizeCloudExperienceLevel(member?.experience_level, member?.nivel) || 'intermediate'
   );
@@ -144,6 +169,7 @@ export default function MemberFormModal({
   });
 
   const [cobrarAhora, setCobrarAhora] = useState(true);
+  const [planDisciplineFilter, setPlanDisciplineFilter] = useState('all');
   const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad General');
   const [amount, setAmount] = useState(availablePlans[0]?.price ?? prices.Mensualidad ?? 0);
   const [method, setMethod] = useState('Efectivo');
@@ -342,6 +368,7 @@ export default function MemberFormModal({
         birth_date: birthDate ? birthDate.slice(0, 10) : null,
         fechaNacimiento: birthDate ? birthDate.slice(0, 10) : null,
         objetivo,
+        assignedTemplateId: assignedTemplateId || null,
         ...normalizeCloudGoalFields(undefined, undefined, objetivo),
         nivel:
           nivel === 'beginner'
@@ -537,19 +564,46 @@ export default function MemberFormModal({
             </div>
             <div>
               <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                Objetivo
+                Rutina asignada
               </label>
               <select
-                value={objetivo}
-                onChange={(e) => setObjetivo(e.target.value)}
+                value={assignedTemplateId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setAssignedTemplateId(nextId);
+                  if (nextId) {
+                    const picked = filteredGeneralTemplates.find(
+                      (t) => String(t?.id || '') === String(nextId)
+                    );
+                    if (picked) {
+                      setObjetivo(routineGoalToMemberGoal(picked.goal));
+                    }
+                  }
+                }}
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
               >
-                <option value="Ganar masa / Hipertrofia">Ganar masa / Hipertrofia</option>
-                <option value="Recomposición">Recomposición</option>
-                <option value="Pérdida de grasa">Pérdida de grasa</option>
-                <option value="Fuerza">Fuerza</option>
-                <option value="Resistencia / Acondicionamiento">Resistencia / Acondicionamiento</option>
+                <option value="">Automática por sexo</option>
+                {filteredGeneralTemplates.map((tpl) => {
+                  const tplDays = Array.isArray(tpl.days)
+                    ? tpl.days
+                    : Array.isArray(tpl.days_config)
+                    ? tpl.days_config
+                    : [];
+                  const cleanTitle = String(tpl.title || tpl.methodology || 'Plantilla')
+                    .replace(/\s*\(\d+\s*d[ií]as?\)\s*$/i, '')
+                    .trim();
+                  return (
+                    <option key={tpl.id} value={tpl.id}>
+                      {cleanTitle} ({tplDays.length}d)
+                    </option>
+                  );
+                })}
               </select>
+              {assignedTemplateId && (
+                <p className="mt-1 text-[11px] font-medium text-neutral-500">
+                  Objetivo heredado: {objetivo}
+                </p>
+              )}
             </div>
           </div>
 
@@ -805,34 +859,103 @@ export default function MemberFormModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {availablePlans.map((plan) => (
-                  <button
-                    key={plan.id || plan.name}
-                    type="button"
-                    onClick={() => {
-                      setFeeType(plan.name);
-                      setAmount(plan.price);
-                    }}
-                    style={feeType === plan.name ? theme?.buttonStyle : undefined}
-                    className={`rounded-lg border px-2.5 py-2 text-left text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 ${
-                      feeType === plan.name
-                        ? 'border-transparent'
-                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
-                    }`}
-                  >
-                    <span className="truncate">
-                      {plan.name}{' '}
-                      <span className="opacity-75 font-mono text-[11px]">
-                        ({plan.duration_days}d)
-                      </span>
-                    </span>
-                    <span className="font-mono font-bold shrink-0">
-                      {formatMXN(plan.price)}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              {(() => {
+                const uniqueDisciplines = Array.from(
+                  new Set(
+                    availablePlans.map((pl) =>
+                      normalizePlanDiscipline(pl.discipline, `${pl.id || ''} ${pl.name || ''}`)
+                    )
+                  )
+                );
+                const visiblePlans =
+                  planDisciplineFilter === 'all'
+                    ? availablePlans
+                    : availablePlans.filter(
+                        (pl) =>
+                          normalizePlanDiscipline(
+                            pl.discipline,
+                            `${pl.id || ''} ${pl.name || ''}`
+                          ) === planDisciplineFilter
+                      );
+                return (
+                  <div className="space-y-2">
+                    {uniqueDisciplines.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPlanDisciplineFilter('all')}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                            planDisciplineFilter === 'all'
+                              ? 'border-neutral-900 bg-neutral-900 text-white'
+                              : 'border-neutral-200 bg-white text-neutral-600'
+                          }`}
+                        >
+                          Todas
+                        </button>
+                        {PLAN_DISCIPLINE_OPTIONS.filter((opt) =>
+                          uniqueDisciplines.includes(opt.value)
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setPlanDisciplineFilter(opt.value)}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                              planDisciplineFilter === opt.value
+                                ? 'border-neutral-900 bg-neutral-900 text-white'
+                                : 'border-neutral-200 bg-white text-neutral-600'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {visiblePlans.map((plan) => {
+                        const discMeta = getPlanDisciplineBadgeMeta(
+                          plan.discipline,
+                          `${plan.id || ''} ${plan.name || ''}`
+                        );
+                        return (
+                          <button
+                            key={plan.id || plan.name}
+                            type="button"
+                            onClick={() => {
+                              setFeeType(plan.name);
+                              setAmount(plan.price);
+                            }}
+                            style={feeType === plan.name ? theme?.buttonStyle : undefined}
+                            className={`rounded-lg border px-2.5 py-2 text-left text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 ${
+                              feeType === plan.name
+                                ? 'border-transparent'
+                                : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
+                            }`}
+                          >
+                            <span className="min-w-0 flex items-center gap-1.5">
+                              <span className="truncate">{plan.name}</span>
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-bold ${
+                                  feeType === plan.name
+                                    ? 'bg-white/20 text-white'
+                                    : discMeta.lightBadgeCls
+                                }`}
+                              >
+                                {discMeta.label}
+                              </span>
+                              <span className="opacity-75 font-mono text-[11px] shrink-0">
+                                ({plan.duration_days}d)
+                              </span>
+                            </span>
+                            <span className="font-mono font-bold shrink-0">
+                              {formatMXN(plan.price)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <label className="flex items-center justify-between text-xs font-semibold text-neutral-900 cursor-pointer pt-1 border-t border-neutral-200">
                 <span>Cobrar membresía inicial ahora</span>

@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
-import { Barcode, PackagePlus, Trash2, X } from 'lucide-react';
-import { ensureValidUuid, isValidUuid } from '../services/syncEngine';
+import React, { useRef, useState } from 'react';
+import { Barcode, Check, Copy, PackagePlus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ensureValidUuid, isValidUuid, uploadProductImageToStorage } from '../services/syncEngine';
 import { formatMXN } from '../utils/storage';
-import ImagePickerField from './ImagePickerField';
 import ProductCategoryBadge, {
   PRODUCT_CATEGORY_OPTIONS,
   getCategoryDisplayLabel,
@@ -12,6 +11,7 @@ import ProductCategoryBadge, {
 export default function ProductFormModal({
   product,
   products = [],
+  gymId = 'default',
   initialBarcode = '',
   theme,
   onClose,
@@ -36,6 +36,13 @@ export default function ProductFormModal({
   const [unidad, setUnidad] = useState(product?.unidad || 'unidad');
   const [unidadesPorEnvase, setUnidadesPorEnvase] = useState(product?.unidadesPorEnvase ?? 30);
   const [imagenUrl, setImagenUrl] = useState(product?.imagenUrl || '');
+  const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadStatus, setImageUploadStatus] = useState('');
+  const [promptCopied, setPromptCopied] = useState(false);
+  const uploadTargetIdRef = useRef(
+    ensureValidUuid(isValidUuid(product?.id) ? product.id : undefined)
+  );
 
   // Restock existing product fields
   const [selectedExistingId, setSelectedExistingId] = useState(products[0]?.id || '');
@@ -101,7 +108,9 @@ export default function ProductFormModal({
 
     try {
       const categoryLabel = getCategoryDisplayLabel(categoria, cleanName);
-      const generatedId = ensureValidUuid(isValidUuid(product?.id) ? product.id : undefined);
+      const generatedId = ensureValidUuid(
+        isValidUuid(product?.id) ? product.id : uploadTargetIdRef.current
+      );
       const res = await onSaveProduct({
         id: generatedId,
         barcode: barcode.trim(),
@@ -259,12 +268,131 @@ export default function ProductFormModal({
             </>
           ) : (
             <>
-              <ImagePickerField
-                label="Foto del producto (opcional)"
-                value={imagenUrl}
-                onChange={setImagenUrl}
-                fallbackLabel={nombre || 'PR'}
-              />
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="text-xs font-semibold text-neutral-800">
+                    Foto 3D / Render del producto
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const prodTitle = String(nombre || '').trim() || 'Suplemento deportivo en bote';
+                      const catLabel = getCategoryDisplayLabel(categoria, prodTitle);
+                      const aiPrompt = `Render 3D fotorrealista de estudio, vista frontal centrada de "${prodTitle}" (categoría: ${catLabel}), iluminación dramática de gimnasio profesional, sin manos, sin objetos extra ni sombras duras, aislado sobre fondo blanco sólido (#FFFFFF) o transparente PNG.`;
+                      try {
+                        await navigator.clipboard.writeText(aiPrompt);
+                        setPromptCopied(true);
+                        setTimeout(() => setPromptCopied(false), 2400);
+                      } catch {
+                        window.prompt('Copia este prompt para tu generador IA:', aiPrompt);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 px-2.5 py-1 text-[11px] font-bold text-neutral-900 cursor-pointer transition"
+                  >
+                    {promptCopied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Prompt copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 text-red-600" />
+                        <Copy className="h-3 w-3 text-neutral-500" />
+                        <span>Copiar prompt para IA</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={imagenUrl}
+                    onChange={(e) => {
+                      setImageUploadStatus('');
+                      setImagenUrl(e.target.value);
+                    }}
+                    placeholder="https://... o sube imagen con recorte"
+                    className="flex-1 min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  />
+                  <label
+                    className={`inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-100 px-3 py-1.5 text-xs font-bold text-neutral-900 cursor-pointer shrink-0 ${
+                      isUploadingImage ? 'opacity-50 pointer-events-none' : ''
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{isUploadingImage ? 'Subiendo...' : 'Subir'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={isUploadingImage}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file || isUploadingImage) return;
+                        setIsUploadingImage(true);
+                        setError('');
+                        setImageUploadStatus('');
+                        try {
+                          const targetProdId = ensureValidUuid(
+                            isValidUuid(product?.id) ? product.id : uploadTargetIdRef.current
+                          );
+                          const upRes = await uploadProductImageToStorage(
+                            gymId || 'default',
+                            targetProdId,
+                            file,
+                            { removeWhiteBg }
+                          );
+                          if (!upRes?.ok || !upRes.publicUrl) {
+                            if (upRes?.fallbackDataUrl) {
+                              setImagenUrl(upRes.fallbackDataUrl);
+                              setImageUploadStatus(
+                                'Guardado localmente en vista previa (Storage sin conexión).'
+                              );
+                            } else {
+                              setError(upRes?.message || 'No se pudo subir la imagen.');
+                            }
+                            return;
+                          }
+                          setImagenUrl(upRes.publicUrl);
+                          setImageUploadStatus(upRes.message || 'Imagen optimizada y subida ✓');
+                        } finally {
+                          setIsUploadingImage(false);
+                        }
+                      }}
+                    />
+                  </label>
+                  {imagenUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImagenUrl('');
+                        setImageUploadStatus('');
+                      }}
+                      className="rounded-xl border border-neutral-300 bg-white hover:bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 cursor-pointer shrink-0"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-neutral-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={removeWhiteBg}
+                    onChange={(e) => setRemoveWhiteBg(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-neutral-300 accent-red-600 cursor-pointer"
+                  />
+                  <span>Quitar fondo blanco automáticamente</span>
+                </label>
+
+                {imageUploadStatus && (
+                  <div className="text-[11px] font-semibold text-emerald-700">
+                    {imageUploadStatus}
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">

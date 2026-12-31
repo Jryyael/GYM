@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -86,6 +86,14 @@ export default function MachinesPage({
   const [detailMachineId, setDetailMachineId] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const listSectionRef = useRef(null);
+
+  const handleKpiSelect = (nextStatus) => {
+    setStatusFilter(nextStatus);
+    requestAnimationFrame(() => {
+      listSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const todayISO = toISODate();
 
@@ -230,7 +238,16 @@ export default function MachinesPage({
       </section>
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'all'}
+          onClick={() => handleKpiSelect('all')}
+          className={`rounded-2xl border bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2 cursor-pointer active:scale-[0.99] transition ${
+            statusFilter === 'all'
+              ? 'border-[#E10600] ring-2 ring-[#E10600]/25 shadow-md'
+              : 'border-zinc-200 hover:border-zinc-400 hover:shadow'
+          }`}
+        >
           <div className="h-12 w-12 rounded-2xl bg-slate-50 border border-zinc-200 text-zinc-900 flex items-center justify-center">
             <Dumbbell className="h-7 w-7 text-[#E10600]" />
           </div>
@@ -243,9 +260,18 @@ export default function MachinesPage({
           <div className="text-[11px] font-mono text-zinc-500">
             {stats.total} equipo(s) en catálogo
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'activa'}
+          onClick={() => handleKpiSelect('activa')}
+          className={`rounded-2xl border bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2 cursor-pointer active:scale-[0.99] transition ${
+            statusFilter === 'activa'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/25 shadow-md'
+              : 'border-emerald-200 hover:border-emerald-400 hover:shadow'
+          }`}
+        >
           <div className="h-12 w-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
             <LifterTrainingIcon className="h-9 w-9" />
           </div>
@@ -258,9 +284,18 @@ export default function MachinesPage({
           <div className="text-[11px] font-mono text-emerald-700">
             {stats.availableUnits} unidades disponibles
           </div>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'falla'}
+          onClick={() => handleKpiSelect('falla')}
+          className={`rounded-2xl border bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2 cursor-pointer active:scale-[0.99] transition ${
+            statusFilter === 'falla'
+              ? 'border-amber-500 ring-2 ring-amber-500/25 shadow-md'
+              : 'border-amber-200 hover:border-amber-400 hover:shadow'
+          }`}
+        >
           <div className="h-12 w-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center">
             <GearAlertIcon className="h-9 w-9" />
           </div>
@@ -273,10 +308,14 @@ export default function MachinesPage({
           <div className="text-[11px] font-mono text-amber-700">
             {stats.maintenanceCount === 0 ? 'Todo operando al 100%' : 'Requieren atención'}
           </div>
-        </div>
+        </button>
       </section>
 
-      <section className="rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+      <section
+        ref={listSectionRef}
+        className="scroll-mt-4 rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
           <div className="relative flex-1 min-w-[180px] max-w-sm">
             <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -322,6 +361,26 @@ export default function MachinesPage({
             );
           })}
         </div>
+        </div>
+
+        {statusFilter !== 'all' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2 text-xs">
+            <span className="font-bold text-zinc-800">
+              Mostrando:{' '}
+              <strong className={statusFilter === 'falla' ? 'text-amber-700' : 'text-emerald-700'}>
+                {statusFilter === 'falla' ? 'Mantenimiento / Falla' : 'Operando / En Uso'}
+              </strong>{' '}
+              ({filteredMachines.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className="font-extrabold text-zinc-700 hover:text-[#E10600] underline underline-offset-2 cursor-pointer"
+            >
+              Ver todas ({sortedMachines.length})
+            </button>
+          </div>
+        )}
       </section>
 
       {groupedSections.length === 0 ? (

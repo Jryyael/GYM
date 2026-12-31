@@ -29,6 +29,7 @@ function generate4DigitPin() {
 export default function CoachesManagerSection({
   gymId = 'default',
   coaches = [],
+  memberRoutines = null,
   theme,
   onSaveCoach,
   onToggleCoachActive,
@@ -238,7 +239,13 @@ export default function CoachesManagerSection({
     }
   };
 
-  const activeCount = (coaches || []).filter(
+  const visibleCoaches = (Array.isArray(coaches) ? coaches : []).filter((c) => {
+    if (!c) return false;
+    const rt = String(c.role_type || 'coach').trim().toLowerCase();
+    return rt === 'coach' || !c.role_type;
+  });
+
+  const activeCount = visibleCoaches.filter(
     (c) => (c.active !== undefined ? Boolean(c.active) : c.is_active !== false)
   ).length;
 
@@ -250,10 +257,11 @@ export default function CoachesManagerSection({
             EQUIPO DE COACHES
           </div>
           <h1 className="text-lg sm:text-xl font-black text-zinc-900 mt-1">
-            Gestión de Coaches ({activeCount} activos / {coaches.length} total)
+            Coaches del Gimnasio ({activeCount} activos / {visibleCoaches.length} total)
           </h1>
           <p className="text-xs text-zinc-600">
-            Control de entrenadores, recepción y personal en turno.
+            Entrenadores y rutinas vinculadas. Los permisos de Caja y Recepción se gestionan aparte en{' '}
+            <strong className="text-zinc-800">Ajustes &gt; Personal y Roles</strong>.
           </p>
         </div>
 
@@ -418,48 +426,8 @@ export default function CoachesManagerSection({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">
-                Rol del personal
-              </label>
-              <select
-                value={roleType}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const next =
-                    val === 'admin' ? 'admin' : val === 'receptionist' ? 'receptionist' : 'coach';
-                  setRoleType(next);
-                  if (next === 'receptionist' || next === 'admin') setCanSellPos(true);
-                  if (next === 'admin') setCanManageStock(true);
-                }}
-                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-              >
-                <option value="coach">Coach</option>
-                <option value="receptionist">Recepcionista</option>
-                <option value="admin">Admin</option>
-              </select>
-            </div>
-
-            <label className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-800 cursor-pointer">
-              <span>Permitir cobrar / vender en Caja</span>
-              <input
-                type="checkbox"
-                checked={canSellPos}
-                onChange={(e) => setCanSellPos(e.target.checked)}
-                className="h-4 w-4 accent-[#E10600]"
-              />
-            </label>
-
-            <label className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-800 cursor-pointer">
-              <span>Permitir gestionar inventario</span>
-              <input
-                type="checkbox"
-                checked={canManageStock}
-                onChange={(e) => setCanManageStock(e.target.checked)}
-                className="h-4 w-4 accent-[#E10600]"
-              />
-            </label>
+          <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-[11px] font-semibold text-zinc-600">
+            Los accesos de Caja, POS e Inventario se administran desde <strong className="text-zinc-900">Ajustes &gt; Personal y Roles</strong>.
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
@@ -485,7 +453,7 @@ export default function CoachesManagerSection({
         </form>
       )}
 
-      {coaches.length === 0 ? (
+      {visibleCoaches.length === 0 ? (
         <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-8 text-center text-sm text-zinc-600">
           No hay coaches registrados aún. Usa &ldquo;Agregar Coach&rdquo; para dar de alta al primero.
         </div>
@@ -502,10 +470,30 @@ export default function CoachesManagerSection({
               if (f) handleAdminCoachAvatarPick(f);
             }}
           />
-          {coaches.map((c) => {
+          {visibleCoaches.map((c) => {
             const isActive = c.active !== undefined ? Boolean(c.active) : c.is_active !== false;
             const busy = togglingId === c.id;
             const uploadingAvatar = uploadingAvatarCoachId === c.id;
+            const rawPhoneDigits = String(c.phone || '').replace(/\D/g, '');
+            const hasValidPhone = Boolean(rawPhoneDigits) && !/^0+$/.test(rawPhoneDigits);
+            const hasSavedPin =
+              Boolean(c.has_pin) ||
+              Boolean(c.pin_hash) ||
+              String(c.pin || '').replace(/\D/g, '').length >= 4;
+            const hasRoutinesPool = Array.isArray(memberRoutines);
+            const cId = String(c.id || '').trim();
+            const cNameNorm = String(c.name || '').trim().toLowerCase();
+            const linkedRoutinesCount = hasRoutinesPool
+              ? memberRoutines.filter((r) => {
+                  if (!r) return false;
+                  const rCoachId = String(r.coach_id || '').trim();
+                  if (rCoachId && cId && rCoachId === cId) return true;
+                  const rCoachName = String(r.coach_name || r.assigned_by_name || '')
+                    .trim()
+                    .toLowerCase();
+                  return Boolean(!rCoachId && cNameNorm && rCoachName && rCoachName === cNameNorm);
+                }).length
+              : 0;
             return (
               <div
                 key={c.id}
@@ -590,14 +578,38 @@ export default function CoachesManagerSection({
                 </div>
 
                 <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-zinc-800">
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      hasValidPhone
+                        ? 'font-mono font-semibold text-zinc-800'
+                        : 'text-zinc-400 italic font-medium'
+                    }`}
+                  >
                     <Phone className="h-3.5 w-3.5 text-zinc-400" />
-                    {c.phone || 'Sin teléfono'}
+                    {hasValidPhone ? c.phone : 'Sin teléfono'}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-slate-50 px-2 py-0.5 font-mono font-extrabold text-zinc-900">
-                    <KeyRound className="h-3 w-3 text-zinc-500" />
-                    PIN {c.pin || '----'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {hasRoutinesPool && (
+                      <span
+                        title="Rutinas vinculadas a este coach"
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-zinc-700"
+                      >
+                        <Dumbbell className="h-3 w-3 text-[#E10600]" />
+                        {linkedRoutinesCount} {linkedRoutinesCount === 1 ? 'rutina' : 'rutinas'}
+                      </span>
+                    )}
+                    {hasSavedPin ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-emerald-700">
+                        <KeyRound className="h-3 w-3 text-emerald-600" />
+                        PIN activo ••••
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                        <KeyRound className="h-3 w-3 text-amber-600" />
+                        Sin PIN
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">

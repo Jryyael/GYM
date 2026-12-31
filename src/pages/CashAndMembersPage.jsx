@@ -53,6 +53,7 @@ import {
   enrichMember,
   getMexicoDateString,
   getMexicoDateTimeParts,
+  getPlanDisciplineLabel,
   normalizeMembershipPlans,
   normalizeText,
   resolveAdminMemberCardStatus,
@@ -100,6 +101,33 @@ function urgencyLabel(member) {
   return `Faltan ${member.diasRestantes}d`;
 }
 
+function formatShortSpanishDate(isoDateStr) {
+  const clean = String(isoDateStr || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return '';
+  try {
+    const formatted = new Date(`${clean}T12:00:00`).toLocaleDateString('es-MX', {
+      day: 'numeric',
+      month: 'short',
+    });
+    return formatted.replace(/\.$/, '').trim();
+  } catch {
+    return clean;
+  }
+}
+
+function formatPendingPaymentBadge(dateStr, diffDays, isOverdue) {
+  const shortDate = formatShortSpanishDate(dateStr);
+  if (isOverdue) {
+    const absDays = Math.abs(Number(diffDays) || 0);
+    if (absDays <= 1) return 'Venció ayer';
+    return `Venció hace ${absDays} días`;
+  }
+  const d = Number(diffDays) || 0;
+  if (d <= 0) return 'Vence hoy';
+  if (d === 1) return 'Vence mañana';
+  return shortDate ? `Vence ${shortDate}` : `Vence en ${d} días`;
+}
+
 function resolveDynamicMexicoShift(now = new Date()) {
   const { hora } = getMexicoDateTimeParts(now);
   const hh = Number(String(hora || '12:00').split(':')[0]);
@@ -115,6 +143,7 @@ export default function CashAndMembersPage({
   sectionView = 'membresias', // 'membresias' | 'cash'
   members = [],
   machines = [],
+  generalTemplates = [],
   products = [],
   timeSlot = 'pico',
   renewals = [],
@@ -156,6 +185,7 @@ export default function CashAndMembersPage({
   onCancelPosSale,
   onGoToPhysicalCount,
   onQuickCheckIn,
+  onSimulateExit,
   onGoToCash,
   onQuickOpenDoor,
   onGoToPos,
@@ -1197,7 +1227,7 @@ export default function CashAndMembersPage({
 
   return (
     <div className="w-full max-w-full overflow-x-clip space-y-4 text-zinc-900">
-      {/* Cabecera Limpia de Mostrador (3 Botones Grandes de Acción Inmediata) */}
+      {/* Cabecera Limpia de Mostrador (4 Botones Principales) */}
       {sectionView === 'membresias' && (
         <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1212,17 +1242,6 @@ export default function CashAndMembersPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {typeof onOpenSecondMonitor === 'function' && (
-                <button
-                  type="button"
-                  onClick={() => onOpenSecondMonitor()}
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
-                >
-                  <Monitor className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
-                  <span>Abrir 2do Monitor</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setShowGymQrModal(true)}
@@ -1234,35 +1253,45 @@ export default function CashAndMembersPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
               type="button"
               onClick={() => {
                 setEditingMember(null);
                 setShowMemberModal(true);
               }}
-              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary,#E10600)] px-4 py-2 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[42px] w-full flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary,#E10600)] px-3.5 py-2 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 active:scale-[0.99] transition cursor-pointer"
             >
               <UserPlus className="h-4 w-4 shrink-0" />
-              <span>Nuevo Socio (Alta Rápida)</span>
+              <span>Nuevo Socio</span>
             </button>
 
             <button
               type="button"
               onClick={() => onGoToCash?.()}
-              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2 text-xs sm:text-sm font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[42px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs sm:text-sm font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
             >
               <DollarSign className="h-4 w-4 text-zinc-300 shrink-0" />
-              <span>Cobrar Membresía / Producto</span>
+              <span>Cobrar</span>
             </button>
 
             <button
               type="button"
               onClick={() => onQuickOpenDoor?.()}
-              className="min-h-[38px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[42px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
             >
               <DoorOpen className="h-4 w-4 text-zinc-700 shrink-0" />
-              <span>Abrir Torniquete (Paso Manual)</span>
+              <span>Abrir Puerta</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={typeof onOpenSecondMonitor !== 'function'}
+              onClick={() => onOpenSecondMonitor?.()}
+              className="min-h-[42px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] disabled:opacity-45 transition cursor-pointer"
+            >
+              <Monitor className="h-4 w-4 text-[#E10600] shrink-0" />
+              <span>2do Monitor</span>
             </button>
           </div>
         </section>
@@ -2095,11 +2124,11 @@ export default function CashAndMembersPage({
                                   e.stopPropagation();
                                   handleQuickCheckInClick(m.id);
                                 }}
-                                title="Registrar entrada / Check-in rápido"
+                                title="Dar entrada manual y abrir puerta"
                                 className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 <UserCheck className="h-3.5 w-3.5 text-zinc-700" />
-                                <span>{checkingInMemberId === m.id ? 'Registrando...' : 'Check-in'}</span>
+                                <span>{checkingInMemberId === m.id ? 'Registrando...' : 'Dar entrada'}</span>
                               </button>
                             )}
                             <button
@@ -2135,7 +2164,8 @@ export default function CashAndMembersPage({
                                         : 'border-zinc-300 bg-white text-zinc-700 hover:text-zinc-900'
                                     }`}
                                   >
-                                    {plan.name} · {plan.duration_days}d ({formatMXN(plan.price)})
+                                    {plan.name} · {getPlanDisciplineLabel(plan.discipline, plan.name)} ·{' '}
+                                    {plan.duration_days}d ({formatMXN(plan.price)})
                                   </button>
                                 ))}
                               </div>
@@ -2243,17 +2273,35 @@ export default function CashAndMembersPage({
                   Vencimientos y Puerta en Vivo
                 </h2>
               </div>
-              <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 text-right shrink-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-600">
-                  Aforo actual
+              <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 flex items-center gap-2.5 shrink-0">
+                <div className="text-right">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                    Aforo actual
+                  </div>
+                  <div className="font-mono text-sm font-black text-zinc-900">
+                    {liveOccupancy ?? 0} <span className="text-zinc-500 font-bold">/ {canonicalMaxCapacity}</span>
+                  </div>
                 </div>
-                <div className="font-mono text-sm font-black text-zinc-900">
-                  {liveOccupancy ?? 0} <span className="text-zinc-500 font-bold">/ {canonicalMaxCapacity}</span>
-                </div>
+                {typeof onSimulateExit === 'function' && (
+                  <button
+                    type="button"
+                    disabled={(liveOccupancy ?? 0) <= 0}
+                    onClick={() =>
+                      onSimulateExit({
+                        modeOverride: 'boton',
+                        method: 'Salida manual (-1) recepción',
+                      })
+                    }
+                    title="Registrar salida manual (-1)"
+                    className="rounded-lg border border-zinc-300 bg-white px-2 py-1 text-[11px] font-black text-zinc-700 hover:border-zinc-950 hover:text-zinc-950 disabled:opacity-40 cursor-pointer"
+                  >
+                    -1
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Bloque 1: Radar de Cobranza (Por vencer ≤3d / Recién vencidos ≤15d) */}
+            {/* Bloque 1: Pagos pendientes (Vencen pronto / Ya vencidos) */}
             {(() => {
               const radarList =
                 collectionRadarTab === 'overdue' ? radarOverdueMembers : radarExpiringMembers;
@@ -2261,7 +2309,7 @@ export default function CashAndMembersPage({
                 <div className="space-y-2.5">
                   <div className="space-y-2">
                     <span className="block text-xs font-extrabold uppercase tracking-wider text-zinc-700">
-                      Radar de Cobranza
+                      Pagos pendientes
                     </span>
                     <div className="grid grid-cols-2 gap-1.5 w-full rounded-xl border border-zinc-200 bg-slate-100 p-1">
                       <button
@@ -2273,7 +2321,7 @@ export default function CashAndMembersPage({
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
-                        <span className="truncate">Por vencer (≤3d)</span>
+                        <span className="truncate">Vencen pronto</span>
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
                             collectionRadarTab === 'expiring'
@@ -2293,7 +2341,7 @@ export default function CashAndMembersPage({
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
-                        <span className="truncate">Vencidos (≤15d)</span>
+                        <span className="truncate">Ya vencidos</span>
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
                             collectionRadarTab === 'overdue'
@@ -2310,8 +2358,8 @@ export default function CashAndMembersPage({
                   {radarList.length === 0 ? (
                     <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-zinc-500">
                       {collectionRadarTab === 'overdue'
-                        ? 'Sin socios vencidos en los últimos 15 días.'
-                        : 'Ningún socio vence en los próximos 3 días.'}
+                        ? 'Sin socios vencidos recientemente.'
+                        : 'Ningún socio vence en los próximos días.'}
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
@@ -2326,13 +2374,17 @@ export default function CashAndMembersPage({
                           m.fechaVencimiento || m.expiry_date,
                           todayMX
                         );
-                        const safeDiff = exactRadarDiff !== null ? exactRadarDiff : Number(m.diasRestantes) || 0;
-                        const badgeText =
-                          collectionRadarTab === 'overdue'
-                            ? `Venció hace ${Math.abs(safeDiff)}d`
-                            : safeDiff === 0
-                            ? 'Vence hoy'
-                            : `Por vencer · ${safeDiff}d`;
+                        const safeDiff =
+                          exactRadarDiff !== null ? exactRadarDiff : Number(m.diasRestantes) || 0;
+                        const isOverdueRow = collectionRadarTab === 'overdue';
+                        const badgeText = formatPendingPaymentBadge(
+                          m.fechaVencimiento || m.expiry_date,
+                          safeDiff,
+                          isOverdueRow
+                        );
+                        const shortCalendar = formatShortSpanishDate(
+                          m.fechaVencimiento || m.expiry_date
+                        );
                         const radarMeta = [
                           m.plan || m.tarifaHabitual || m.tipoPlan,
                           m.telefono || m.phone,
@@ -2342,34 +2394,34 @@ export default function CashAndMembersPage({
                         return (
                           <div
                             key={`radar-${collectionRadarTab}-${m.id}`}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2.5"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2.5"
                           >
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-xs sm:text-sm font-black text-zinc-900 truncate">
-                                  {m.nombre}
-                                </span>
-                                {radarMeta && (
-                                  <span className="text-[11px] font-semibold text-zinc-500 truncate">
-                                    · {radarMeta}
-                                  </span>
-                                )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="text-xs sm:text-sm font-black text-zinc-900 leading-snug break-words">
+                                {m.nombre}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              {radarMeta && (
+                                <div className="text-[11px] font-medium text-zinc-500 break-words">
+                                  {radarMeta}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
-                                    collectionRadarTab === 'overdue'
+                                    isOverdueRow
                                       ? 'bg-red-100 text-red-700'
-                                      : Number(m.diasRestantes) === 0
+                                      : safeDiff === 0
                                       ? 'bg-red-100 text-[#E10600]'
                                       : 'bg-amber-100 text-amber-800'
                                   }`}
                                 >
                                   {badgeText}
                                 </span>
-                                <span className="text-[11px] font-mono text-zinc-500">
-                                  {m.fechaVencimiento || ''}
-                                </span>
+                                {shortCalendar && (
+                                  <span className="text-[11px] font-medium text-zinc-500">
+                                    · {shortCalendar}
+                                  </span>
+                                )}
                                 {sentToday && (
                                   <span className="rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
                                     Enviado hoy ✓
@@ -2377,7 +2429,7 @@ export default function CashAndMembersPage({
                                 )}
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                               {waUrl ? (
                                 <a
                                   href={waUrl}
@@ -2907,6 +2959,7 @@ export default function CashAndMembersPage({
           renewals={renewals}
           accessLogs={accessLogs}
           machines={machines}
+          generalTemplates={generalTemplates}
           timeSlot={timeSlot}
           gymConfig={gymConfig}
           existingMembers={members}
@@ -2946,6 +2999,7 @@ export default function CashAndMembersPage({
           gymConfig={gymConfig}
           usbReader={gymConfig?.usbReader}
           existingMembers={members}
+          generalTemplates={generalTemplates}
           theme={theme}
           isAdmin={isAdmin}
           onProbeUsb={onProbeUsb}

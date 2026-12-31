@@ -1027,15 +1027,24 @@ export default function SimpleRoutineBuilderModal({
                               </div>
                               <div className="text-[11px] text-zinc-400 bh-tabular">
                                 {row.series} × {row.reps}
-                                {row.techNote ? ` · ${row.techNote}` : ''}
                               </div>
+                              {row.techNote && (
+                                <div className="rounded-lg border border-sky-400/25 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-200 mt-1">
+                                  <span className="font-bold uppercase text-sky-300">Nota técnica: </span>
+                                  <span>{row.techNote}</span>
+                                </div>
+                              )}
                             </div>
                           </label>
                         </div>
 
-                        {row.included && isAmb && Array.isArray(row.suggestions) && (
-                          <div className="flex flex-wrap gap-1.5 pl-6">
-                            {row.suggestions.slice(0, 4).map((sug) => (
+                        {row.included &&
+                          row.choiceMode !== 'custom' &&
+                          (isAmb || row.status !== 'exact') &&
+                          Array.isArray(row.suggestions) &&
+                          row.suggestions.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                            {(row.topSuggestions || row.suggestions).slice(0, 3).map((sug) => (
                               <button
                                 key={sug.id || sug.name}
                                 type="button"
@@ -1045,7 +1054,11 @@ export default function SimpleRoutineBuilderModal({
                                     selectedChoice: sug,
                                   })
                                 }
-                                className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                                  row.selectedChoice?.name === sug.name
+                                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                                    : 'border-white/15 bg-white/[0.06] hover:bg-white/[0.14] text-white'
+                                }`}
                               >
                                 {sug.name}
                               </button>

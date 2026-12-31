@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { motion } from 'framer-motion';
 
 const SIZE_CLASSES = {
   sm: 'w-7 h-7',
@@ -95,21 +96,45 @@ export default function RankEmblemSVG({
   const gradCore = `bh-rank-core-${uid}`;
 
   return (
-    <div
+    <motion.div
+      animate={animated ? { y: [0, -5, 0] } : undefined}
+      transition={
+        animated
+          ? { duration: 3.4, repeat: Infinity, ease: 'easeInOut' }
+          : undefined
+      }
       className={`relative inline-flex items-center justify-center shrink-0 select-none ${sizeCls} ${className}`}
       aria-hidden="true"
     >
       {animated && (
-        <span
-          className="pointer-events-none absolute -inset-1 rounded-full blur-md bh-pulse-glow-soft"
+        <motion.span
+          animate={{ scale: [0.95, 1.15, 0.95], opacity: [0.45, 0.85, 0.45] }}
+          transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute -inset-1.5 rounded-full blur-md"
           style={{ backgroundColor: spec.glow }}
         />
+      )}
+
+      {animated && (
+        <span className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-full">
+          <motion.span
+            aria-hidden="true"
+            animate={{ x: ['-140%', '160%'] }}
+            transition={{
+              duration: 2.6,
+              repeat: Infinity,
+              repeatDelay: 2.2,
+              ease: 'easeInOut',
+            }}
+            className="block h-full w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/35 to-transparent"
+          />
+        </span>
       )}
 
       <svg
         viewBox="0 0 64 64"
         className="relative z-10 w-full h-full overflow-visible"
-        style={animated ? { filter: `drop-shadow(0 0 8px ${spec.glow})` } : undefined}
+        style={animated ? { filter: `drop-shadow(0 0 10px ${spec.glow})` } : undefined}
       >
         <defs>
           <linearGradient id={gradStroke} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -335,6 +360,6 @@ export default function RankEmblemSVG({
           </g>
         )}
       </svg>
-    </div>
+    </motion.div>
   );
 }

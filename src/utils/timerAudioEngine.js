@@ -1,27 +1,28 @@
 // Motor Web Audio API ligero (sin MP3 externos, no pausa Spotify en iOS cuando solo se usan osciladores)
 
 export const PRO_TIMER_SOUNDS = [
-  { id: 'bell', label: 'Campana suave', hint: 'Campana limpia de gym', icon: '🔔' },
-  { id: 'beep', label: 'Pitido digital', hint: 'Pitido técnico preciso', icon: '🔊' },
-  { id: 'chime', label: 'Acorde Zen', hint: 'Tono cálido armónico', icon: '✨' },
-  { id: 'pulse', label: 'Pulso rítmico', hint: 'Doble pulso enérgico', icon: '⚡' },
-  { id: 'silent', label: 'Silencio (solo visual)', hint: 'Sin audio', icon: '🔕' },
+  { id: 'arpeggio', label: 'Arpegio', hint: 'Acorde ascendente cristalino', iconId: 'sparkles' },
+  { id: 'bell', label: 'Campana suave', hint: 'Campana limpia de gym', iconId: 'bell' },
+  { id: 'pulse', label: 'Pulso rítmico', hint: 'Doble pulso enérgico', iconId: 'zap' },
+  { id: 'beep', label: 'Pitido digital', hint: 'Pitido técnico preciso', iconId: 'volume2' },
+  { id: 'silent', label: 'Silencio (solo visual)', hint: 'Sin audio', iconId: 'volumeX' },
 ];
 
 export const TIMER_TONES = [
-  { id: 'bell', label: 'Campana suave', icon: '🔔' },
-  { id: 'beep', label: 'Pitido digital', icon: '🔊' },
-  { id: 'chime', label: 'Acorde Zen', icon: '✨' },
-  { id: 'pulse', label: 'Pulso rítmico', icon: '⚡' },
-  { id: 'silent', label: 'Silencio (solo visual)', icon: '🔕' },
+  { id: 'arpeggio', label: 'Arpegio', iconId: 'sparkles' },
+  { id: 'bell', label: 'Campana suave', iconId: 'bell' },
+  { id: 'pulse', label: 'Pulso rítmico', iconId: 'zap' },
+  { id: 'beep', label: 'Pitido digital', iconId: 'volume2' },
+  { id: 'silent', label: 'Silencio (solo visual)', iconId: 'volumeX' },
   // Compatibilidad con IDs anteriores
-  { id: 'pitido_pro', label: 'Pitido digital', icon: '🔊', hidden: true },
-  { id: 'pulso_radial', label: 'Pulso rítmico', icon: '⚡', hidden: true },
-  { id: 'alarma_gym', label: 'Pitido digital', icon: '🔊', hidden: true },
-  { id: 'campana_ring', label: 'Campana suave', icon: '🔔', hidden: true },
-  { id: 'silbato_coach', label: 'Campana suave', icon: '🔔', hidden: true },
-  { id: 'suave_zen', label: 'Acorde Zen', icon: '✨', hidden: true },
-  { id: 'silencio', label: 'Silencio (solo visual)', icon: '🔕', hidden: true },
+  { id: 'chime', label: 'Arpegio', iconId: 'sparkles', hidden: true },
+  { id: 'pitido_pro', label: 'Pitido digital', iconId: 'volume2', hidden: true },
+  { id: 'pulso_radial', label: 'Pulso rítmico', iconId: 'zap', hidden: true },
+  { id: 'alarma_gym', label: 'Pitido digital', iconId: 'volume2', hidden: true },
+  { id: 'campana_ring', label: 'Campana suave', iconId: 'bell', hidden: true },
+  { id: 'silbato_coach', label: 'Campana suave', iconId: 'bell', hidden: true },
+  { id: 'suave_zen', label: 'Arpegio', iconId: 'sparkles', hidden: true },
+  { id: 'silencio', label: 'Silencio (solo visual)', iconId: 'volumeX', hidden: true },
 ];
 
 export const DEFAULT_SAVED_TIMERS = [
@@ -32,9 +33,9 @@ export const DEFAULT_SAVED_TIMERS = [
 
 export function normalizeTimerSoundId(rawSoundId = 'bell') {
   const s = String(rawSoundId || 'bell').trim().toLowerCase();
+  if (s === 'arpeggio' || s === 'arpegio' || s === 'chime' || s === 'suave_zen') return 'arpeggio';
   if (s === 'bell' || s === 'campana_ring' || s === 'silbato_coach') return 'bell';
   if (s === 'beep' || s === 'pitido_pro' || s === 'alarma_gym') return 'beep';
-  if (s === 'chime' || s === 'suave_zen') return 'chime';
   if (s === 'pulse' || s === 'pulso_radial') return 'pulse';
   if (s === 'silent' || s === 'silencio') return 'silent';
   return 'bell';
@@ -102,6 +103,12 @@ export function playTimerTone(toneId = 'bell') {
     const now = ctx.currentTime + 0.01;
 
     switch (normalized) {
+      case 'arpeggio':
+        playOscBurst(ctx, now, { freq: 523.25, dur: 0.14, type: 'sine', vol: 0.15 });
+        playOscBurst(ctx, now + 0.08, { freq: 659.25, dur: 0.16, type: 'sine', vol: 0.16 });
+        playOscBurst(ctx, now + 0.16, { freq: 783.99, dur: 0.2, type: 'sine', vol: 0.17 });
+        playOscBurst(ctx, now + 0.24, { freq: 1046.5, dur: 0.34, type: 'sine', vol: 0.18 });
+        break;
       case 'beep':
         playOscBurst(ctx, now, { freq: 987.77, dur: 0.12, type: 'triangle', vol: 0.2 });
         playOscBurst(ctx, now + 0.16, { freq: 987.77, dur: 0.12, type: 'triangle', vol: 0.2 });
@@ -112,11 +119,6 @@ export function playTimerTone(toneId = 'bell') {
         playOscBurst(ctx, now + 0.14, { freq: 783.99, dur: 0.11, type: 'sine', vol: 0.22 });
         playOscBurst(ctx, now + 0.28, { freq: 1046.5, dur: 0.18, type: 'sine', vol: 0.24 });
         break;
-      case 'chime':
-        playOscBurst(ctx, now, { freq: 523.25, dur: 0.34, type: 'sine', vol: 0.14 });
-        playOscBurst(ctx, now + 0.08, { freq: 659.25, dur: 0.38, type: 'sine', vol: 0.14 });
-        playOscBurst(ctx, now + 0.16, { freq: 783.99, dur: 0.48, type: 'sine', vol: 0.15 });
-        break;
       case 'bell':
       default:
         playOscBurst(ctx, now, { freq: 1046.5, endFreq: 987.77, dur: 0.46, type: 'sine', vol: 0.2 });
@@ -126,6 +128,51 @@ export function playTimerTone(toneId = 'bell') {
     }
   } catch {
     // ignore Web Audio failure safely
+  }
+}
+
+let lastWheelTickTs = 0;
+
+export function playWheelTickSound() {
+  try {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - lastWheelTickTs < 24) return;
+    lastWheelTickTs = nowMs;
+
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const startAt = ctx.currentTime;
+    const sampleCount = Math.max(64, Math.round(ctx.sampleRate * 0.008));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      const env = Math.pow(1 - i / sampleCount, 2.2);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1950, startAt);
+    filter.Q.setValueAtTime(4.2, startAt);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.09, startAt);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.008);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(startAt);
+    source.stop(startAt + 0.009);
+  } catch {
+    // ignore wheel tick failure safely
   }
 }
 

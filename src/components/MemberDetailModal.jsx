@@ -27,8 +27,16 @@ import {
   buildMonthlyRoutinePdfData,
   buildMonthlyRoutineTextWhatsApp,
 } from '../utils/routinePdf';
-import { normalizeMembershipPlans } from '../utils/memberEnrich';
+import {
+  getPlanDisciplineLabel,
+  normalizeMembershipPlans,
+} from '../utils/memberEnrich';
 import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
+import { normalizeCloudGoalFields } from '../services/syncEngine';
+import {
+  filterGeneralTemplatesByGender,
+  routineGoalToMemberGoal,
+} from '../utils/workoutEngine';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import SafeImage from './SafeImage';
 
@@ -64,6 +72,7 @@ export default function MemberDetailModal({
   renewals,
   accessLogs = [],
   machines = [],
+  generalTemplates = [],
   timeSlot = 'pico',
   gymConfig,
   existingMembers = [],
@@ -80,6 +89,23 @@ export default function MemberDetailModal({
 }) {
   const [objetivo, setObjetivo] = useState(() => normalizeMemberDetailGoal(member?.objetivo));
   const [sexo, setSexo] = useState(member?.sexo === 'mujer' ? 'mujer' : 'hombre');
+  const [assignedTemplateId, setAssignedTemplateId] = useState(() =>
+    String(member?.routine?.assignedTemplateId || '').trim()
+  );
+  const filteredGeneralTemplates = useMemo(
+    () => filterGeneralTemplatesByGender(generalTemplates, sexo),
+    [generalTemplates, sexo]
+  );
+
+  useEffect(() => {
+    if (!assignedTemplateId) return;
+    const stillCompatible = filteredGeneralTemplates.some(
+      (t) => String(t?.id || '') === String(assignedTemplateId)
+    );
+    if (!stillCompatible) {
+      setAssignedTemplateId('');
+    }
+  }, [filteredGeneralTemplates, assignedTemplateId]);
   const [tarifaHabitual, setTarifaHabitual] = useState(
     member?.tarifaHabitual || 'Mensualidad'
   );
@@ -212,9 +238,10 @@ export default function MemberDetailModal({
   const prices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
   const rutinasAgrupadas = member.rutinasAgrupadas || [];
   const baselineGoal = normalizeMemberDetailGoal(member.objetivo);
-  const goalSelectOptions = GOALS.includes(objetivo) ? GOALS : [objetivo, ...GOALS];
+  const baselineTemplateId = String(member?.routine?.assignedTemplateId || '').trim();
   const hasChanges =
     objetivo !== baselineGoal ||
+    assignedTemplateId !== baselineTemplateId ||
     tarifaHabitual !== member.tarifaHabitual ||
     sexo !== (member.sexo === 'mujer' ? 'mujer' : 'hombre') ||
     notasRecomendacion.trim() !== String(member.notasRecomendacion || '').trim();
@@ -228,6 +255,8 @@ export default function MemberDetailModal({
         nombre: member.nombre,
         sexo,
         objetivo,
+        assignedTemplateId: assignedTemplateId || null,
+        ...normalizeCloudGoalFields(undefined, undefined, objetivo),
         tarifaHabitual,
         notasRecomendacion: notasRecomendacion.trim(),
       });
@@ -486,7 +515,7 @@ export default function MemberDetailModal({
                 >
                   {normalizeMembershipPlans(gymConfig?.membershipPlans, prices).map((pl) => (
                     <option key={pl.id || pl.name} value={pl.name}>
-                      {pl.name} · {pl.duration_days}d ({formatMXN(pl.price)})
+                      {pl.name} · {getPlanDisciplineLabel(pl.discipline, pl.name)} · {pl.duration_days}d ({formatMXN(pl.price)})
                     </option>
                   ))}
                 </select>
@@ -494,19 +523,46 @@ export default function MemberDetailModal({
 
               <div>
                 <label className="block text-xs font-semibold text-neutral-600 mb-1.5">
-                  Rutina / Objetivo
+                  Rutina asignada
                 </label>
                 <select
-                  value={objetivo}
-                  onChange={(e) => setObjetivo(e.target.value)}
+                  value={assignedTemplateId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setAssignedTemplateId(nextId);
+                    if (nextId) {
+                      const picked = filteredGeneralTemplates.find(
+                        (t) => String(t?.id || '') === String(nextId)
+                      );
+                      if (picked) {
+                        setObjetivo(routineGoalToMemberGoal(picked.goal));
+                      }
+                    }
+                  }}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
                 >
-                  {goalSelectOptions.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
+                  <option value="">Automática por sexo</option>
+                  {filteredGeneralTemplates.map((tpl) => {
+                    const tplDays = Array.isArray(tpl.days)
+                      ? tpl.days
+                      : Array.isArray(tpl.days_config)
+                      ? tpl.days_config
+                      : [];
+                    const cleanTitle = String(tpl.title || tpl.methodology || 'Plantilla')
+                      .replace(/\s*\(\d+\s*d[ií]as?\)\s*$/i, '')
+                      .trim();
+                    return (
+                      <option key={tpl.id} value={tpl.id}>
+                        {cleanTitle} ({tplDays.length}d)
+                      </option>
+                    );
+                  })}
                 </select>
+                {assignedTemplateId && (
+                  <p className="mt-1 text-[11px] text-neutral-500">
+                    Objetivo heredado: {objetivo}
+                  </p>
+                )}
               </div>
             </div>
 

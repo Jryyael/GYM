@@ -25,6 +25,8 @@ export const MOTION_ARCHETYPES = [
   { id: 'hip_adduction', label: 'Aducción en máquina sentado', defaultTempo: 'Cierra hacia adentro · Aprieta al juntar', defaultZone: 'Aductores', cameraView: 'front' },
   { id: 'calf_raise', label: 'Pantorrilla parado en máquina / escalón', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
   { id: 'seated_calf_raise', label: 'Pantorrilla sentado (Costurera)', defaultTempo: 'Sube 1s · Pausa 2s', defaultZone: 'Pantorrilla', cameraView: 'side' },
+  { id: 'shrug', label: 'Encogimiento de trapecio', defaultTempo: 'Sube 1s · Pausa 1s', defaultZone: 'Trapecio', cameraView: 'front' },
+  { id: 'cardio', label: 'Cardio / Acondicionamiento', defaultTempo: 'Ritmo continuo · Constante', defaultZone: 'Cardio', cameraView: 'side' },
   { id: 'core_crunch', label: 'Abdomen / Plancha / Core', defaultTempo: 'Contrae 1s · Controla 2s', defaultZone: 'Abdomen', cameraView: 'side' },
 ];
 
@@ -129,6 +131,8 @@ function resolveEquipmentProp(exerciseObj, normalizedEquip, normalizedName) {
 
 function resolveActiveZoneLabel(normalizedMuscle, archetypeMeta) {
   if (/aductor/.test(normalizedMuscle)) return 'Aductores';
+  if (/trapecio/.test(normalizedMuscle)) return 'Trapecio';
+  if (/cardio|acondicionamiento|metabolico/.test(normalizedMuscle)) return 'Cardio';
   if (/femoral|isquio|hamstring/.test(normalizedMuscle)) return 'Femoral';
   if (/gluteo|glute|cadera/.test(normalizedMuscle)) return 'Glúteos';
   if (/cuadricep|quad/.test(normalizedMuscle)) return 'Cuádriceps';
@@ -143,7 +147,52 @@ function resolveActiveZoneLabel(normalizedMuscle, archetypeMeta) {
   return archetypeMeta.defaultZone || 'General';
 }
 
-function detectArchetypeId(nName, nMuscle) {
+function detectArchetypeId(nName, nMuscle, nPattern = '') {
+  // 1. Precedencia estricta por movement_pattern (independiente de UUIDs o códigos legados)
+  if (nPattern) {
+    if (
+      nPattern === 'aduccion_cadera' ||
+      (/hip_adduction|aducc?ion|aductor/.test(nPattern) && !/abduct/.test(nPattern))
+    ) {
+      return 'hip_adduction';
+    }
+    if (nPattern === 'abduccion' || /hip_abduction|abducc?ion|abductor/.test(nPattern)) {
+      return 'hip_abduction';
+    }
+    if (/shrug|encogimiento|trapecio/.test(nPattern)) return 'shrug';
+    if (/cardio|acondicionamiento|cycling|running/.test(nPattern)) return 'cardio';
+  }
+
+  // 2. Separación estricta Abductor vs Aductor por nombre / muscle_group antes de cualquier otro fallback
+  const hasAdductorName = /\b(aductor(?:es)?|aduccion|hip adduction)\b/.test(nName);
+  const hasAbductorName = /\b(abductor(?:es)?|abduccion|hip abduction)\b/.test(nName);
+  const isAdductorMuscle = /\baductor(?:es)?\b|\baduccion\b/.test(nMuscle);
+
+  if (!/tricep/.test(`${nName} ${nMuscle}`)) {
+    if ((hasAdductorName && !hasAbductorName) || (isAdductorMuscle && !hasAbductorName)) {
+      return 'hip_adduction';
+    }
+    if (hasAbductorName) {
+      return 'hip_abduction';
+    }
+  }
+
+  // 3. Cardio / Acondicionamiento y Trapecio (encogimientos) antes del resto para no caer a sentadilla
+  if (
+    /\b(cardio|acondicionamiento|caminadora|bicicleta|bici\s*estatica|eliptica|escaladora|remo\s*cardio|burpees?|saltar\s*cuerda|salto\s*de\s*cuerda|jumping\s*jacks?|trote)\b/.test(
+      nName
+    ) ||
+    /\b(cardio|acondicionamiento)\b/.test(nMuscle)
+  ) {
+    return 'cardio';
+  }
+  if (
+    (/\b(encogimientos?|shrugs?)\b/.test(nName) && !/\b(cuerda|polea|maquina|abdom|core)\b/.test(nName)) ||
+    /\btrapecio\b/.test(`${nName} ${nMuscle}`)
+  ) {
+    return 'shrug';
+  }
+
   // 1. Pantorrilla primero (sentado/costurera vs parado)
   if (/\b(pantorrillas?|gemelos?|soleo|costurera|calves|calf|talon|talones)\b/.test(nName)) {
     if (/\b(sentado|costurera|seated)\b/.test(nName)) {
@@ -247,6 +296,8 @@ function detectArchetypeId(nName, nMuscle) {
 
   // Fallbacks por grupo muscular y patrón biomecánico limpio
   if (/aductor/.test(nMuscle)) return 'hip_adduction';
+  if (/trapecio/.test(nMuscle)) return 'shrug';
+  if (/cardio|acondicionamiento/.test(nMuscle)) return 'cardio';
   if (/femoral|isquio|hamstring/.test(nMuscle)) {
     if (/\b(parado|de pie|standing)\b/.test(nName)) return 'standing_leg_curl';
     if (/\b(sentado|seated)\b/.test(nName)) return 'seated_leg_curl';
@@ -287,9 +338,11 @@ const ARCHETYPE_EXECUTION_CUE = {
   seated_leg_curl: 'Flexiona atrás · Controla subida',
   standing_leg_curl: 'Rodilla fija · Lleva talón al glúteo',
   hip_abduction: 'Abre hacia afuera · Glúteo medio',
-  hip_adduction: 'Cierra hacia adentro · Cara interna del muslo',
+  hip_adduction: 'Cierra hacia adentro · Aductores',
   calf_raise: 'Rango completo · Sube con control',
   seated_calf_raise: 'Rango completo · Sube con control',
+  shrug: 'Eleva hombros · Pausa 1s arriba',
+  cardio: 'Ritmo continuo · Respiración constante',
   core_crunch: 'Exhala al contraer · Zona lumbar firme',
 };
 
@@ -308,25 +361,28 @@ export function resolveExerciseMotion(exercise) {
   const rawName = safeEx.name || safeEx.ejercicio || safeEx.exercise_name || safeEx.title || '';
   const rawMuscle = safeEx.muscle_group || safeEx.grupoMuscular || safeEx.muscle || safeEx.category || '';
   const rawEquip = safeEx.equipment_type || safeEx.equipment || safeEx.machine_name || '';
+  const rawPattern = safeEx.movement_pattern || safeEx.movementPattern || '';
 
   const nName = cleanMotionText(rawName);
   const nMuscle = cleanMotionText(rawMuscle);
   const nEquip = cleanMotionText(rawEquip);
+  const nPattern = cleanMotionText(rawPattern);
 
-  // Prioridad 1: override explícito (listo para edición futura desde /super-admin) o códigos oficiales EX-015 / EX-103
+  // Prioridad: override explícito -> detección semántica/patrón/músculo -> fallback por códigos legados EX-015 / EX-103
   const explicitArchetype = cleanMotionText(
     safeEx.motionArchetype || safeEx.motion_archetype || ''
   );
   const catalogCode = String(safeEx.exerciseId || safeEx.exercise_id || safeEx.id || '')
     .trim()
     .toUpperCase();
+  const detectedId = detectArchetypeId(nName, nMuscle, nPattern);
   const archetypeId = ARCHETYPE_BY_ID[explicitArchetype]
     ? explicitArchetype
+    : detectedId !== 'squat' || !['EX-015', 'EX-103'].includes(catalogCode)
+    ? detectedId
     : catalogCode === 'EX-015'
     ? 'hip_abduction'
-    : catalogCode === 'EX-103'
-    ? 'hip_adduction'
-    : detectArchetypeId(nName, nMuscle);
+    : 'hip_adduction';
 
   const meta = ARCHETYPE_BY_ID[archetypeId] || ARCHETYPE_BY_ID.bicep_curl;
   const equipmentProp = resolveEquipmentProp(safeEx, nEquip, nName);
@@ -350,6 +406,7 @@ export function resolveExerciseMotion(exercise) {
     equipmentProp,
     activeZone,
     tempoLabel,
+    executionCue: baseExecutionCue,
     cameraView: meta.cameraView || 'side',
     mediaUrl,
   };
