@@ -40,7 +40,7 @@ function getDayToneDotClass(bar) {
   return 'bg-zinc-500';
 }
 
-export default function WeeklyTelemetryCard({
+function WeeklyTelemetryCard({
   weeklySmartBars,
   splinePoints,
   splineStrokePath,
@@ -55,8 +55,6 @@ export default function WeeklyTelemetryCard({
 
   const areaGradId = `bhWeekArea-${uid}`;
   const strokeGradId = `bhWeekStroke-${uid}`;
-  const strokeGlowId = `bhWeekGlow-${uid}`;
-  const pulseGradId = `bhWeekPulse-${uid}`;
 
   const days = Array.isArray(weeklySmartBars?.days) ? weeklySmartBars.days : [];
   const completedDaysCount = Number(weeklySmartBars?.completedDaysCount) || 0;
@@ -102,14 +100,14 @@ export default function WeeklyTelemetryCard({
         }}
       />
 
-      {/* Resplandor ambiental carmesí muy suave detrás del día actual */}
+      {/* Resplandor ambiental carmesí muy suave detrás del día actual (gradiente radial sin filter: blur) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-6 h-44 w-44 -translate-x-1/2 rounded-full blur-2xl opacity-55"
+        className="pointer-events-none absolute -top-6 h-44 w-44 -translate-x-1/2 rounded-full opacity-60"
         style={{
           left: `${todayXPct}%`,
           background:
-            'radial-gradient(circle, rgba(var(--bh-accent-rgb, 220,38,38), 0.24) 0%, rgba(var(--bh-accent-rgb, 220,38,38), 0.06) 48%, transparent 74%)',
+            'radial-gradient(circle, rgba(var(--bh-accent-rgb, 220,38,38), 0.22) 0%, rgba(var(--bh-accent-rgb, 220,38,38), 0.05) 52%, transparent 76%)',
         }}
       />
 
@@ -180,7 +178,7 @@ export default function WeeklyTelemetryCard({
               transition={{ type: 'spring', stiffness: 440, damping: 30 }}
               className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-30 max-w-[95%]"
             >
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#12141B]/95 px-2.5 py-1 text-[10px] font-bold text-white shadow-[0_8px_20px_rgba(0,0,0,0.75)] backdrop-blur-md whitespace-nowrap">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#12141B] px-2.5 py-1 text-[10px] font-bold text-white shadow-[0_8px_20px_rgba(0,0,0,0.75)] whitespace-nowrap">
                 <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${getDayToneDotClass(selectedBar)}`} />
                 <span>{getDayStatusSummary(selectedBar)}</span>
               </div>
@@ -263,22 +261,6 @@ export default function WeeklyTelemetryCard({
                   <stop offset="50%" stopColor="var(--bh-accent-bright, #ef4444)" stopOpacity="1" />
                   <stop offset="100%" stopColor="var(--bh-accent, #dc2626)" stopOpacity="0.92" />
                 </linearGradient>
-
-                <linearGradient id={pulseGradId} x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="var(--bh-accent-bright, #ef4444)" stopOpacity="0.65" />
-                  <stop offset="50%" stopColor="#ffffff" stopOpacity="1" />
-                  <stop offset="100%" stopColor="var(--bh-accent-bright, #ef4444)" stopOpacity="0.65" />
-                </linearGradient>
-
-                <filter id={strokeGlowId} x="-15%" y="-40%" width="130%" height="180%">
-                  <feDropShadow
-                    dx="0"
-                    dy="0"
-                    stdDeviation="3"
-                    floodColor="var(--bh-accent-bright, #ef4444)"
-                    floodOpacity="0.72"
-                  />
-                </filter>
               </defs>
 
               {splineAreaPath && (
@@ -288,8 +270,8 @@ export default function WeeklyTelemetryCard({
                   initial={shouldReduceMotion ? false : { opacity: 0 }}
                   animate={reveal ? { opacity: 1 } : { opacity: 0 }}
                   transition={{
-                    duration: shouldReduceMotion ? 0 : 0.72,
-                    delay: shouldReduceMotion ? 0 : 0.14,
+                    duration: shouldReduceMotion ? 0 : 0.65,
+                    delay: shouldReduceMotion ? 0 : 0.12,
                     ease: [0.22, 1, 0.36, 1],
                   }}
                 />
@@ -300,37 +282,23 @@ export default function WeeklyTelemetryCard({
                   d={splineStrokePath}
                   fill="none"
                   stroke={`url(#${strokeGradId})`}
-                  strokeWidth="2.4"
+                  strokeWidth="2.6"
                   strokeLinecap="round"
-                  filter={`url(#${strokeGlowId})`}
                   initial={shouldReduceMotion ? false : { pathLength: 0, opacity: 0.25 }}
                   animate={reveal ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0.25 }}
                   transition={{
                     pathLength: {
-                      duration: shouldReduceMotion ? 0 : 0.85,
-                      delay: shouldReduceMotion ? 0 : 0.08,
+                      duration: shouldReduceMotion ? 0 : 0.72,
+                      delay: shouldReduceMotion ? 0 : 0.06,
                       ease: [0.22, 1, 0.36, 1],
                     },
-                    opacity: { duration: shouldReduceMotion ? 0 : 0.25 },
+                    opacity: { duration: shouldReduceMotion ? 0 : 0.2 },
                   }}
-                />
-              )}
-
-              {splineStrokePath && !shouldReduceMotion && reveal && (
-                <path
-                  d={splineStrokePath}
-                  pathLength={1}
-                  fill="none"
-                  stroke={`url(#${pulseGradId})`}
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                  strokeDasharray="0.14 1.06"
-                  className="bh-telemetry-pulse"
                 />
               )}
             </svg>
 
-            {/* Nodos con jerarquía clara */}
+            {/* Nodos con jerarquía clara (solo 1 micro-pulso ligero GPU en Hoy pendiente) */}
             {splinePoints.map(({ bar, xPct, yPct }) => (
               <div
                 key={`node-${bar.iso}`}
@@ -338,71 +306,34 @@ export default function WeeklyTelemetryCard({
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center"
               >
                 {bar.kind === 'completed' ? (
-                  <div className="relative flex items-center justify-center">
-                    {bar.isToday && !shouldReduceMotion && (
-                      <motion.span
-                        aria-hidden="true"
-                        animate={{ scale: [1, 1.8], opacity: [0.55, 0] }}
-                        transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
-                        style={{ borderColor: 'var(--bh-accent-bright, #ef4444)' }}
-                        className="absolute h-6 w-6 rounded-full border"
-                      />
-                    )}
-                    <span
-                      style={{
-                        backgroundColor: 'var(--bh-accent-bright, #ef4444)',
-                        boxShadow:
-                          '0 0 14px rgba(var(--bh-accent-rgb, 239,68,68), 0.85), 0 0 24px rgba(var(--bh-accent-rgb, 239,68,68), 0.36)',
-                      }}
-                      className="relative h-6 w-6 rounded-full border border-white/40 flex items-center justify-center text-white"
-                    >
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
-                    </span>
-                  </div>
+                  <span
+                    style={{
+                      backgroundColor: 'var(--bh-accent-bright, #ef4444)',
+                      boxShadow: '0 0 10px rgba(var(--bh-accent-rgb, 239,68,68), 0.68)',
+                    }}
+                    className="relative h-6 w-6 rounded-full border border-white/40 flex items-center justify-center text-white"
+                  >
+                    <Check className="h-3.5 w-3.5 stroke-[3]" />
+                  </span>
                 ) : bar.kind === 'quick' ? (
-                  <div className="relative flex items-center justify-center">
-                    {bar.isToday && !shouldReduceMotion && (
-                      <motion.span
-                        aria-hidden="true"
-                        animate={{ scale: [1, 1.8], opacity: [0.5, 0] }}
-                        transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
-                        className="absolute h-6 w-6 rounded-full border border-emerald-400"
-                      />
-                    )}
-                    <span
-                      style={{
-                        boxShadow:
-                          '0 0 14px rgba(16, 185, 129, 0.85), 0 0 24px rgba(16, 185, 129, 0.34)',
-                      }}
-                      className="relative h-6 w-6 rounded-full bg-emerald-500 border border-emerald-100/50 flex items-center justify-center text-white"
-                    >
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
-                    </span>
-                  </div>
+                  <span
+                    style={{
+                      boxShadow: '0 0 10px rgba(16, 185, 129, 0.65)',
+                    }}
+                    className="relative h-6 w-6 rounded-full bg-emerald-500 border border-emerald-100/50 flex items-center justify-center text-white"
+                  >
+                    <Check className="h-3.5 w-3.5 stroke-[3]" />
+                  </span>
                 ) : bar.isToday ? (
                   <div className="relative flex items-center justify-center">
                     {!shouldReduceMotion && (
-                      <>
-                        <motion.span
-                          aria-hidden="true"
-                          animate={{ scale: [0.85, 2.35], opacity: [0.65, 0] }}
-                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
-                          style={{ borderColor: 'rgba(var(--bh-accent-rgb, 239,68,68), 0.72)' }}
-                          className="absolute h-5 w-5 rounded-full border"
-                        />
-                        <motion.span
-                          aria-hidden="true"
-                          animate={{ scale: [0.85, 2.35], opacity: [0.55, 0] }}
-                          transition={{
-                            duration: 2.2,
-                            delay: 1.1,
-                            repeat: Infinity,
-                            ease: 'easeOut',
-                          }}
-                          style={{ borderColor: 'rgba(var(--bh-accent-rgb, 239,68,68), 0.55)' }}
-                          className="absolute h-5 w-5 rounded-full border"
-                        />
-                      </>
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ scale: [0.9, 2.0], opacity: [0.55, 0] }}
+                        transition={{ duration: 2.2, repeat: Infinity, ease: 'easeOut' }}
+                        style={{ borderColor: 'rgba(var(--bh-accent-rgb, 239,68,68), 0.7)' }}
+                        className="absolute h-5 w-5 rounded-full border will-change-transform"
+                      />
                     )}
                     <span
                       style={{ backgroundColor: 'rgba(var(--bh-accent-rgb, 239,68,68), 0.28)' }}
@@ -411,8 +342,7 @@ export default function WeeklyTelemetryCard({
                       <span
                         style={{
                           borderColor: 'var(--bh-accent-bright, #ef4444)',
-                          boxShadow:
-                            '0 0 12px rgba(255,255,255,0.92), 0 0 18px var(--bh-accent-bright, #ef4444)',
+                          boxShadow: '0 0 10px rgba(var(--bh-accent-rgb, 239,68,68), 0.85)',
                         }}
                         className="h-3.5 w-3.5 rounded-full bg-white border-2"
                       />
@@ -497,3 +427,5 @@ export default function WeeklyTelemetryCard({
     </motion.section>
   );
 }
+
+export default React.memo(WeeklyTelemetryCard);

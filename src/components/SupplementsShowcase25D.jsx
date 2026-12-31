@@ -285,7 +285,7 @@ function CategorySilhouetteSVG({
 /**
  * Vitrina Coverflow 3D infinita (60 FPS GPU, zero scrollbar) para Barra & Suplementos en `/mi-gym`.
  */
-export default function SupplementsShowcase25D({
+function SupplementsShowcase25D({
   products = [],
   gymName = 'BLACK HORSE',
   gymAccentHex = '#DC2626',
@@ -532,8 +532,10 @@ export default function SupplementsShowcase25D({
         {/* Halo ambiental superior reactivo a la categoría del producto centrado */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-48 w-72 rounded-full blur-3xl transition-colors duration-500"
-          style={{ backgroundColor: centeredTheme.haloGlow }}
+          className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-48 w-72 rounded-full transition-colors duration-300"
+          style={{
+            background: `radial-gradient(circle, ${centeredTheme.haloGlow} 0%, transparent 72%)`,
+          }}
         />
 
         <div className="relative z-10 flex items-center justify-between gap-2 px-4 sm:px-5">
@@ -624,17 +626,17 @@ export default function SupplementsShowcase25D({
                       ? `0 22px 46px rgba(0, 0, 0, 0.78), 0 0 28px -8px ${theme.haloGlow}, inset 0 1px 0 rgba(255, 255, 255, 0.22)`
                       : '0 14px 28px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
                   }}
-                  className={`bh-specular-top relative rounded-[26px] border px-4 pt-2 pb-4 overflow-visible transition-[box-shadow,border-color,opacity,filter] duration-300 ${
+                  className={`bh-specular-top relative rounded-[26px] border px-4 pt-2 pb-4 overflow-visible transition-colors duration-200 ${
                     isOutOfStock ? 'opacity-60 saturate-50' : ''
                   }`}
                 >
                   {/* Halo radial difuso por categoría detrás del producto */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 h-32 w-40 rounded-full blur-2xl transition-opacity duration-300"
+                    className="pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 h-32 w-40 rounded-full transition-opacity duration-200"
                     style={{
-                      opacity: isCenter ? 0.88 : 0.35,
-                      background: `radial-gradient(circle, rgba(${theme.rgb}, 0.42) 0%, rgba(${theme.rgb}, 0.12) 52%, transparent 78%)`,
+                      opacity: isCenter ? 0.72 : 0.25,
+                      background: `radial-gradient(circle, rgba(${theme.rgb}, 0.36) 0%, rgba(${theme.rgb}, 0.1) 52%, transparent 76%)`,
                     }}
                   />
 
@@ -932,3 +934,5 @@ export default function SupplementsShowcase25D({
     </>
   );
 }
+
+export default React.memo(SupplementsShowcase25D);

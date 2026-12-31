@@ -33,11 +33,12 @@ function isEditableFocusElement(el) {
  * Orbe asistente flotante para `/mi-gym`.
  * Respeta aislamiento multi-gym, horario local de México, teclado móvil, modales y prefers-reduced-motion.
  */
-export default function GymMascotAssistant({
+function GymMascotAssistant({
   mascotEnabled = false,
   mascotName = 'Asistente',
   mascotAvatarUrl = '',
   visible = true,
+  activeTab = 'inicio',
   gymId = 'default',
   memberId = '',
   pendingInboxItems = [],
@@ -54,6 +55,7 @@ export default function GymMascotAssistant({
   const rootRef = useRef(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [isScrollRetracted, setIsScrollRetracted] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(() =>
     typeof document !== 'undefined' ? isEditableFocusElement(document.activeElement) : false
   );
@@ -103,6 +105,43 @@ export default function GymMascotAssistant({
       setMenuOpen(false);
     }
   }, [visible, isInputFocused, mascotEnabled]);
+
+  // Mostrar orbe al cambiar de pestaña y auto-retraer suavemente al bajar scroll (sin re-render por pixel)
+  useEffect(() => {
+    setIsScrollRetracted(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !visible || mascotEnabled !== true || isInputFocused) {
+      return undefined;
+    }
+    let lastY = window.scrollY || window.pageYOffset || 0;
+    let rafId = 0;
+
+    const handleScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const currY = window.scrollY || window.pageYOffset || 0;
+        const delta = currY - lastY;
+        if (currY <= 36) {
+          setIsScrollRetracted((prev) => (prev ? false : prev));
+        } else if (delta > 10 && currY > 48) {
+          setMenuOpen(false);
+          setIsScrollRetracted((prev) => (!prev ? true : prev));
+        } else if (delta < -8) {
+          setIsScrollRetracted((prev) => (prev ? false : prev));
+        }
+        lastY = currY;
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [visible, mascotEnabled, isInputFocused]);
 
   // Cerrar popover al tocar fuera o presionar Escape
   useEffect(() => {
@@ -205,16 +244,20 @@ export default function GymMascotAssistant({
     return null;
   }
 
-  let bottomOffsetRem = 5.45;
+  let bottomOffsetRem = 5.65;
   if (isFloatingWorkoutBarVisible) bottomOffsetRem += 4.35;
   if (isRestBarVisible) bottomOffsetRem += 3.9;
   if (isProTimerMiniVisible) bottomOffsetRem += 3.6;
+
+  const isRetracted = Boolean(isScrollRetracted && !menuOpen);
 
   return (
     <div
       ref={rootRef}
       style={{ bottom: `calc(env(safe-area-inset-bottom, 0px) + ${bottomOffsetRem}rem)` }}
-      className="fixed right-3.5 sm:right-4 z-[45] flex flex-col items-end gap-2 pointer-events-none select-none"
+      className={`fixed right-3.5 sm:right-4 z-[45] flex flex-col items-end gap-2 pointer-events-none select-none transition-[transform,opacity] duration-200 ease-out will-change-transform ${
+        isRetracted ? 'translate-x-[120%] opacity-0' : 'translate-x-0 opacity-100'
+      }`}
     >
       {/* Popover compacto de acciones rápidas */}
       <AnimatePresence>
@@ -301,10 +344,12 @@ export default function GymMascotAssistant({
             animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.95 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className={`pointer-events-auto relative max-w-[232px] rounded-2xl border px-3 py-2 pr-7 shadow-[0_14px_34px_rgba(0,0,0,0.82)] backdrop-blur-xl ${
+            className={`relative max-w-[228px] rounded-2xl border px-3 py-2 pr-7 shadow-[0_12px_28px_rgba(0,0,0,0.8)] ${
+              isRetracted ? 'pointer-events-none' : 'pointer-events-auto'
+            } ${
               activeTip.kind === 'gift'
                 ? 'border-amber-400/45 bg-[#16120A]/95 text-amber-50'
-                : 'border-white/15 bg-[#0C0D12]/95 text-zinc-100'
+                : 'border-white/15 bg-[#0D0E12]/95 text-zinc-100'
             }`}
           >
             <button
@@ -332,38 +377,28 @@ export default function GymMascotAssistant({
         )}
       </AnimatePresence>
 
-      {/* Orbe flotante principal */}
+      {/* Orbe flotante principal compacto */}
       <motion.button
         type="button"
         onClick={() => setMenuOpen((prev) => !prev)}
         aria-label={`Abrir asistente ${cleanName}`}
         aria-expanded={menuOpen}
-        initial={prefersReducedMotion ? undefined : { scale: 0.72, opacity: 0, y: 14 }}
-        animate={
-          prefersReducedMotion
-            ? { opacity: 1 }
-            : { scale: 1, opacity: 1, y: [0, -3.5, 0] }
-        }
+        initial={prefersReducedMotion ? undefined : { scale: 0.72, opacity: 0, y: 12 }}
+        animate={prefersReducedMotion ? { opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
         whileTap={prefersReducedMotion ? undefined : { scale: 0.91 }}
-        transition={
-          prefersReducedMotion
-            ? { duration: 0.18 }
-            : {
-                scale: { type: 'spring', stiffness: 380, damping: 22 },
-                opacity: { duration: 0.22 },
-                y: { duration: 3.3, repeat: Infinity, ease: 'easeInOut' },
-              }
-        }
-        className={`pointer-events-auto relative h-12 w-12 rounded-full border bg-gradient-to-br from-[#181922]/95 via-[#0E0F14]/95 to-[#060608]/95 backdrop-blur-xl shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex items-center justify-center text-white overflow-visible cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bh-accent-bright,#EF4444)] ${
+        transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+        className={`${
+          isRetracted ? 'pointer-events-none' : 'pointer-events-auto'
+        } relative h-11 w-11 sm:h-12 sm:w-12 rounded-full border bg-[#0D0E12]/95 shadow-[0_10px_24px_rgba(0,0,0,0.82)] flex items-center justify-center text-white overflow-visible cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bh-accent-bright,#EF4444)] ${
           pendingCount > 0 ? 'border-amber-400/65' : 'border-white/20'
         }`}
       >
         {pendingCount > 0 && !prefersReducedMotion && (
           <motion.span
             aria-hidden="true"
-            animate={{ scale: [1, 1.32, 1], opacity: [0.55, 0.12, 0.55] }}
+            animate={{ scale: [1, 1.32, 1], opacity: [0.55, 0.08, 0.55] }}
             transition={{ duration: 2.1, repeat: Infinity, ease: 'easeInOut' }}
-            className="pointer-events-none absolute -inset-1.5 rounded-full bg-amber-400/40 blur-md"
+            className="pointer-events-none absolute -inset-1 rounded-full border border-amber-400/75 will-change-transform"
           />
         )}
         <span
@@ -374,7 +409,7 @@ export default function GymMascotAssistant({
               : 'border-[rgba(var(--bh-accent-rgb,220,38,38),0.5)]'
           }`}
         />
-        <span className="relative h-10 w-10 rounded-full overflow-hidden flex items-center justify-center bg-zinc-950/90">
+        <span className="relative h-9 w-9 sm:h-10 sm:w-10 rounded-full overflow-hidden flex items-center justify-center bg-zinc-950/95">
           {cleanAvatarUrl &&
           cleanAvatarUrl !== BLACK_HORSE_MASCOT_PRESET &&
           !imgFailed ? (
@@ -388,8 +423,8 @@ export default function GymMascotAssistant({
             />
           ) : (
             <ObsidianHorseMascotSVG
-              className="h-8 w-8"
-              animated={!prefersReducedMotion}
+              className="h-7 w-7 sm:h-8 sm:w-8"
+              animated={false}
               withHalo={false}
             />
           )}
@@ -407,3 +442,5 @@ export default function GymMascotAssistant({
     </div>
   );
 }
+
+export default React.memo(GymMascotAssistant);

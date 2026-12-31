@@ -93,7 +93,7 @@ function normalizeWeekKeySafe(raw = '', dayLabel = '') {
   return 'lun';
 }
 
-export default function MemberTemplatesHub({
+function MemberTemplatesHub({
   tenantBrandName = 'Black Horse',
   effectiveGymName = 'Black Horse',
   currentMemberId = '',
@@ -1473,13 +1473,11 @@ export default function MemberTemplatesHub({
                     'radial-gradient(ellipse 75% 60% at 50% 0%, rgba(var(--bh-accent-rgb,220,38,38),0.20), transparent 72%)',
                 }}
               />
-              <motion.div
-                animate={{ y: [0, -4, 0] }}
-                transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-                className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+              <div
+                className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
               >
                 <Layers className="h-5 w-5" style={{ color: 'var(--bh-accent-bright, #ef4444)' }} />
-              </motion.div>
+              </div>
               <div className="relative space-y-1">
                 <div className="text-sm font-black text-white">Aún no tienes rutinas propias</div>
                 <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
@@ -2075,26 +2073,24 @@ export default function MemberTemplatesHub({
                         aria-hidden="true"
                         className="bh-hud-grid pointer-events-none absolute inset-0 opacity-[0.05]"
                       />
-                      <motion.div
+                      <div
                         aria-hidden="true"
-                        animate={{ opacity: [0.14, 0.32, 0.14], scale: [0.95, 1.08, 0.95] }}
-                        transition={{ duration: 4.8, repeat: Infinity, ease: 'easeInOut' }}
-                        className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full bg-[rgba(var(--bh-accent-rgb),0.28)] blur-3xl"
+                        className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full"
+                        style={{
+                          background:
+                            'radial-gradient(circle, rgba(var(--bh-accent-rgb),0.22) 0%, transparent 72%)',
+                        }}
                       />
                       <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
-                        <motion.span
+                        <span
                           aria-hidden="true"
-                          animate={{ scale: [0.95, 1.15, 0.95], opacity: [0.4, 0.85, 0.4] }}
-                          transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                          className="absolute inset-0 rounded-full border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.12)] blur-[1px]"
+                          className="absolute inset-0 rounded-full border border-[rgba(var(--bh-accent-rgb),0.38)] bg-[rgba(var(--bh-accent-rgb),0.1)]"
                         />
-                        <motion.div
-                          animate={{ y: [0, -5, 0] }}
-                          transition={{ duration: 3.1, repeat: Infinity, ease: 'easeInOut' }}
-                          className="relative h-12 w-12 rounded-2xl border border-white/15 bg-gradient-to-b from-[#1A1B22] to-[#0D0E12] flex items-center justify-center text-white shadow-[0_10px_28px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.2)]"
+                        <div
+                          className="relative h-12 w-12 rounded-2xl border border-white/15 bg-gradient-to-b from-[#1A1B22] to-[#0D0E12] flex items-center justify-center text-white shadow-[0_10px_24px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.2)]"
                         >
                           <Dumbbell className="h-5 w-5 text-[var(--bh-accent-bright)]" />
-                        </motion.div>
+                        </div>
                       </div>
                       <div className="relative space-y-1.5">
                         <div className="text-sm font-black tracking-tight text-white">
@@ -2110,7 +2106,7 @@ export default function MemberTemplatesHub({
                           type="button"
                           whileTap={{ scale: 0.96 }}
                           onClick={() => onChangePlantillasTab?.('mis')}
-                          className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] backdrop-blur-md px-4 py-2 text-xs font-bold text-zinc-100 transition cursor-pointer"
+                          className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] px-4 py-2 text-xs font-bold text-zinc-100 transition cursor-pointer"
                         >
                           Ir a Mis Rutinas
                         </motion.button>
@@ -2218,13 +2214,11 @@ export default function MemberTemplatesHub({
                         'radial-gradient(ellipse 75% 60% at 50% 0%, rgba(var(--bh-accent-rgb,220,38,38),0.18), transparent 72%)',
                     }}
                   />
-                  <motion.div
-                    animate={{ y: [0, -4, 0] }}
-                    transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-                    className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+                  <div
+                    className="relative h-12 w-12 rounded-2xl border border-white/[0.12] bg-[#18181D] mx-auto flex items-center justify-center text-zinc-200 shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
                   >
                     <Users className="h-5 w-5" style={{ color: 'var(--bh-accent-bright, #ef4444)' }} />
-                  </motion.div>
+                  </div>
                   <div className="relative text-sm font-black text-white">
                     {sharedRoutines.length === 0
                       ? 'Aún no hay rutinas compartidas'
@@ -2467,3 +2461,5 @@ export default function MemberTemplatesHub({
     </div>
   );
 }
+
+export default React.memo(MemberTemplatesHub);

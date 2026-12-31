@@ -14433,9 +14433,10 @@ export async function updateCommunityPostReactionsInCloud(
 
     if (error) return { ok: false, message: error.message };
     if (!data?.id) {
+      console.warn('[wall] No se confirmó actualización de reacción en Supabase (0 filas afectadas / RLS).');
       return {
         ok: false,
-        message: 'No se confirmó actualización de reacción en Supabase (0 filas afectadas / RLS).',
+        message: 'No se pudo guardar tu reacción. Intenta de nuevo.',
       };
     }
     return { ok: true, data };
@@ -14757,10 +14758,11 @@ export async function toggleCommunityCommentLikeInCloud({
     }
 
     if (!updated?.id) {
+      console.warn('[wall] No se confirmó el me gusta de comentario en Supabase (posible bloqueo RLS).');
       return {
         ok: false,
         likes_by: originalLikesBy,
-        message: 'No se confirmó el me gusta en Supabase (posible bloqueo RLS).',
+        message: 'No se pudo guardar tu reacción. Intenta de nuevo.',
       };
     }
 

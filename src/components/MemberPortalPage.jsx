@@ -7,8 +7,6 @@ import {
   motion,
   useInView,
   useMotionValue,
-  useScroll,
-  useTransform,
 } from 'framer-motion';
 import MobileOfflineBanner from './MobileOfflineBanner';
 import {
@@ -1232,32 +1230,18 @@ function WorkoutVictoryCelebrationModal({
 }
 
 function InicioHeroParallaxSection({ children }) {
-  const { scrollY } = useScroll();
-  const cardScale = useTransform(scrollY, [0, 260], [1, 0.96]);
-  const cardY = useTransform(scrollY, [0, 260], [0, -8]);
-  const cardOpacity = useTransform(scrollY, [0, 260], [1, 0.88]);
-
   return (
     <motion.section
-      initial={{ opacity: 0, y: 14, scale: 0.985 }}
+      initial={{ opacity: 0, y: 12, scale: 0.985 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-      style={{ scale: cardScale, y: cardY, opacity: cardOpacity }}
-      className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[26px] p-5 origin-top will-change-transform"
+      transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+      className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[26px] p-5 origin-top"
     >
-      {/* Barrido especular sutil de bienvenida al montarse */}
-      <motion.div
-        aria-hidden="true"
-        initial={{ x: '-130%', opacity: 0 }}
-        animate={{ x: '230%', opacity: [0, 0.52, 0] }}
-        transition={{ duration: 1.05, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
-        className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/[0.14] to-transparent z-20"
-      />
       <div
         aria-hidden="true"
         style={{
           background:
-            'radial-gradient(circle at 86% 35%, rgba(var(--bh-accent-rgb), 0.22), transparent 62%)',
+            'radial-gradient(circle at 86% 35%, rgba(var(--bh-accent-rgb), 0.2), transparent 62%)',
         }}
         className="pointer-events-none absolute inset-0"
       />
@@ -1267,25 +1251,19 @@ function InicioHeroParallaxSection({ children }) {
 }
 
 function InicioMachineParallax({ focusKey, children }) {
-  const { scrollY } = useScroll();
-  const machineY = useTransform(scrollY, [0, 260], [0, 14]);
-
   return (
-    <motion.div
-      style={{ y: machineY }}
-      className="relative flex items-center justify-center shrink-0 will-change-transform"
-    >
+    <div className="relative flex items-center justify-center shrink-0">
       <motion.div
         key={focusKey || 'default'}
         aria-hidden="true"
-        initial={{ opacity: 0, scale: 0.9, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
+        initial={{ opacity: 0, scale: 0.92 }}
+        animate={{ opacity: 1, scale: 1 }}
         transition={{ type: 'spring', stiffness: 360, damping: 28 }}
         className="relative flex items-center justify-center shrink-0 select-none w-44 h-44 sm:w-52 sm:h-52 -mr-5 sm:-mr-6 -my-4 pointer-events-none"
       >
         {children}
       </motion.div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -2200,8 +2178,11 @@ export default function MemberPortalPage({
   const [headerLogoFailed, setHeaderLogoFailed] = useState(false);
   const [wallLikeErrorMsg, setWallLikeErrorMsg] = useState('');
   const wallLikeErrorTimerRef = useRef(null);
-  const showWallLikeError = useCallback((msg) => {
-    setWallLikeErrorMsg(msg || 'No se pudo guardar tu reacción. Verifica tu conexión.');
+  const showWallLikeError = useCallback((rawMsg) => {
+    if (rawMsg) {
+      console.warn('[wall] Error al guardar reacción:', rawMsg);
+    }
+    setWallLikeErrorMsg('No se pudo guardar tu reacción. Intenta de nuevo.');
     if (wallLikeErrorTimerRef.current) clearTimeout(wallLikeErrorTimerRef.current);
     wallLikeErrorTimerRef.current = setTimeout(() => {
       setWallLikeErrorMsg('');
@@ -12006,16 +11987,25 @@ export default function MemberPortalPage({
       setComposerViewportStyle({ height: '100dvh', top: '0px' });
       return undefined;
     }
+    let rafId = 0;
     const syncViewport = () => {
-      setComposerViewportStyle({
-        height: `${Math.max(300, Math.round(vv.height))}px`,
-        top: `${Math.max(0, Math.round(vv.offsetTop || 0))}px`,
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        setComposerViewportStyle({
+          height: `${Math.max(300, Math.round(vv.height))}px`,
+          top: `${Math.max(0, Math.round(vv.offsetTop || 0))}px`,
+        });
       });
     };
-    syncViewport();
+    setComposerViewportStyle({
+      height: `${Math.max(300, Math.round(vv.height))}px`,
+      top: `${Math.max(0, Math.round(vv.offsetTop || 0))}px`,
+    });
     vv.addEventListener('resize', syncViewport);
     vv.addEventListener('scroll', syncViewport);
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
     };
@@ -14235,7 +14225,11 @@ export default function MemberPortalPage({
             <div className="relative overflow-hidden bh-glass rounded-[28px] p-6 text-center space-y-4">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] blur-2xl bh-pulse-glow"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(var(--bh-accent-rgb), 0.18) 0%, transparent 72%)',
+              }}
+              className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full"
             />
             <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.05] mx-auto flex items-center justify-center">
               <ImageIcon className="h-6 w-6 text-zinc-200" />
@@ -14563,7 +14557,7 @@ export default function MemberPortalPage({
         aria-hidden="true"
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
         className={`fixed top-0 inset-x-0 z-50 pointer-events-none ${
-          isFocusWorkoutMode ? 'bg-[#09090b]' : 'bg-[#050507]/85 backdrop-blur-2xl'
+          isFocusWorkoutMode ? 'bg-[#09090b]' : 'bg-[#090A0E]'
         }`}
       />
       {/* Compact Sticky Top Bar / Focus Mode Control Bar */}
@@ -14626,7 +14620,7 @@ export default function MemberPortalPage({
       ) : (
       <header
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-        className={`sticky top-0 z-30 bg-[#050507]/75 backdrop-blur-2xl border-b border-white/[0.06] px-4 py-3 ${
+        className={`sticky top-0 z-30 bg-[#090A0E]/96 border-b border-white/[0.06] px-4 py-3 ${
           activeVipSkinTheme ? activeVipSkinTheme.headerClass : ''
         }`}
       >
@@ -15321,7 +15315,6 @@ export default function MemberPortalPage({
                                   stroke="var(--bh-accent-bright)"
                                   strokeWidth="1.8"
                                   strokeLinecap="round"
-                                  style={{ filter: 'drop-shadow(0 0 6px var(--bh-accent))' }}
                                 />
                               </svg>
 
@@ -15356,7 +15349,6 @@ export default function MemberPortalPage({
                                   stroke="var(--bh-accent-bright)"
                                   strokeWidth="1.8"
                                   strokeLinecap="round"
-                                  style={{ filter: 'drop-shadow(0 0 6px var(--bh-accent))' }}
                                 />
                               </svg>
 
@@ -15410,7 +15402,6 @@ export default function MemberPortalPage({
                                   stroke="var(--bh-accent-bright)"
                                   strokeWidth="1.8"
                                   strokeLinecap="round"
-                                  style={{ filter: 'drop-shadow(0 0 6px var(--bh-accent))' }}
                                 />
                               </svg>
 
@@ -16219,11 +16210,9 @@ export default function MemberPortalPage({
                               )}
                               <span className="relative z-10">{wd.pill}</span>
                               {hasAssigned && !active && (
-                                <motion.span
+                                <span
                                   aria-hidden="true"
-                                  animate={{ scale: [1, 1.38, 1], opacity: [0.65, 1, 0.65] }}
-                                  transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]"
+                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)]"
                                 />
                               )}
                             </motion.button>
@@ -16270,11 +16259,9 @@ export default function MemberPortalPage({
                               )}
                               <span className="relative z-10">{displayPill}</span>
                               {hasDayWork && !active && (
-                                <motion.span
+                                <span
                                   aria-hidden="true"
-                                  animate={{ scale: [1, 1.38, 1], opacity: [0.65, 1, 0.65] }}
-                                  transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]"
+                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)]"
                                 />
                               )}
                             </motion.button>
@@ -16750,12 +16737,14 @@ export default function MemberPortalPage({
                             aria-hidden="true"
                             className="bh-hud-grid pointer-events-none absolute inset-0 opacity-[0.04]"
                           />
-                          {/* Aurora / Foco radial carmesí animado suavemente en GPU */}
-                          <motion.div
+                          {/* Foco radial carmesí estático */}
+                          <div
                             aria-hidden="true"
-                            animate={{ opacity: [0.18, 0.34, 0.18], scale: [0.95, 1.08, 0.95] }}
-                            transition={{ duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
-                            className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-48 w-72 sm:w-96 rounded-full bg-[radial-gradient(circle,rgba(var(--bh-accent-rgb),0.55)_0%,transparent_70%)] blur-3xl"
+                            style={{
+                              background:
+                                'radial-gradient(circle, rgba(var(--bh-accent-rgb), 0.24) 0%, transparent 70%)',
+                            }}
+                            className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-48 w-72 sm:w-96 rounded-full"
                           />
 
                           {/* Contenido 100% ancho centrado */}
@@ -16836,13 +16825,13 @@ export default function MemberPortalPage({
                                 transition={{ type: 'spring', stiffness: 360, damping: 26, delay: 0.04 }}
                                 className="w-full flex flex-wrap items-center justify-center gap-2"
                               >
-                                <span className="rounded-xl border border-white/[0.1] bg-white/[0.05] backdrop-blur-md px-2.5 py-1 text-xs font-extrabold text-white bh-tabular whitespace-nowrap">
+                                <span className="rounded-xl border border-white/[0.1] bg-[#121318]/90 px-2.5 py-1 text-xs font-extrabold text-white bh-tabular whitespace-nowrap">
                                   {activeExercises.length} ejercicios
                                 </span>
-                                <span className="rounded-xl border border-white/[0.1] bg-white/[0.05] backdrop-blur-md px-2.5 py-1 text-xs font-extrabold text-zinc-100 bh-tabular whitespace-nowrap">
+                                <span className="rounded-xl border border-white/[0.1] bg-[#121318]/90 px-2.5 py-1 text-xs font-extrabold text-zinc-100 bh-tabular whitespace-nowrap">
                                   ~{estMins} min
                                 </span>
-                                <span className="rounded-xl border border-white/[0.1] bg-white/[0.05] backdrop-blur-md px-2.5 py-1 text-xs font-extrabold text-zinc-100 bh-tabular whitespace-nowrap">
+                                <span className="rounded-xl border border-white/[0.1] bg-[#121318]/90 px-2.5 py-1 text-xs font-extrabold text-zinc-100 bh-tabular whitespace-nowrap">
                                   {totalSetsSum} series
                                 </span>
                               </motion.div>
@@ -17030,7 +17019,7 @@ export default function MemberPortalPage({
                                   <button
                                     type="button"
                                     onClick={() => setTodaySwapModalOpen(true)}
-                                    className="h-10 rounded-xl border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.09] backdrop-blur-md px-2.5 text-[11px] font-bold text-zinc-200 hover:text-white inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer whitespace-nowrap"
+                                    className="h-10 rounded-xl border border-white/[0.09] bg-[#121318]/90 hover:bg-white/[0.09] px-2.5 text-[11px] font-bold text-zinc-200 hover:text-white inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer whitespace-nowrap"
                                   >
                                     <span aria-hidden="true" className="text-zinc-300">⇄</span>
                                     <span>Cambiar hoy</span>
@@ -17051,10 +17040,10 @@ export default function MemberPortalPage({
                                       setExternalWorkoutMsg('');
                                       setOwnRoutineMode((prev) => !prev);
                                     }}
-                                    className={`h-10 rounded-xl border backdrop-blur-md px-2.5 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer disabled:opacity-50 truncate ${
+                                    className={`h-10 rounded-xl border px-2.5 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer disabled:opacity-50 truncate ${
                                       ownRoutineMode
                                         ? 'border-emerald-400/50 bg-emerald-500/[0.12] text-white'
-                                        : 'border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 hover:text-white'
+                                        : 'border-white/[0.09] bg-[#121318]/90 hover:bg-white/[0.09] text-zinc-200 hover:text-white'
                                     }`}
                                   >
                                     <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400 stroke-[2.75]" />
@@ -17107,9 +17096,9 @@ export default function MemberPortalPage({
                             <button
                               type="button"
                               onClick={() => setCoachTipsModalOpen(true)}
-                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/75 hover:bg-white/[0.07] hover:border-white/20 backdrop-blur-md inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_8px_20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]"
+                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/90 hover:bg-white/[0.07] hover:border-white/20 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_6px_16px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)]"
                             >
-                              <Sparkles className="h-3.5 w-3.5 text-[#EF4444] shrink-0 drop-shadow-[0_0_6px_rgba(239,68,68,0.65)]" />
+                              <Sparkles className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
                               <span>Tips</span>
                             </button>
                             <button
@@ -17117,9 +17106,9 @@ export default function MemberPortalPage({
                               onClick={() => {
                                 setOsvaldoCoachModalOpen(true);
                               }}
-                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/75 hover:bg-white/[0.07] hover:border-white/20 backdrop-blur-md inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_8px_20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]"
+                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/90 hover:bg-white/[0.07] hover:border-white/20 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_6px_16px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)]"
                             >
-                              <UserCheck className="h-3.5 w-3.5 text-[#EF4444] shrink-0 drop-shadow-[0_0_6px_rgba(239,68,68,0.65)]" />
+                              <UserCheck className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
                               <span>Coach</span>
                             </button>
                             <button
@@ -17139,12 +17128,12 @@ export default function MemberPortalPage({
                                 setPlanCooldownNotice('');
                                 setIsCoachRequestExpanded(true);
                               }}
-                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/75 hover:bg-white/[0.07] hover:border-white/20 backdrop-blur-md inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_8px_20px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]"
+                              className="h-10 rounded-2xl border border-white/[0.09] bg-[#101116]/90 hover:bg-white/[0.07] hover:border-white/20 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 hover:text-white active:scale-[0.98] transition cursor-pointer shadow-[0_6px_16px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)]"
                             >
                               {coachRequestCooldown.isLocked ? (
-                                <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0 drop-shadow-[0_0_6px_rgba(251,191,36,0.55)]" />
+                                <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                               ) : (
-                                <RefreshCw className="h-3.5 w-3.5 text-[#EF4444] shrink-0 drop-shadow-[0_0_6px_rgba(239,68,68,0.65)]" />
+                                <RefreshCw className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
                               )}
                               <span>Plan</span>
                             </button>
@@ -19951,8 +19940,10 @@ export default function MemberPortalPage({
                   <section className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-[28px] p-5 space-y-4">
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-14 -right-8 h-44 w-60 rounded-full blur-3xl opacity-30 bh-pulse-glow"
-                      style={{ backgroundColor: globalGlowColor }}
+                      className="pointer-events-none absolute -top-14 -right-8 h-44 w-60 rounded-full opacity-20"
+                      style={{
+                        background: `radial-gradient(circle, ${globalGlowColor} 0%, transparent 72%)`,
+                      }}
                     />
                     <div className="relative flex items-center justify-between gap-3">
                       <div className="min-w-0 space-y-1.5">
@@ -20334,7 +20325,11 @@ export default function MemberPortalPage({
                   <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-12 left-1/4 h-28 w-52 rounded-full bg-[#EF4444]/16 blur-3xl bh-pulse-glow"
+                      style={{
+                        background:
+                          'radial-gradient(circle, rgba(239, 68, 68, 0.16) 0%, transparent 72%)',
+                      }}
+                      className="pointer-events-none absolute -top-12 left-1/4 h-28 w-52 rounded-full"
                     />
 
                     <div className="relative flex items-center justify-between gap-2">
@@ -20358,7 +20353,7 @@ export default function MemberPortalPage({
                       <div className="relative h-24 w-24 shrink-0 flex items-center justify-center">
                         <svg
                           viewBox="0 0 100 100"
-                          className="h-24 w-24 -rotate-90 drop-shadow-[0_0_12px_rgba(239,68,68,0.5)]"
+                          className="h-24 w-24 -rotate-90"
                           aria-label={`Constancia ${constanciaPct}%`}
                         >
                           <circle
@@ -20411,11 +20406,9 @@ export default function MemberPortalPage({
                           transition={{ type: 'spring', stiffness: 360, damping: 28, delay: 0.04 }}
                           className="bh-glass-panel bh-specular-top relative overflow-hidden rounded-2xl border border-[#EF4444]/45 px-3 py-1.5 flex items-center justify-between gap-2"
                         >
-                          <motion.span
+                          <span
                             aria-hidden="true"
-                            animate={{ opacity: [0.14, 0.34, 0.14] }}
-                            transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-                            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#EF4444]/25 via-transparent to-transparent"
+                            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#EF4444]/20 via-transparent to-transparent opacity-60"
                           />
                           <span className="relative text-[10px] font-bold uppercase tracking-wider text-red-200">
                             Racha Activa
@@ -20721,18 +20714,11 @@ export default function MemberPortalPage({
                               animate={{ opacity: 1 }}
                               transition={{ duration: 0.3, delay: 0.25 + idx * 0.045 }}
                             >
-                              <motion.circle
+                              <circle
                                 cx={dot.x}
                                 cy={dot.y}
-                                r="7"
-                                fill="rgba(239, 68, 68, 0.35)"
-                                animate={{ scale: [0.9, 1.35, 0.9], opacity: [0.45, 0.12, 0.45] }}
-                                transition={{
-                                  duration: 2.2,
-                                  repeat: Infinity,
-                                  delay: idx * 0.15,
-                                  ease: 'easeInOut',
-                                }}
+                                r="6.5"
+                                fill="rgba(239, 68, 68, 0.22)"
                               />
                               <circle cx={dot.x} cy={dot.y} r="3.8" fill="#EF4444" stroke="#07070A" strokeWidth="1.4" />
                               {showValLabel && (
@@ -21282,18 +21268,11 @@ export default function MemberPortalPage({
                                     animate={{ opacity: 1 }}
                                     transition={{ duration: 0.3, delay: 0.25 + idx * 0.045 }}
                                   >
-                                    <motion.circle
+                                    <circle
                                       cx={dot.x}
                                       cy={dot.y}
-                                      r="7"
-                                      fill="rgba(239, 68, 68, 0.35)"
-                                      animate={{ scale: [0.9, 1.35, 0.9], opacity: [0.45, 0.12, 0.45] }}
-                                      transition={{
-                                        duration: 2.2,
-                                        repeat: Infinity,
-                                        delay: idx * 0.15,
-                                        ease: 'easeInOut',
-                                      }}
+                                      r="6.5"
+                                      fill="rgba(239, 68, 68, 0.22)"
                                     />
                                     <circle cx={dot.x} cy={dot.y} r="3.8" fill="#EF4444" stroke="#07070A" strokeWidth="1.4" />
                                     {showValLabel && (
@@ -21378,7 +21357,7 @@ export default function MemberPortalPage({
             </div>
 
             {/* Selector segmentado tipo Apple: Escanear QR | Mi Pase QR */}
-            <div className="relative max-w-sm mx-auto grid grid-cols-2 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 backdrop-blur-xl">
+            <div className="relative max-w-sm mx-auto grid grid-cols-2 rounded-2xl border border-white/[0.08] bg-[#121318]/90 p-1">
               <div
                 aria-hidden="true"
                 className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
@@ -21543,7 +21522,7 @@ export default function MemberPortalPage({
                     )}
 
                     {qrCameraStatus === 'starting' && (
-                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-[#050507]/85 backdrop-blur-sm">
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-[#050507]/90">
                         <RefreshCw className="h-6 w-6 text-white animate-spin" />
                         <span className="text-xs font-semibold text-zinc-200">
                           Iniciando cámara...
@@ -21627,7 +21606,11 @@ export default function MemberPortalPage({
                 <div className="relative flex justify-center py-1">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 m-auto h-52 w-52 rounded-full bg-[rgba(var(--bh-accent-rgb),0.26)] blur-3xl bh-pulse-glow"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(var(--bh-accent-rgb), 0.22) 0%, transparent 72%)',
+                    }}
+                    className="pointer-events-none absolute inset-0 m-auto h-52 w-52 rounded-full"
                   />
                   <div className="relative bg-white p-4 rounded-2xl shadow-[0_0_35px_rgba(255,255,255,0.08)] flex flex-col items-center justify-center">
                     <svg
@@ -21833,7 +21816,7 @@ export default function MemberPortalPage({
               <div key="ranking" className="space-y-4 pb-4 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
                 {/* Control segmentado centrado cristal ahumado + micro-estatus vivo */}
                 <div className="flex flex-col items-center justify-center gap-2 px-1">
-                  <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] backdrop-blur-md p-1 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                  <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-[#121318]/90 p-1 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                     {[
                       { id: 'mes', label: 'Este Mes' },
                       { id: 'historico', label: 'Histórico' },
@@ -21870,10 +21853,9 @@ export default function MemberPortalPage({
 
                   <div className="inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold text-zinc-400 bh-tabular">
                     <span
-                      className="h-1.5 w-1.5 rounded-full animate-pulse shrink-0"
+                      className="h-1.5 w-1.5 rounded-full shrink-0"
                       style={{
                         backgroundColor: gymAccentMeta.hex,
-                        boxShadow: `0 0 8px rgba(${gymAccentMeta.rgb}, 0.85)`,
                       }}
                     />
                     <span>
@@ -27655,7 +27637,7 @@ export default function MemberPortalPage({
               aria-modal="true"
               aria-label="Nueva publicación"
               style={composerViewportStyle}
-              className="fixed inset-x-0 z-[120] bg-[#09090b] flex flex-col animate-bh-pop"
+              className="fixed inset-x-0 z-[120] bg-[#09090b] pt-[env(safe-area-inset-top)] flex flex-col animate-bh-pop"
             >
               <input
                 id="bh-composer-photo-input"
@@ -27683,8 +27665,7 @@ export default function MemberPortalPage({
 
               {/* Header fijo arriba */}
               <header
-                style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
-                className="shrink-0 border-b border-white/10 bg-[#09090b] px-3 pb-2.5 flex items-center justify-between gap-2"
+                className="shrink-0 border-b border-white/10 bg-[#09090b] px-3 pt-3 pb-2.5 flex items-center justify-between gap-2"
               >
                 <button
                   type="button"
@@ -28088,6 +28069,7 @@ export default function MemberPortalPage({
             mascotName={remoteGym?.mascot_name || 'Asistente'}
             mascotAvatarUrl={remoteGym?.mascot_avatar_url || ''}
             visible={shouldShowMascotAssistant}
+            activeTab={activeTab}
             gymId={member?.gym_id || gymId || 'default'}
             memberId={member?.id || ''}
             pendingInboxItems={pendingGiftsList}

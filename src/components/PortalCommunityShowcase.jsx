@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
 import { ArrowRight, Check, Clock, Flame, Share2, Users } from 'lucide-react';
 import SafeImage from './SafeImage';
 import communityArenaWebp from '../assets/portal/community-arena.webp';
@@ -121,7 +121,7 @@ function IntegratedGoldCrown() {
 /**
  * Tarjeta de Sorteo del Mes en 4 planos con Breakout 3D (cero cajas, Border Beam y sombra sincronizada).
  */
-export function RaffleShowcaseBanner({
+function RaffleShowcaseBannerBase({
   targetRoulette = null,
   gymName = '',
   gymAccentHex = '#DC2626',
@@ -192,49 +192,43 @@ export function RaffleShowcaseBanner({
       aria-label="Sorteo VIP Top 10"
       className="relative pt-7 sm:pt-8 overflow-visible"
     >
-      {/* PLANO 1 (Fondo): Neblina radial oro + acento del gimnasio activo */}
+      {/* PLANO 1 (Fondo): Resplandor radial estático ligero (sin filter: blur) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-x-4 -inset-y-2 z-0 rounded-[32px] blur-2xl opacity-75"
+        className="pointer-events-none absolute -inset-x-3 -inset-y-1 z-0 rounded-[32px] opacity-65"
         style={{
-          background: `radial-gradient(ellipse 68% 64% at 18% 45%, rgba(245, 196, 81, 0.25) 0%, rgba(${gymAccentRgb}, 0.22) 48%, transparent 78%)`,
+          background: `radial-gradient(ellipse 68% 64% at 18% 45%, rgba(245, 196, 81, 0.20) 0%, rgba(${gymAccentRgb}, 0.16) 48%, transparent 78%)`,
         }}
       />
 
-      {/* PLANO 2: Tarjeta Cristal Obsidiana + Border Beam recortado al borde redondeado */}
-      <div className="relative z-10 overflow-visible rounded-[24px] shadow-[0_22px_50px_rgba(0,0,0,0.72)]">
+      {/* PLANO 2: Tarjeta Cristal Obsidiana (sin backdrop-blur ni loops en scroll) */}
+      <div className="relative z-10 overflow-visible rounded-[24px] shadow-[0_16px_38px_rgba(0,0,0,0.68)]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px] p-[1.5px] bg-white/[0.08]"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px] p-[1px] bg-gradient-to-br from-amber-300/35 via-white/10 to-white/[0.06]"
         >
-          <div
-            className="bh-border-beam absolute left-1/2 top-1/2 -ml-[120%] -mt-[120%] w-[240%] aspect-square"
-            style={{
-              background: `conic-gradient(from 0deg, transparent 0deg 245deg, rgba(245, 196, 81, 0.95) 284deg, rgba(${gymAccentRgb}, 0.95) 322deg, rgba(254, 240, 138, 0.9) 348deg, transparent 360deg)`,
-            }}
-          />
-          <div className="h-full w-full rounded-[22.5px] bg-[#08090D]/95 backdrop-blur-xl" />
+          <div className="h-full w-full rounded-[23px] bg-[#0D0E12]" />
         </div>
 
         <div className="relative z-10 px-3.5 pt-3.5 pb-3.5 sm:px-4 sm:pt-4 sm:pb-4 space-y-3 overflow-visible">
           {/* Parte superior: Breakout 3D izquierda + Meta / Título / CTA derecha */}
           <div className="flex items-center gap-3 sm:gap-4 overflow-visible">
-            {/* Columna Izquierda: Aro holográfico 3D (Plano 2) + Premio Breakout (Plano 3) + Partículas (Plano 4) */}
+            {/* Columna Izquierda: Aro estático + Premio Breakout */}
             <div className="relative w-20 sm:w-24 shrink-0 flex flex-col items-center justify-end self-stretch overflow-visible">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-24 w-24 rounded-full blur-xl opacity-85"
+                className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-24 w-24 rounded-full opacity-75"
                 style={{
-                  background: `radial-gradient(circle, rgba(245, 196, 81, 0.36) 0%, rgba(${gymAccentRgb}, 0.16) 55%, transparent 78%)`,
+                  background: `radial-gradient(circle, rgba(245, 196, 81, 0.30) 0%, rgba(${gymAccentRgb}, 0.14) 55%, transparent 78%)`,
                 }}
               />
 
               <div
                 aria-hidden="true"
-                className="bh-holo-ring-spin pointer-events-none absolute left-1/2 bottom-1 -translate-x-1/2 h-20 w-20 rounded-full border border-dashed"
+                className="pointer-events-none absolute left-1/2 bottom-1 -translate-x-1/2 h-20 w-20 rounded-full border border-dashed opacity-70"
                 style={{
-                  borderColor: 'rgba(245, 196, 81, 0.55)',
-                  boxShadow: `0 0 14px rgba(${gymAccentRgb}, 0.35), inset 0 0 10px rgba(245, 196, 81, 0.25)`,
+                  borderColor: 'rgba(245, 196, 81, 0.5)',
+                  transform: 'perspective(420px) rotateX(68deg)',
                 }}
               />
 
@@ -242,41 +236,18 @@ export function RaffleShowcaseBanner({
                 src={prizeImageSrc}
                 alt={prizeTitle}
                 onError={() => setPrizeRenderFailed(true)}
-                className={`bh-hero-breakout relative z-20 -mt-11 sm:-mt-12 h-24 w-24 sm:h-28 sm:w-28 object-contain pointer-events-none select-none ${
+                className={`relative z-20 -mt-11 sm:-mt-12 h-24 w-24 sm:h-28 sm:w-28 object-contain pointer-events-none select-none ${
                   preferTransparentIsoRender ? '' : 'rounded-xl'
                 }`}
-                style={{
-                  filter:
-                    'brightness(0.93) contrast(1.06) saturate(0.96) drop-shadow(0 16px 22px rgba(0, 0, 0, 0.92))',
-                }}
               />
 
               <div
                 aria-hidden="true"
-                className="bh-shadow-sync pointer-events-none relative z-10 -mt-1 h-2.5 w-14 rounded-full bg-black/90 blur-[3px]"
+                className="pointer-events-none relative z-10 -mt-1 h-2 w-14 rounded-full bg-black/80 opacity-65"
               />
-
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-x-2 -top-11 bottom-0 z-30 overflow-hidden"
-              >
-                {FRONT_GOLD_PARTICLES.map((fp, idx) => (
-                  <span
-                    key={`raffle-fg-pt-${idx}`}
-                    style={{
-                      left: fp.left,
-                      bottom: fp.bottom,
-                      animationDelay: fp.delay,
-                      animationDuration: fp.duration,
-                      '--bh-ember-dx': fp.dx,
-                    }}
-                    className="bh-fg-ember absolute h-1.5 w-1.5 rounded-full bg-amber-300/85 blur-[0.6px] shadow-[0_0_8px_rgba(251,191,36,0.9)]"
-                  />
-                ))}
-              </div>
             </div>
 
-            {/* Info derecha con espacio amplio para título y atletas */}
+            {/* Info derecha con espacio amplio para título y participantes */}
             <div className="min-w-0 flex-1 space-y-1.5 z-20">
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <span className="inline-flex items-center rounded-full border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 text-[9px] font-black uppercase tracking-[0.16em] text-amber-300 shrink-0">
@@ -293,11 +264,9 @@ export function RaffleShowcaseBanner({
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-0.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400 bh-tabular min-w-0">
-                  <Users className="h-3 w-3 text-amber-400/80 shrink-0" />
-                  <span className="truncate">
-                    {safeCount} {safeCount === 1 ? 'atleta' : 'atletas'} compitiendo
-                  </span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300 bh-tabular shrink-0">
+                  <Users className="h-3 w-3 text-amber-400/85 shrink-0" />
+                  <span>{safeCount} en sorteo</span>
                 </span>
 
                 <motion.button
@@ -306,10 +275,6 @@ export function RaffleShowcaseBanner({
                   onClick={onOpenRaffle}
                   className="relative overflow-hidden shrink-0 inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-gradient-to-b from-[#1A1B23] to-[#0B0C11] px-3 py-1.5 text-[11px] font-black text-amber-200 shadow-[0_6px_16px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(254,240,138,0.22)] hover:border-amber-300/80 cursor-pointer"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="bh-metal-sheen pointer-events-none absolute inset-y-0 w-7 bg-gradient-to-r from-transparent via-amber-200/30 to-transparent"
-                  />
                   <span className="relative z-10 whitespace-nowrap">Ver premio</span>
                   <ArrowRight className="relative z-10 h-3 w-3 text-amber-300 shrink-0" />
                 </motion.button>
@@ -340,6 +305,8 @@ export function RaffleShowcaseBanner({
   );
 }
 
+export const RaffleShowcaseBanner = React.memo(RaffleShowcaseBannerBase);
+
 function LeaguePodiumStage({
   activeTop3,
   gymName = 'BLACK HORSE',
@@ -349,62 +316,45 @@ function LeaguePodiumStage({
   onShareRank,
   shareBusy = false,
 }) {
-  const stageRef = useRef(null);
-  const { scrollYProgress } = useScroll({
-    target: stageRef,
-    offset: ['start end', 'end start'],
-  });
-  const arenaBgY = useTransform(scrollYProgress, [0, 1], [-10, 10]);
-  const athletesY = useTransform(scrollYProgress, [0, 1], [6, -6]);
-
   const slots = [
     {
       entry: activeTop3[1] || null,
       rank: 2,
       code: '2',
-      leftPct: '24.8%',
-      athleteBottomPct: '33.5%',
-      badgeTopPct: '77%',
-      avatarBoxCls: 'h-[52px] w-[52px] sm:h-[64px] sm:w-[64px]',
+      stepHeightCls: 'pt-5 sm:pt-6',
+      avatarBoxCls: 'h-[52px] w-[52px] sm:h-[60px] sm:w-[60px]',
       ringColor: '#E2E8F0',
-      ringGlow: '0 0 22px rgba(226, 232, 240, 0.34)',
+      ringGlow: '0 0 18px rgba(226, 232, 240, 0.28)',
       numeralCls: 'text-2xl sm:text-3xl',
-      numeralGradient: 'linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 48%, #64748B 100%)',
-      numeralShadow: '0 2px 10px rgba(226, 232, 240, 0.38), 0 3px 6px rgba(0, 0, 0, 0.92)',
+      numeralGradient: 'linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 52%, #64748B 100%)',
       streakTextCls: 'text-slate-100',
-      springDelay: 0.22,
+      springDelay: 0.12,
     },
     {
       entry: activeTop3[0] || null,
       rank: 1,
       code: '1',
-      leftPct: '50%',
-      athleteBottomPct: '36.5%',
-      badgeTopPct: '74.5%',
-      avatarBoxCls: 'h-[58px] w-[58px] sm:h-[72px] sm:w-[72px]',
+      stepHeightCls: 'pb-3 sm:pb-4',
+      avatarBoxCls: 'h-[60px] w-[60px] sm:h-[68px] sm:w-[68px]',
       ringColor: '#F5C451',
-      ringGlow: '0 0 30px rgba(245, 196, 81, 0.56)',
+      ringGlow: '0 0 24px rgba(245, 196, 81, 0.45)',
       numeralCls: 'text-3xl sm:text-4xl',
-      numeralGradient: 'linear-gradient(180deg, #FEF9C3 0%, #FACC15 48%, #B45309 100%)',
-      numeralShadow: '0 2px 14px rgba(250, 204, 21, 0.52), 0 4px 8px rgba(0, 0, 0, 0.95)',
+      numeralGradient: 'linear-gradient(180deg, #FEF9C3 0%, #FACC15 50%, #B45309 100%)',
       streakTextCls: 'text-amber-300',
-      springDelay: 0.38,
+      springDelay: 0.18,
     },
     {
       entry: activeTop3[2] || null,
       rank: 3,
       code: '3',
-      leftPct: '75.2%',
-      athleteBottomPct: '30.5%',
-      badgeTopPct: '78.5%',
-      avatarBoxCls: 'h-[52px] w-[52px] sm:h-[64px] sm:w-[64px]',
+      stepHeightCls: 'pt-7 sm:pt-8',
+      avatarBoxCls: 'h-[50px] w-[50px] sm:h-[58px] sm:w-[58px]',
       ringColor: '#CD7F32',
-      ringGlow: '0 0 22px rgba(205, 127, 50, 0.34)',
+      ringGlow: '0 0 18px rgba(205, 127, 50, 0.28)',
       numeralCls: 'text-2xl sm:text-3xl',
-      numeralGradient: 'linear-gradient(180deg, #FED7AA 0%, #F97316 50%, #7C2D12 100%)',
-      numeralShadow: '0 2px 10px rgba(249, 115, 22, 0.38), 0 3px 6px rgba(0, 0, 0, 0.92)',
+      numeralGradient: 'linear-gradient(180deg, #FED7AA 0%, #F97316 52%, #7C2D12 100%)',
       streakTextCls: 'text-amber-300/95',
-      springDelay: 0.08,
+      springDelay: 0.06,
     },
   ];
 
@@ -413,84 +363,46 @@ function LeaguePodiumStage({
     : String(gymName || 'BLACK HORSE').toUpperCase();
 
   return (
-    <div ref={stageRef} className="relative">
+    <div className="relative">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-12 inset-x-0 h-28 z-0"
+        className="pointer-events-none absolute -bottom-8 inset-x-4 h-20 z-0"
         style={{
-          background: `radial-gradient(ellipse 80% 72% at 50% 14%, rgba(245, 180, 36, 0.28) 0%, rgba(${gymAccentRgb}, 0.22) 48%, transparent 80%)`,
+          background: `radial-gradient(ellipse 80% 72% at 50% 14%, rgba(245, 180, 36, 0.20) 0%, rgba(${gymAccentRgb}, 0.16) 48%, transparent 80%)`,
         }}
       />
 
       <section
         aria-label="Arena del Olimpo Top 3"
-        className="bh-specular-top relative z-10 overflow-hidden rounded-[28px] border border-white/10 bg-[#050507] shadow-[0_22px_52px_rgba(0,0,0,0.75)]"
+        className="bh-specular-top relative z-10 overflow-hidden rounded-[28px] border border-white/10 bg-[#050507] shadow-[0_18px_42px_rgba(0,0,0,0.72)]"
       >
-        <div className="relative w-full aspect-[4/3] overflow-hidden bg-[#050507]">
-          <motion.div
-            aria-hidden="true"
-            style={{ y: arenaBgY }}
-            className="pointer-events-none absolute -inset-y-3 inset-x-0"
-          >
-            <img
-              src={communityArenaWebp}
-              alt=""
-              aria-hidden="true"
-              decoding="async"
-              className="h-full w-full object-cover pointer-events-none select-none opacity-85"
-            />
-          </motion.div>
+        {/* Fondo de Arena + viñeta estática limpia sin filtros pesados */}
+        <img
+          src={communityArenaWebp}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          className="pointer-events-none select-none absolute inset-0 h-full w-full object-cover opacity-75"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `radial-gradient(circle at 50% 42%, rgba(245, 196, 81, 0.12) 0%, transparent 56%), radial-gradient(circle at 12% 38%, rgba(${gymAccentRgb}, 0.22) 0%, transparent 46%), radial-gradient(circle at 88% 38%, rgba(${gymAccentRgb}, 0.22) 0%, transparent 46%), linear-gradient(180deg, rgba(5, 5, 7, 0.65) 0%, rgba(5, 5, 7, 0.2) 26%, rgba(5, 5, 7, 0.55) 70%, rgba(5, 5, 7, 0.96) 100%)`,
+          }}
+        />
 
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background: `radial-gradient(circle at 12% 38%, rgba(${gymAccentRgb}, 0.28) 0%, transparent 46%), radial-gradient(circle at 88% 38%, rgba(${gymAccentRgb}, 0.28) 0%, transparent 46%), radial-gradient(ellipse 92% 90% at 50% 48%, transparent 52%, rgba(5, 5, 7, 0.82) 100%), linear-gradient(180deg, rgba(5, 5, 7, 0.48) 0%, transparent 20%, transparent 76%, rgba(5, 5, 7, 0.94) 100%)`,
-            }}
-          />
-
-          <div
-            aria-hidden="true"
-            style={{
-              clipPath: 'polygon(30% 0%, 70% 0%, 96% 100%, 4% 100%)',
-              background: `linear-gradient(180deg, rgba(245, 196, 81, 0.22) 0%, rgba(${gymAccentRgb}, 0.14) 48%, transparent 100%)`,
-            }}
-            className="bh-god-ray-left pointer-events-none absolute -top-4 left-[30%] -translate-x-1/2 h-[82%] w-44 blur-md"
-          />
-          <div
-            aria-hidden="true"
-            style={{
-              clipPath: 'polygon(30% 0%, 70% 0%, 96% 100%, 4% 100%)',
-              background: `linear-gradient(180deg, rgba(245, 196, 81, 0.22) 0%, rgba(${gymAccentRgb}, 0.14) 48%, transparent 100%)`,
-            }}
-            className="bh-god-ray-right pointer-events-none absolute -top-4 left-[70%] -translate-x-1/2 h-[82%] w-44 blur-md"
-          />
-
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            {RISING_GOLD_EMBERS.map((gp, idx) => (
-              <span
-                key={`olimpo-ember-${idx}`}
-                style={{
-                  left: gp.left,
-                  bottom: gp.bottom,
-                  animationDelay: gp.delay,
-                  animationDuration: gp.duration,
-                  '--bh-ember-dx': gp.dx,
-                }}
-                className={`bh-ember-rise absolute ${gp.size} rounded-full bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.85)]`}
-              />
-            ))}
-          </div>
-
+        {/* Barra superior independiente */}
+        <div className="relative z-30 flex items-center justify-between gap-2 px-3.5 pt-3.5 sm:px-4 sm:pt-4">
           <div
             style={{ borderColor: `rgba(${gymAccentRgb}, 0.35)` }}
-            className="pointer-events-none absolute top-3 left-3 z-30 inline-flex items-center gap-1.5 rounded-full border bg-[#050507]/80 backdrop-blur-md px-2.5 py-1 shadow-lg"
+            className="pointer-events-none inline-flex items-center gap-1.5 rounded-full border bg-[#0D0E12]/95 px-2.5 py-1 shadow-md min-w-0"
           >
             <span
               className="h-1.5 w-1.5 rounded-full shrink-0"
               style={{ backgroundColor: gymAccentHex }}
             />
-            <span className="text-[9px] font-black uppercase tracking-[0.16em] text-zinc-200">
+            <span className="text-[9px] font-black uppercase tracking-[0.16em] text-zinc-200 truncate">
               {sealText}
             </span>
           </div>
@@ -502,208 +414,164 @@ function LeaguePodiumStage({
               disabled={shareBusy}
               onClick={onShareRank}
               aria-label="Compartir mi puesto en el ranking"
-              className="absolute top-3 right-3 z-30 inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#050507]/75 hover:bg-[#050507]/90 backdrop-blur-md px-2.5 py-1 text-[10px] font-bold text-zinc-100 shadow-lg cursor-pointer transition disabled:opacity-60"
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#0D0E12]/95 hover:bg-[#171820] px-2.5 py-1 text-[10px] font-bold text-zinc-100 shadow-md cursor-pointer transition disabled:opacity-60 shrink-0"
             >
               <Share2 className="h-3 w-3 shrink-0" style={{ color: gymAccentHex }} />
               <span>{shareBusy ? 'Creando...' : 'Compartir'}</span>
             </motion.button>
           )}
+        </div>
 
-          <motion.div style={{ y: athletesY }} className="absolute inset-0">
-            {slots.map((slot) => {
-              const item = slot.entry;
-              if (!item) {
-                return (
-                  <React.Fragment key={`league-podium-empty-${slot.rank}`}>
-                    <div
-                      style={{ left: slot.leftPct, bottom: slot.athleteBottomPct }}
-                      className="absolute -translate-x-1/2 z-20 flex flex-col items-center text-center w-[30%]"
-                    >
-                      <div className="mb-1.5 h-10 w-10 sm:h-12 sm:w-12 rounded-full border border-dashed border-white/20 bg-black/60 backdrop-blur-sm flex items-center justify-center text-[10px] font-bold text-zinc-400">
-                        #{slot.rank}
-                      </div>
-                      <span className="rounded-full bg-black/65 border border-white/10 px-2 py-0.5 text-[9px] font-semibold text-zinc-400">
-                        Disponible
-                      </span>
-                    </div>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        left: slot.leftPct,
-                        top: slot.badgeTopPct,
-                        backgroundImage: slot.numeralGradient,
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                        filter: `drop-shadow(${slot.numeralShadow})`,
-                      }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 font-black tracking-tight leading-none select-none pointer-events-none bh-tabular opacity-45 ${slot.numeralCls}`}
-                    >
-                      {slot.code}
-                    </span>
-                  </React.Fragment>
-                );
-              }
-
-              const shortName = getShortAthleteName(item.nombre);
-              const isSelf = Boolean(item.isCurrentMember);
-              const sessionsCount = Number(item.diasMes || 0);
-
+        {/* Espacio amplio (pt-14 sm:pt-16) para que la corona del #1 respire sin tocar la barra superior */}
+        <div className="relative z-20 min-h-[275px] sm:min-h-[310px] pt-14 sm:pt-16 pb-5 px-2.5 sm:px-4 grid grid-cols-3 items-end gap-2 sm:gap-3">
+          {slots.map((slot) => {
+            const item = slot.entry;
+            if (!item) {
               return (
-                <React.Fragment key={item.memberId || `podium-${slot.rank}`}>
-                  <motion.div
-                    initial={{ opacity: 0, y: 26, scale: 0.92 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{
-                      type: 'spring',
-                      stiffness: 250,
-                      damping: 21,
-                      delay: slot.springDelay,
-                    }}
-                    style={{
-                      left: slot.leftPct,
-                      bottom: slot.athleteBottomPct,
-                    }}
-                    className="absolute -translate-x-1/2 z-20 flex flex-col items-center text-center w-[31%]"
-                  >
-                    <div className="relative mb-1.5 flex items-center justify-center">
-                      {slot.rank === 1 && (
-                        <>
-                          <div
-                            aria-hidden="true"
-                            className="bh-pulse-glow-soft pointer-events-none absolute -inset-3 rounded-full"
-                            style={{
-                              background:
-                                'radial-gradient(circle, rgba(245, 196, 81, 0.55) 0%, rgba(245, 158, 11, 0.14) 55%, transparent 75%)',
-                            }}
-                          />
-                          <motion.div
-                            aria-hidden="true"
-                            initial={{ scale: 0.75, opacity: 0 }}
-                            animate={{ scale: [0.85, 1.32, 1.45], opacity: [0, 0.9, 0] }}
-                            transition={{ delay: 0.54, duration: 0.85, ease: 'easeOut' }}
-                            className="pointer-events-none absolute -inset-4 rounded-full border-2 border-amber-300/80 shadow-[0_0_24px_rgba(250,204,21,0.85)]"
-                          />
-                          <div className="absolute -top-9 sm:-top-10 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-                            <IntegratedGoldCrown />
-                          </div>
-                        </>
-                      )}
-
-                      {slot.rank === 1 ? (
-                        <div className="relative p-[2.5px] rounded-full shadow-[0_0_30px_rgba(245,196,81,0.55)]">
-                          <div
-                            aria-hidden="true"
-                            className="bh-spin-slow pointer-events-none absolute inset-0 rounded-full"
-                            style={{
-                              background:
-                                'conic-gradient(from 0deg, #FEF9C3, #F5C451, #92400E, #FEF08A, #F5C451)',
-                            }}
-                          />
-                          <div
-                            className={`relative ${slot.avatarBoxCls} rounded-full p-[2px] bg-[#060609] overflow-hidden flex items-center justify-center`}
-                          >
-                            {item.fotoUrl ? (
-                              <SafeImage
-                                src={item.fotoUrl}
-                                fallbackLabel={item.nombre}
-                                className="h-full w-full rounded-full object-cover"
-                              />
-                            ) : (
-                              <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-xs sm:text-sm text-white">
-                                {shortName.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <div
-                          style={{
-                            borderColor: slot.ringColor,
-                            boxShadow: slot.ringGlow,
-                          }}
-                          className={`relative ${slot.avatarBoxCls} rounded-full border-[2.5px] p-[2px] bg-[#060609] overflow-hidden flex items-center justify-center`}
-                        >
-                          {item.fotoUrl ? (
-                            <SafeImage
-                              src={item.fotoUrl}
-                              fallbackLabel={item.nombre}
-                              className="h-full w-full rounded-full object-cover"
-                            />
-                          ) : (
-                            <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-xs sm:text-sm text-white">
-                              {shortName.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <span
-                            aria-hidden="true"
-                            className="bh-metal-sheen pointer-events-none absolute inset-y-0 w-6 bg-gradient-to-r from-transparent via-white/55 to-transparent"
-                            style={{ animationDelay: slot.rank === 2 ? '0.6s' : '2.1s' }}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="relative max-w-full rounded-xl bg-[#07080C]/85 border border-white/12 backdrop-blur-md px-2 py-1 shadow-xl overflow-hidden">
-                      {slot.rank > 1 && (
-                        <span
-                          aria-hidden="true"
-                          className="bh-metal-sheen pointer-events-none absolute inset-y-0 w-6 bg-gradient-to-r from-transparent via-white/20 to-transparent"
-                          style={{ animationDelay: slot.rank === 2 ? '0.8s' : '2.3s' }}
-                        />
-                      )}
-                      <div
-                        className={`relative z-10 text-[11px] sm:text-xs font-extrabold truncate leading-tight ${
-                          isSelf ? 'text-amber-300' : 'text-white'
-                        }`}
-                      >
-                        {shortName}
-                        {isSelf ? ' (Tú)' : ''}
-                      </div>
-                      <div
-                        className={`relative z-10 inline-flex items-center justify-center gap-0.5 text-[10px] font-black bh-tabular leading-tight ${slot.streakTextCls}`}
-                      >
-                        <Flame className="h-2.5 w-2.5 shrink-0 fill-current" />
-                        <span>{item.streakDays}d</span>
-                        <span className="text-zinc-400 font-semibold whitespace-nowrap">
-                          · {sessionsCount} ses.
-                        </span>
-                      </div>
-                    </div>
-                  </motion.div>
-
-                  <div
-                    style={{ left: slot.leftPct, top: slot.badgeTopPct }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none select-none"
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        backgroundImage: slot.numeralGradient,
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                        filter: `drop-shadow(${slot.numeralShadow})`,
-                      }}
-                      className={`font-black tracking-tight leading-none bh-tabular ${slot.numeralCls}`}
-                    >
-                      {slot.code}
-                    </span>
-                    {slot.rank === 1 && (
-                      <span className="mt-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-2 py-[1px] text-[8px] font-black uppercase tracking-[0.18em] text-zinc-950 shadow-[0_2px_10px_rgba(245,196,81,0.5)]">
-                        LÍDER
-                      </span>
-                    )}
+                <div
+                  key={`league-podium-empty-${slot.rank}`}
+                  className={`flex flex-col items-center text-center min-w-0 ${slot.stepHeightCls}`}
+                >
+                  <div className="mb-2 h-11 w-11 sm:h-12 sm:w-12 rounded-full border border-dashed border-white/20 bg-[#0D0E12]/90 flex items-center justify-center text-[10px] font-bold text-zinc-400">
+                    #{slot.rank}
                   </div>
-                </React.Fragment>
+                  <span className="rounded-full bg-[#0D0E12]/90 border border-white/10 px-2 py-0.5 text-[9px] font-semibold text-zinc-400">
+                    Disponible
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      backgroundImage: slot.numeralGradient,
+                      WebkitBackgroundClip: 'text',
+                      WebkitTextFillColor: 'transparent',
+                    }}
+                    className={`mt-2.5 font-black tracking-tight leading-none select-none pointer-events-none bh-tabular opacity-45 ${slot.numeralCls}`}
+                  >
+                    {slot.code}
+                  </span>
+                </div>
               );
-            })}
-          </motion.div>
+            }
+
+            const shortName = getShortAthleteName(item.nombre);
+            const isSelf = Boolean(item.isCurrentMember);
+
+            return (
+              <motion.div
+                key={item.memberId || `podium-${slot.rank}`}
+                initial={{ opacity: 0, y: 18, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{
+                  type: 'spring',
+                  stiffness: 280,
+                  damping: 24,
+                  delay: slot.springDelay,
+                }}
+                className={`flex flex-col items-center text-center min-w-0 overflow-visible ${slot.stepHeightCls}`}
+              >
+                {/* 1. Avatar + Corona dorada del #1 (overflow-visible + z-index superior) */}
+                <div className="relative overflow-visible flex items-center justify-center">
+                  {slot.rank === 1 && (
+                    <div className="absolute -top-9 sm:-top-10 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+                      <IntegratedGoldCrown />
+                    </div>
+                  )}
+
+                  {slot.rank === 1 ? (
+                    <div
+                      className="relative p-[2.5px] rounded-full"
+                      style={{
+                        background:
+                          'linear-gradient(135deg, #FEF9C3 0%, #F5C451 50%, #B45309 100%)',
+                        boxShadow: slot.ringGlow,
+                      }}
+                    >
+                      <div
+                        className={`relative ${slot.avatarBoxCls} rounded-full p-[2px] bg-[#060609] overflow-hidden flex items-center justify-center`}
+                      >
+                        {item.fotoUrl ? (
+                          <SafeImage
+                            src={item.fotoUrl}
+                            fallbackLabel={item.nombre}
+                            className="h-full w-full rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-xs sm:text-sm text-white">
+                            {shortName.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        borderColor: slot.ringColor,
+                        boxShadow: slot.ringGlow,
+                      }}
+                      className={`relative ${slot.avatarBoxCls} rounded-full border-[2.5px] p-[2px] bg-[#060609] overflow-hidden flex items-center justify-center`}
+                    >
+                      {item.fotoUrl ? (
+                        <SafeImage
+                          src={item.fotoUrl}
+                          fallbackLabel={item.nombre}
+                          className="h-full w-full rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full rounded-full bg-zinc-900 flex items-center justify-center font-black text-xs sm:text-sm text-white">
+                          {shortName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Nombre + 1 sola métrica principal (sin saturación ni traslape) */}
+                <div className="mt-2.5 w-full rounded-xl bg-[#0D0E12]/95 border border-white/12 px-2 py-1.5 shadow-lg">
+                  <div
+                    className={`text-[11px] sm:text-xs font-extrabold truncate leading-tight ${
+                      isSelf ? 'text-amber-300' : 'text-white'
+                    }`}
+                  >
+                    {shortName}
+                    {isSelf ? ' (Tú)' : ''}
+                  </div>
+                  <div
+                    className={`mt-0.5 inline-flex items-center justify-center gap-1 text-[10px] font-black bh-tabular leading-tight ${slot.streakTextCls}`}
+                  >
+                    <Flame className="h-2.5 w-2.5 shrink-0 fill-current" />
+                    <span>{item.streakDays}d</span>
+                  </div>
+                </div>
+
+                {/* 3. Escalón / Numeral claramente separado debajo */}
+                <div className="mt-2 flex flex-col items-center pointer-events-none select-none">
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      backgroundImage: slot.numeralGradient,
+                      WebkitBackgroundClip: 'text',
+                      WebkitTextFillColor: 'transparent',
+                    }}
+                    className={`font-black tracking-tight leading-none bh-tabular ${slot.numeralCls}`}
+                  >
+                    {slot.code}
+                  </span>
+                  {slot.rank === 1 && (
+                    <span className="mt-1 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-2 py-[1px] text-[8px] font-black uppercase tracking-[0.18em] text-zinc-950 shadow-sm">
+                      LÍDER
+                    </span>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
         </div>
       </section>
     </div>
   );
 }
 
-export function LeaguePodiumShowcase({
+function LeaguePodiumShowcaseBase({
   top3Entries = [],
   gymName = 'BLACK HORSE',
   monthLabel = '',
@@ -730,5 +598,7 @@ export function LeaguePodiumShowcase({
     />
   );
 }
+
+export const LeaguePodiumShowcase = React.memo(LeaguePodiumShowcaseBase);
 
 export default LeaguePodiumShowcase;
